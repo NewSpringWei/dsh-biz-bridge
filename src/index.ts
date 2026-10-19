@@ -406,8 +406,15 @@ export function apply(ctx: Context, rawConfig: Config): void {
 
   // 13. 启动完成日志：HTTP 入口（开浏览器属于 web 模式外壳的行为，headless 服务不默认开）
   try {
+    // DSH 0.2.1 起 webserver 的 host 只接受**具体网卡地址字面量**（通配地址在加载期即被拒），
+    // 而 IPv6 字面量拼进 URL 必须加方括号 —— 自己拼 `http://${host}:${port}` 在 IPv6 绑定下会拼错。
+    // 上游为此提供了 `getOrigin()`（协议 + 规范化 host + 监听端口）；有则优先用它，
+    // 旧宿主（0.2.0 及以前）没有该方法，回退到原先的拼法。
     const host = ctx.webServer.host === '0.0.0.0' ? '127.0.0.1' : ctx.webServer.host
-    const base = `http://${host}:${ctx.webServer.port}/bizbridge`
+    const origin = typeof ctx.webServer.getOrigin === 'function'
+      ? ctx.webServer.getOrigin()
+      : `http://${host}:${ctx.webServer.port}`
+    const base = `${origin}/bizbridge`
     say(`HTTP API: ${base}`)
     say(`参考/调试页: ${base}/static/`)
   } catch {

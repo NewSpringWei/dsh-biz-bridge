@@ -66,7 +66,7 @@ dsh --profile bizbridge
 
 | 键 | 说明 |
 |----|------|
-| `host` | 监听地址；`127.0.0.1` 仅本机（推荐），`0.0.0.0` 局域网/外部访问 |
+| `host` | 监听地址，必须是**本机某个具体网卡地址的 IPv4/IPv6 字面量**（`127.0.0.1` 仅本机，推荐）。**DSH 0.2.1 起通配地址（`0.0.0.0` / `::`）在加载期即被拒**；要局域网访问就填本机网卡 IP（如 `192.168.1.10`）并配防火墙 |
 | `port` | 监听端口（默认示例 `42731`，按需修改） |
 
 ### runtime（磁盘根 · 唯一路径配置）
@@ -230,8 +230,9 @@ DSH 自带 `@deepseek-ai/dsh-skill-office`（提供 `office-docx` / `office-pptx
 挂载写法见 [`cordis.patch.yml`](cordis.patch.yml)（示例配置）与便携包模板
 `tools/bundle/templates/cordis.patch.yml`。三个要点：
 
-- `skill-office` 的 `assetRoot` 与 `node` 是**必填**（Config 无默认值），且都会被
-  `statSync` 校验 —— 必须是真实存在的目录/文件，否则激活直接失败；
+- `skill-office` 的 `assetRoot` 与 `node` 在 **DSH 0.2.1 起都是可选**（缺省取包内 `assets/` 与当前可执行文件），
+  显式给出时 `assetRoot` 必须是**绝对路径**；0.2.1 已移除原先对 `scripts/check_office.py` 的强制校验，
+  但新增的 `office-render` / `office-recalculate` / `office-export-pdf` 三个技能仍需要 `node` 能跑 LibreOffice Kit；
 - `assetRoot` 用 **skill-office 包自带的 `assets/`**；**不要**照抄上游 sdk-app 的
   `<DSH_PRIMARY_RUNTIME>/../office-skills` 推导 —— 该目录未必存在（本机实测不存在）；
 - 依赖一个**含 python-docx 的 Python 运行时**（`workspace-dependencies.source`）。
@@ -344,7 +345,7 @@ DSH 自带 `@deepseek-ai/dsh-skill-office`（提供 `office-docx` / `office-pptx
 | **`add` 报 ENOENT（路径指向 profile 内）** | 插件包路径写法问题：带 `./` 前缀并用正斜杠，或用绝对路径 |
 | **服务正常但任务全部失败，报 `has no provider/model`** | **未配置 LLM**（见 §4.2）。这是最常见的“看起来服务是好的”故障 |
 | 端口被占 | 改 webServer `port` 后重启该进程 |
-| 想局域网访问 | `host: "0.0.0.0"` + 防火墙（默认 127.0.0.1 只允许本机，更安全）；**前置 nginx 时见 §4.3** |
+| 想局域网访问 | `host` 填**本机网卡的具体 IP 字面量**（如 `192.168.1.10`）+ 防火墙（默认 127.0.0.1 只允许本机，更安全）；**`0.0.0.0` 从 DSH 0.2.1 起会在加载期被拒**；前置 nginx 时见 §4.3 |
 | 回调模式下业务方一直收不到结果 | 见 §4.4 |
 
 ---
@@ -370,11 +371,12 @@ DSH 自身数据（`profiles/`、`sessions/`、`storages/`、`settings.yaml`、`
 | 配什么 | 放哪 |
 |---|---|
 | provider / model | `cordis.patch.yml` 覆盖 `agent-default-model` 行（样例已含，独立部署时启用） |
-| **API Key** | `<DSH_HOME>/.credentials.yaml`，或启动环境变量（优先级更高） |
+| **API Key** | `<DSH_HOME>/.credentials.yaml`（**0.2.1 起优先**），或启动环境变量 |
 
 `llm-deepseek` 的配置项只有 `apiKeyEnv`（**环境变量名**，默认 `DEEPSEEK_API_KEY`），
 **没有 `apiKey` 字段**，所以 key 只能落在上面两处。
-凭据解析优先级：`启动环境变量 > <DSH_HOME>/.credentials.yaml > 项目 .env > harness-home .env`。
+凭据解析优先级：**`<DSH_HOME>/.credentials.yaml` > 启动环境变量 > 项目 .env > harness-home .env**
+（0.2.0 及以前是「环境变量优先」，0.2.1 起翻转；两个来源都配时必须知道谁赢）。
 
 改动 `.credentials.yaml` **无需重启**，下一个请求即生效（便于轮换）。
 
@@ -387,7 +389,9 @@ DSH 自身数据（`profiles/`、`sessions/`、`storages/`、`settings.yaml`、`
 
 ### 4.3 对外服务与 nginx
 
-默认 `host: "127.0.0.1"` 只服务本机。对外两种方式：改 `0.0.0.0` + 防火墙，或**前置 nginx（推荐）**。
+默认 `host: "127.0.0.1"` 只服务本机。对外两种方式：把 `host` 改成本机网卡的具体 IP 字面量
+（如 `192.168.1.10`，**DSH 0.2.1 起通配地址 `0.0.0.0` 会在加载期被拒**）+ 防火墙，
+或**前置 nginx（推荐）**。
 
 **前置 nginx 时必须注意 SSE** —— 插件 stream 的语义是**客户端断连即取消**，
 漏配会导致“**业务方早已放弃、agent 仍在烧 token，且不报错**”：

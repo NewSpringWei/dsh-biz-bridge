@@ -12,8 +12,9 @@
 
 # 1) HTTP 载体：插件的 /bizbridge 前缀挂在它上面
 #    host/port 按需修改：port 默认 42731（改端口就改这一行）。
-#    安全语义：127.0.0.1 只监听本机（推荐默认，最安全）；
-#    需要局域网/外部访问才改成 0.0.0.0，并务必配合防火墙。
+#    安全语义：127.0.0.1 只监听本机（推荐默认，最安全）。
+#    需要局域网/外部访问时，把 host 改成**本机某块网卡的具体 IP 字面量**（如 192.168.1.10）
+#    并配合防火墙 —— **DSH 0.2.1 起通配地址 0.0.0.0 / :: 会在加载期被拒**。
 - insert:
     - id: webserver
       name: '@deepseek-ai/dsh-host-webserver'
@@ -30,8 +31,10 @@
     # 不挂的后果：agent 拿到 docx 后 `read` 只回 "binary file"，于是如实拒绝处理。
     #
     # ⚠️ 两个易踩点（详见 config.md §security 与「Office 文档」小节）：
-    #   ① skill-office 的 assetRoot 与 node 是**必填**（Config 里没有默认值）；
-    #   ② 两者都会被 statSync 校验，必须是**真实存在**的目录/文件，否则激活即失败。
+    #   ① skill-office 的 assetRoot 与 node 在 DSH 0.2.1 起**均可选**（缺省取包内 assets/ 与
+    #      当前可执行文件）；显式给出时 assetRoot 必须是**绝对路径**；
+    #   ② 0.2.1 已移除对 scripts/check_office.py 的强制校验；新增的 office-render /
+    #      office-recalculate / office-export-pdf 技能需要 node 能驱动 LibreOffice Kit。
     #   另：assetRoot 不要照抄上游 sdk-app 的 `<runtime>/../office-skills` 推导 ——
     #   那个目录未必存在（本机实测不存在），直接用 skill-office 包自带的 assets 最稳。
     - id: workspace-dependencies
@@ -70,7 +73,7 @@
 #    ⚠️ API Key **不在这里**。llm-deepseek 的配置项只有 apiKeyEnv（**环境变量名**，
 #       默认 DEEPSEEK_API_KEY），没有 apiKey 字段。
 #       key 放 <DSH_HOME>/.credentials.yaml（可直接编辑，改后无需重启即生效）
-#       或启动环境变量。解析优先级：环境变量 > .credentials.yaml > 项目 .env。
+#       或启动环境变量。解析优先级（0.2.1 起）：.credentials.yaml > 环境变量 > 项目 .env。
 #       详见 config.md §4.2。
 
 # 3b) 其它模型（可选）—— provider 目录是 **profile 级**的：在 dsh-web 里配的模型**不会**

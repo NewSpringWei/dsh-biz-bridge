@@ -45,13 +45,18 @@ export interface LlmLike {
   /**
    * 可配置 provider 目录（provider / displayName / settingsNs / settingsPath / declared / error）。
    * 0.2.0 起提供；缺失时不透出该字段（模型列表不受影响）。
+   * 0.2.1 起 `declared` 变为可选，并新增 defaultBaseURL / baseURLEnv / nativeAuth 三个可选字段
+   * （本镜像只字段级对齐，均不参与插件逻辑）。
    */
   listConfigurableProviders?(): Array<{
     provider: string
     displayName: string
     settingsNs: string
     settingsPath: readonly string[]
-    declared: boolean
+    declared?: boolean
+    defaultBaseURL?: string
+    baseURLEnv?: readonly string[]
+    nativeAuth?: { env: readonly string[]; oauth: boolean }
     error?: string
   }>
 }

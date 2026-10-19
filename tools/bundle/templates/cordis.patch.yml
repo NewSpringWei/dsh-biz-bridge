@@ -12,7 +12,8 @@
       name: '@deepseek-ai/dsh-host-webserver'
       config:
         host: "127.0.0.1"          # 只监听本机（默认，最安全）。
-                                   # 需局域网访问才改 0.0.0.0，并务必配合防火墙；
+                                   # 需局域网访问时改成**本机某块网卡的具体 IP 字面量**（如 192.168.1.10）
+                                   # 并配合防火墙；**DSH 0.2.1 起 0.0.0.0 会在加载期被拒**。
                                    # 前置 nginx 时注意 SSE（见产物 readme.md）。
         port: 42731
         compression: gzip
@@ -37,7 +38,7 @@
       name: '@deepseek-ai/dsh-skill-office'
       disabled: !!js "!process.env.DSH_PRIMARY_RUNTIME"
       config:
-        # 技能资源用**本包自带**那份（含 scripts/check_office.py）。
+        # 技能资源用**本包自带**那份 assets/（0.2.1 起 assetRoot 已可选，这里显式指定以固定到本包）。
         # 推导依据：process.execPath = <包根>/program/node/node.exe，
         # 故 '../../dsh/...' 即 <包根>/program/dsh/node_modules/...
         assetRoot: !!js "process.getBuiltinModule('node:path').resolve(process.execPath, '../../dsh/node_modules/@deepseek-ai/dsh-skill-office/assets')"

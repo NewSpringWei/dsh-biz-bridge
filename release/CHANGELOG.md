@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.5-20261019
+
+详见 [`logs/0.1.5-20261019.md`](logs/0.1.5-20261019.md)
+适配 DSH 0.2.1-rc.2：peer 区间升到 `^0.2.1-rc.2`（硬需求）、cordis/schemastery 升到 `^4.0.5`/`^3.18.5`；宿主侧有三处会改变运行语义的变化——`webserver.host` 拒绝 `0.0.0.0`（只接受具体网卡 IP）、凭据解析翻转为 `.credentials.yaml` 优先、skill-office 技能 3→7 且 `assetRoot/node` 变可选；插件侧改 1 处（启动日志 URL 改用 `getOrigin()`，兼容 IPv6 绑定），其余为文档/模板重推；新增「插件 × 0.2.1-rc.2 宿主」真机装载/启动闭环验证，并发布 `dsh-biz-bridge-0.1.5-win-x64` 便携包
+
 ## 0.1.4-20261012
 
 详见 [`logs/0.1.4-20261012.md`](logs/0.1.4-20261012.md)

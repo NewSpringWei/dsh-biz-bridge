@@ -1,6 +1,6 @@
 {
   "name": "dsh-biz-bridge",
-  "version": "0.1.5",
+  "version": "0.2.0",
   "description": "DeepSeek Harness 业务桥接插件 — 让业务系统通过标准 HTTP 协议获得 DSH agent 能力（流式/回调两种响应模式，附件双向转接，SQLite 任务队列）",
   "type": "module",
   "main": "lib/index.mjs",

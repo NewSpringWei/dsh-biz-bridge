@@ -9,12 +9,16 @@
  * This file is hand-written and shipped as-is: it lives outside `lib/` so that
  * `tsdown --clean` cannot delete it, and `package.json` exports it directly.
  *
- * Shape of the page:
- * - the `plugins.tab` entry renders the status page: service state, host
- *   facts, and the service-profile the runtime role would use;
- * - `plugins.bundle.config` renders the same facts inside the plugin detail
- *   page, so the package page is self-describing;
+ * Shape:
+ * - `plugins.bundle.config` renders the status panel inside the plugin detail
+ *   page — that is the single entry point: open the installed package in the
+ *   Plugins page and the panel shows service state and host facts;
  * - `plugins.detail.section` adds a short compatibility note.
+ *
+ * No top-level `plugins.tab` is registered on purpose. The Plugins page already
+ * lists this package under the installed plugins, and adding a tab next to
+ * the installed tab would take over the slot the host reserves for its own
+ * discovery tab.
  */
 window.__ModuleLoader__.load({
   id: 'dsh-biz-bridge',
@@ -30,8 +34,6 @@ window.__ModuleLoader__.load({
     const PACKAGE = 'dsh-biz-bridge'
     /** Locale namespace for this plugin's copy. */
     const NS = 'dsh-biz-bridge'
-    /** Stable list-slot id for the Plugins page tab. */
-    const TAB_ID = 'bizbridge'
     /** Settings namespaces to try: the expanded entry id first, then the raw row id. */
     const NAMESPACES = ['include:bizbridge-panel', 'bizbridge-panel', 'include:dsh-biz-bridge', 'dsh-biz-bridge']
     /** Panel routes served by the Host half (see src/panel/routes.ts). */
@@ -43,7 +45,6 @@ window.__ModuleLoader__.load({
       zh: {
         title: '业务桥接服务',
         description: '把业务系统接到 DSH 的桥接服务（P1：只读状态面板）',
-        tab: '业务桥接服务',
         refresh: '刷新',
         refreshing: '读取中…',
         stateTitle: '服务状态',
@@ -76,7 +77,6 @@ window.__ModuleLoader__.load({
       en: {
         title: 'Biz Bridge Service',
         description: 'Bridge service that connects business systems to DSH (P1: read-only panel)',
-        tab: 'Biz Bridge Service',
         refresh: 'Refresh',
         refreshing: 'Loading…',
         stateTitle: 'Service state',
@@ -222,9 +222,11 @@ window.__ModuleLoader__.load({
           h('div', { style: style.hint }, t('configReadonly'))))
     }
 
-    /** The Plugins page tab: the full status page. */
-    function PanelPage(props) {
+    /** The plugin detail page's config view (summary and page share the body). */
+    function BundleConfig(props) {
       const t = props.t ?? (key => key)
+      const view = props.view === 'page' ? 'page' : 'summary'
+      if (view === 'summary') return h('span', { style: style.muted }, t('summary'))
       const [facts, refresh] = usePanelFacts()
       return h('div', { style: style.page },
         h('div', { style: style.toolbar }, h('span', { style: style.muted }, t('description'))),
@@ -233,17 +235,6 @@ window.__ModuleLoader__.load({
           h(HostCard, { t, facts }),
           h(ServiceCard, { t, facts }),
           h(ConfigCard, { t, facts })))
-    }
-
-    /** The plugin detail page's config view (summary and page share the body). */
-    function BundleConfig(props) {
-      const t = props.t ?? (key => key)
-      const view = props.view === 'page' ? 'page' : 'summary'
-      if (view === 'summary') return h('span', { style: style.muted }, t('summary'))
-      const [facts] = usePanelFacts()
-      return h('div', { style: style.page },
-        h(StateCard, { t, facts, onRefresh: () => {} }),
-        h('div', { style: style.grid }, h(HostCard, { t, facts }), h(ServiceCard, { t, facts })))
     }
 
     /** A short compatibility note shown in the plugin detail page. */
@@ -267,14 +258,6 @@ window.__ModuleLoader__.load({
         t = ctx.locale.bind(NS)
       }
       const pageFace = () => ({ t })
-      ctx.effect(() => ctx.slots.inject('plugins.tab', () => ctx.slots.register({
-        name: 'plugins.tab',
-        id: TAB_ID,
-        order: 30,
-        label: () => t('tab'),
-        locale: NS,
-        inject: pageFace,
-      }, PanelPage)))
       ctx.effect(() => ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
         name: 'plugins.bundle.config',
         key: PACKAGE,

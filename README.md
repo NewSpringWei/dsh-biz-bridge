@@ -12,13 +12,16 @@ agent 产出的文件也会被发现、登记并以签名下载接口回传。
 拒绝写入与删除）；**读边界与容器隔离由运行时承担**——详见 [`docs/security.md`](docs/security.md)。
 
 - **当前版本**：`0.2.0`（源码版本；安装包仍为 `0.1.5`，待发布）
+- **一个包两种角色**（P1 起）：主入口 `.` 是 GUI 里的轻量面板（`lib/panel.mjs`，不建目录、不开库、不起进程）；`./runtime` 是业务桥接服务本体（`lib/index.mjs`，在 `bizbridge` profile 里跑）。随包 `cordis.patch.yml` 只声明面板行，runtime 行由目标 profile 的用户层补丁写入。
 - **源码即仓库根**：完整插件工程即本目录，代码随便看、随便改。
 
 ## 目录速览
 
 ```
 .                            # 本仓库根
-├─ src/                      # 插件源码（入口 src/index.ts）
+├─ src/                      # 插件源码（runtime 入口 src/index.ts；GUI 面板入口 src/panel.ts）
+├─ client.js                 # 浏览器半边：Plugins 页里的「业务桥接」面板（手写，不过构建）
+├─ locale/                   # 面板文案（zh.json / en.json）
 ├─ tests/                    # 单元测试（零依赖，npm test 即可跑）
 ├─ docs/                     # 用户文档（本 README 之外都在这）
 │   ├─ building.md           #   源码构建、测试、开发调试

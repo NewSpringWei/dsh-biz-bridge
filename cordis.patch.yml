@@ -1,13 +1,34 @@
 # dsh-biz-bridge 插件补丁清单（随包发布的 bundle 层）
 #
-# 注意：本文件是 loader 补丁；新增插件行必须用 `- insert:` 列表（顶层
+# 本文件是 loader 补丁；新增插件行必须用 `- insert:` 列表（顶层
 # `- id … name: …` 表示“覆盖已存在的行”，会因行不存在而报 entry not found）。
 # inject 由源码声明，YAML 不重复声明。
 #
-# 开发形态（在源码目录直接接线）时，将 name 改为相对源码入口：
+# 本包一个包两种角色，本文件**只声明 panel 角色**（裸包名 = panel 出口）。
+#
+# 不在 patch 里用 `!!js` 求值做激活门禁：loader 求值 disabled 表达式时同名
+# 服务尚未 ACTIVE，会把行判成 disabled 而永不加载（0.2.1-rc.3 上表现为
+# `warning: 1 entry did not activate` + `failed to import`）。激活条件已在
+# src/panel.ts 用 `inject = []` + `ctx.inject(['webServer'], ...)` 表达：
+# 没有 webServer 的 profile（bizbridge / headless）里回调永不触发，零副作用。
+#
+# runtime 角色不在这里：它由目标 profile 的用户层/托管补丁写入
 #   - insert:
 #       - id: dsh-biz-bridge
-#         name: './src/index.ts'
+#         name: dsh-biz-bridge/runtime
+#         config: { runtime: { path: <绝对路径> } }
+# 原因：随包补丁装进哪个 profile 就在哪个 profile 生效；若两行都写在这里，
+# 装到 web/desktop 的 GUI profile 会连带激活 runtime（开 DB、抢目录、注册
+# /bizbridge 前缀），与 panel 同进程重复且越权。
+#
+# 开发形态（在源码目录直接接线）时，将 name 改为相对源码入口：
+#   - insert:
+#       - id: bizbridge-panel
+#         name: './src/panel.ts'
 - insert:
-    - id: dsh-biz-bridge
-      name: 'dsh-biz-bridge'
+    - id: bizbridge-panel
+      name: dsh-biz-bridge
+      config:
+        serviceProfile: bizbridge
+        ui:
+          showSettingsTab: false

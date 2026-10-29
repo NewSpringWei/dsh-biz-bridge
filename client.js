@@ -41,9 +41,9 @@ window.__ModuleLoader__.load({
     /** Simplified Chinese and English copy. */
     const LOCALE = {
       zh: {
-        title: '业务桥接',
+        title: '业务桥接服务',
         description: '把业务系统接到 DSH 的桥接服务（P1：只读状态面板）',
-        tab: '业务桥接',
+        tab: '业务桥接服务',
         refresh: '刷新',
         refreshing: '读取中…',
         stateTitle: '服务状态',
@@ -70,13 +70,13 @@ window.__ModuleLoader__.load({
         retry: '重试',
         compatTitle: '兼容性',
         compatBody: '本插件与 DSH 0.2.1-rc.3 兼容；面板只读，不启动进程。',
-        summary: '业务桥接面板：只读状态',
+        summary: '业务桥接服务面板：只读状态',
         empty: '暂无数据',
       },
       en: {
-        title: 'Biz Bridge',
+        title: 'Biz Bridge Service',
         description: 'Bridge service that connects business systems to DSH (P1: read-only panel)',
-        tab: 'Biz Bridge',
+        tab: 'Biz Bridge Service',
         refresh: 'Refresh',
         refreshing: 'Loading…',
         stateTitle: 'Service state',

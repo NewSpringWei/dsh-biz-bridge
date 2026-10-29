@@ -84,7 +84,11 @@ writeFileSync(join(pkgDir, 'package.json'), JSON.stringify({
 }, null, 2) + '\n')
 
 mkdirSync(dirname(outFile), { recursive: true })
-const tar = spawnSync('tar', ['-a', '-cf', outFile, '-C', staging, 'package'], { stdio: 'inherit' })
+// Git Bash 的 GNU tar 会把 "E:\..." 当成远程主机名（Cannot connect to E:），
+// 优先用系统自带的 bsdtar；非 Windows / 无 SystemRoot 时退回 PATH 里的 tar。
+const sysTar = process.env.SystemRoot ? join(process.env.SystemRoot, 'System32', 'tar.exe') : null
+const tarBin = sysTar !== null && existsSync(sysTar) ? sysTar : 'tar'
+const tar = spawnSync(tarBin, ['-a', '-cf', outFile, '-C', staging, 'package'], { stdio: 'inherit' })
 rmSync(staging, { recursive: true, force: true })
 if (tar.status !== 0) {
   console.error('tar 打包失败')

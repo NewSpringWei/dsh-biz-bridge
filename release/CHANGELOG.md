@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0-20261029
+
+详见 [`logs/0.2.0-20261029.md`](logs/0.2.0-20261029.md)
+一个包两种角色（P1）：默认入口改为 GUI 面板 `lib/panel.mjs`（挂「插件」页「业务桥接服务」tab，只读状态/宿主机/服务 profile，不起进程不开 DB），服务本体移到 `./runtime`，浏览器半边走 `./client`；随包 patch 只声明 panel 行。便携包（P2）的 `dsh-web` 启动器首次运行自动把随包插件装进 `web` profile，开箱即是「纯 web + 自带桥接服务」。修复 `release.mjs` 在 Git Bash 下 tar 误把盘符当远程主机的问题。发布 `dsh-biz-bridge-0.2.0-win-x64` 便携包。
+
 ## 0.1.5-20261019
 
 详见 [`logs/0.1.5-20261019.md`](logs/0.1.5-20261019.md)

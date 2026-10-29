@@ -20,7 +20,7 @@ agent 产出的文件也会被发现、登记并以签名下载接口回传。
 ```
 .                            # 本仓库根
 ├─ src/                      # 插件源码（runtime 入口 src/index.ts；GUI 面板入口 src/panel.ts）
-├─ client.js                 # 浏览器半边：Plugins 页里的「业务桥接」面板（手写，不过构建）
+├─ client.js                 # 浏览器半边：Plugins 页里的「业务桥接服务」面板（手写，不过构建）
 ├─ locale/                   # 面板文案（zh.json / en.json）
 ├─ tests/                    # 单元测试（零依赖，npm test 即可跑）
 ├─ docs/                     # 用户文档（本 README 之外都在这）

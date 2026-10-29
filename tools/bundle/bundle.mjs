@@ -611,41 +611,130 @@ exec "$NODE" "$CLI" --profile "$PROFILE"
 // 它不装载桥插件，只是同一台机器上的第二个浏览器面。
 if (isWinTarget) {
   writeText(join(outDir, 'dsh-web.cmd'), String.raw`@echo off
-setlocal
+setlocal enabledelayedexpansion
 set "ROOT=%~dp0"
 set "DSH_HOME=%ROOT%runtime"
 set "PATH=%ROOT%program\node;%ROOT%program\dsh\node_modules\.bin;%PATH%"
 cd /d "%ROOT%"
 set "NODE=%ROOT%program\node\node.exe"
 set "CLI=%ROOT%program\dsh\node_modules\@deepseek-ai\dsh\lib\bin.js"
+set "PROFILE=web"
+set "PROFDIR=%ROOT%runtime\profiles\%PROFILE%"
 rem 避开 DSH 默认的 3080：桥在 42731，web 面固定 42730。
 rem --port 放在 %* 之前，所以传参仍可覆盖（Commander 后者优先）。
 set "PORT=42730"
 
+rem ---- with arguments: pass straight through to dsh --------------------
+if not "%~1"=="" (
+  "%NODE%" "%CLI%" --profile %PROFILE% --port %PORT% %*
+  exit /b %ERRORLEVEL%
+)
+
+rem ---- locate the bundled plugin package -------------------------------
+set "TGZ="
+set "TGZNAME="
+for %%f in ("%ROOT%program\packages\*.tgz") do (
+  set "TGZ=%%~ff"
+  set "TGZNAME=%%~nxf"
+)
+if not defined TGZ (
+  echo [bizbridge] ERROR: no plugin package found under program\packages\
+  exit /b 1
+)
+set "VER=!TGZNAME:dsh-biz-bridge-=!"
+set "VER=!VER:.tgz=!"
+
+rem ---- first run, or the web profile is pinned to another version ------
+set "FRESH="
+if not exist "%PROFDIR%\package.json" set "FRESH=1"
+set "NEED_ADD="
+if defined FRESH (
+  set "NEED_ADD=1"
+) else (
+  findstr /c:"!TGZNAME!" "%PROFDIR%\package.json" >nul 2>&1
+  if errorlevel 1 set "NEED_ADD=1"
+)
+
+if defined NEED_ADD (
+  if not defined FRESH (
+    echo [bizbridge] removing stale plugin entry ...
+    "%NODE%" "%CLI%" plugin --profile %PROFILE% remove dsh-biz-bridge >nul 2>&1
+  )
+  echo [bizbridge] installing plugin into the web profile ...
+  "%NODE%" "%CLI%" plugin --profile %PROFILE% add "!TGZ!"
+  rem dsh plugin add exits 0 even when pnpm fails, so verify the result
+  rem instead of trusting its exit code.
+  "%NODE%" -e "process.exit(require(require('path').join(process.argv[1],'node_modules','dsh-biz-bridge','package.json')).version===process.argv[2]?0:1)" "%PROFDIR%" "!VER!" 2>nul
+  if errorlevel 1 (
+    echo [bizbridge] ERROR: plugin !VER! is not installed in the web profile.
+    echo [bizbridge]   see the pnpm output above.
+    exit /b 1
+  )
+)
+
 echo [bizbridge] starting dsh web ...
 echo [bizbridge]   configure models and credentials here; the bridge service reads them.
+echo [bizbridge]   the bundled bridge panel shows up under Plugins.
 echo [bizbridge]   open http://127.0.0.1:%PORT%
 echo [bizbridge]   NOTE: this surface also exposes an agent console - localhost only.
-"%NODE%" "%CLI%" --profile web --port %PORT% %*
-exit /b %ERRORLEVEL%
-`, { crlf: true })
+"%NODE%" "%CLI%" --profile %PROFILE% --port %PORT%
+exit /b %ERRORLEVEL%`, { crlf: true })
   log('dsh-web.cmd（CRLF）')
 } else {
   writeText(join(outDir, 'dsh-web.sh'), `#!/usr/bin/env sh
-# 启动同一份包内的 dsh web，用于配置模型与凭据（与 dsh-biz-bridge.sh 共享 DSH_HOME）。
+# 启动同一份包内的 dsh web；首次运行会把随包插件装进 web profile，
+# 之后打开 Plugins 页即可看到「业务桥接服务」面板。
+# 与 dsh-biz-bridge.sh 共享 DSH_HOME：在 web 里配的模型与凭据桥那边直接读得到。
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 export DSH_HOME="$ROOT/runtime"
 export PATH="$ROOT/program/node/bin:$ROOT/program/dsh/node_modules/.bin:$PATH"
 cd "$ROOT"
+NODE="$ROOT/program/node/bin/node"
+CLI="$ROOT/program/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js"
+PROFILE=web
+PROFDIR="$ROOT/runtime/profiles/$PROFILE"
 # 避开 DSH 默认的 3080：桥在 42731，web 面固定 42730。
-# --port 放在 "$@" 之前，所以传参仍可覆盖（Commander 后者优先）。
 PORT=42730
+
+if [ "$#" -gt 0 ]; then
+  exec "$NODE" "$CLI" --profile "$PROFILE" --port "$PORT" "$@"
+fi
+
+TGZ="$(ls "$ROOT/program/packages/"*.tgz 2>/dev/null | head -n 1)"
+if [ -z "$TGZ" ]; then
+  echo "[bizbridge] ERROR: no plugin package found under program/packages/" >&2
+  exit 1
+fi
+TGZNAME="$(basename "$TGZ")"
+VER="$(printf '%s' "$TGZNAME" | sed 's/^dsh-biz-bridge-//; s/\.tgz$//')"
+
+NEED_ADD=
+if [ ! -f "$PROFDIR/package.json" ]; then
+  NEED_ADD=1
+elif ! grep -q "$TGZNAME" "$PROFDIR/package.json" 2>/dev/null; then
+  NEED_ADD=1
+fi
+
+if [ -n "$NEED_ADD" ]; then
+  if [ -f "$PROFDIR/package.json" ]; then
+    echo "[bizbridge] removing stale plugin entry ..."
+    "$NODE" "$CLI" plugin --profile "$PROFILE" remove dsh-biz-bridge >/dev/null 2>&1
+  fi
+  echo "[bizbridge] installing plugin into the web profile ..."
+  "$NODE" "$CLI" plugin --profile "$PROFILE" add "$TGZ"
+  if ! "$NODE" -e "process.exit(require(require('path').join(process.argv[1],'node_modules','dsh-biz-bridge','package.json')).version===process.argv[2]?0:1)" "$PROFDIR" "$VER" 2>/dev/null; then
+    echo "[bizbridge] ERROR: plugin $VER is not installed in the web profile." >&2
+    echo "[bizbridge]   see the pnpm output above." >&2
+    exit 1
+  fi
+fi
+
 echo "[bizbridge] starting dsh web ..."
 echo "[bizbridge]   configure models and credentials here; the bridge service reads them."
+echo "[bizbridge]   the bundled bridge panel shows up under Plugins."
 echo "[bizbridge]   open http://127.0.0.1:$PORT"
 echo "[bizbridge]   NOTE: this surface also exposes an agent console - localhost only."
-exec "$ROOT/program/node/bin/node" "$ROOT/program/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js" --profile web --port "$PORT" "$@"
-`)
+exec "$NODE" "$CLI" --profile "$PROFILE" --port "$PORT"`)
   if (process.platform === 'win32') {
     log('dsh-web.sh（LF）—— 在 Windows 上构建，未设执行位；目标机需 chmod +x')
   } else {
@@ -665,7 +754,10 @@ writeText(join(outDir, 'readme.md'), `# dsh-biz-bridge 便携部署（${pluginVe
 ## 步骤
 
 三个动作：**跑桥 → 用 dsh-web 配模型 → 配 client 公钥**。
-首次安装、升级重装、配置播种都由启动脚本自动完成。
+首次安装、升级重装、插件安装、配置播种都由启动脚本自动完成。
+
+> dsh-web 面**自带本插件**：打开后在「插件」页能看到「业务桥接服务」面板
+> （P1 只读：服务状态、宿主机、服务 profile、配置入口）。
 
 ### ① 启动桥服务
 
@@ -703,6 +795,9 @@ dsh-web.cmd
 
 它启动的是**包内这套 DSH**（不是机器上装的那套），与本服务共用同一个 \`runtime/\` ——
 所以在这里配好的模型与凭据，桥服务直接读得到，**且改动即时生效、无需重启**。
+
+首次运行 dsh-web 脚本会先把随包插件装进 \`web\` profile（之后 Plugins 页可见
+「业务桥接服务」tab）；插件升级时脚本会自动换到新版本，无需手工操作。
 
 > ⚠️ **dsh-web 同时会暴露一个 agent 操作台**（它装载 dsh-base：bash / pwsh / 文件系统 / 沙箱）。
 > 所以它只监听 \`127.0.0.1\`，**用完请关掉**，不要对外暴露。

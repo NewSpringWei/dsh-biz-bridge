@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "业务桥接",
+    "title": "业务桥接服务",
     "description": "把业务系统接入 DSH：能力注册、浏览器 SDK 与运行期纳管。"
   }
 }

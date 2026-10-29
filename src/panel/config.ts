@@ -15,7 +15,11 @@ export interface PanelConfig {
   /** 被纳管的 runtime profile 名；P3 起用于定位发现文件所在的 serviceRoot。 */
   serviceProfile?: string
   ui?: {
-    /** 是否在「设置」里也挂一个入口（P1 默认关，只走 Plugins 页）。 */
+    /** 是否在左侧边栏挂「业务桥接服务」入口（默认开）。 */
+    showSidebarEntry?: boolean
+    /** 是否在「插件」页挂顶层 tab（默认关：会占用宿主预留的发现 tab 位）。 */
+    showPluginsTab?: boolean
+    /** 是否在设置弹窗左侧导航挂一行入口（默认关）。 */
     showSettingsTab?: boolean
   }
 }
@@ -28,21 +32,30 @@ export const PANEL_DEFAULTS: Readonly<Required<{ serviceProfile: string }>> = Ob
 /**
  * 配置 schema。
  *
- * 注意 `showSettingsTab` 标了 `.volatile()`：GUI 的表单投影只允许改写
- * 固定的、非持久化路径上的字段（schemastery 的 volatile 语义）。**volatile
- * 不能嵌套**（祖先不能也是 volatile），所以只标在叶子字段上。
+ * 三个 `ui.*` 开关都标了 `.volatile()`：GUI 的表单投影只允许改写固定的、
+ * 非持久化路径上的字段（schemastery 的 volatile 语义）。**volatile 不能
+ * 嵌套**（祖先不能也是 volatile），所以只标在叶子字段上。
+ *
+ * 这三个开关决定 client 半边挂不挂对应入口（sidebar.panellist+main /
+ * plugins.tab / settings.section）；改完由客户端轮询 + 订阅在运行期重挂，
+ * 不重载插件。
  */
 export const PanelConfig: z<PanelConfig> = z.object({
   serviceProfile: z.string().default('bizbridge'),
   ui: z.object({
+    showSidebarEntry: z.boolean().default(true).volatile(),
+    showPluginsTab: z.boolean().default(false).volatile(),
     showSettingsTab: z.boolean().default(false).volatile(),
-  }).default({ showSettingsTab: false }),
-}).default({ serviceProfile: 'bizbridge', ui: { showSettingsTab: false } })
+  }).default({ showSidebarEntry: true, showPluginsTab: false, showSettingsTab: false }),
+}).default({
+  serviceProfile: 'bizbridge',
+  ui: { showSidebarEntry: true, showPluginsTab: false, showSettingsTab: false },
+})
 
 /** 归一化后的面板配置（schema 已填默认值，这里只收敛 TS 类型）。 */
 export interface ResolvedPanelConfig {
   serviceProfile: string
-  ui: { showSettingsTab: boolean }
+  ui: { showSidebarEntry: boolean; showPluginsTab: boolean; showSettingsTab: boolean }
 }
 
 /** 把 loader 传入的行配置收敛成确定形态；schema 缺省化后不会缺键。 */
@@ -52,6 +65,10 @@ export function resolvePanelConfig(raw: PanelConfig | undefined): ResolvedPanelC
     : PANEL_DEFAULTS.serviceProfile
   return {
     serviceProfile,
-    ui: { showSettingsTab: raw?.ui?.showSettingsTab === true },
+    ui: {
+      showSidebarEntry: raw?.ui?.showSidebarEntry !== false,
+      showPluginsTab: raw?.ui?.showPluginsTab === true,
+      showSettingsTab: raw?.ui?.showSettingsTab === true,
+    },
   }
 }

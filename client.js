@@ -12,13 +12,16 @@
  * Entries:
  * - `sidebar.panellist` + `main`: the sidebar row (after Plugins and Scheduled
  *   Tasks) opens a full page with the read-only status panel;
+ * - `settings.plugins.tab`: an optional tab inside Settings → Plugins;
  * - `plugins.bundle.config` renders the same panel inside the plugin detail
  *   page, so the package stays self-describing;
  * - `plugins.detail.section` adds a short compatibility note.
  *
  * No top-level `plugins.tab` is registered on purpose: the Plugins page already
  * lists this package under the installed plugins, and a tab there would take
- * over the slot the host reserves for its own discovery tab.
+ * over the slot the host reserves for its own discovery tab. The three optional
+ * entries (sidebar, `settings.section`, `settings.plugins.tab`) are all gated by
+ * `ui.*` switches and mounted/unmounted at runtime.
  */
 window.__ModuleLoader__.load({
   id: 'dsh-biz-bridge',
@@ -27,7 +30,7 @@ window.__ModuleLoader__.load({
     var exports = module.exports
 
     const React = require('react')
-    const { Button, StateDot } = require('@deepseek-ai/dsh-client-ui-primitives')
+    const { Button, StateDot, Switch } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
 
     /** The bundle package name: the key `plugins.bundle.config` is addressed by. */
@@ -49,6 +52,8 @@ window.__ModuleLoader__.load({
       zh: {
         title: '业务桥接服务',
         panel: '业务桥接服务',
+        tab: '业务桥接服务',
+        settingsTab: '业务桥接服务',
         description: '把业务系统接到 DSH 的桥接服务（P1：只读状态面板）',
         refresh: '刷新',
         refreshing: '读取中…',
@@ -70,6 +75,10 @@ window.__ModuleLoader__.load({
         configTitle: '配置',
         configProfile: '服务 Profile',
         configSettingsTab: '在设置里显示入口',
+        configSidebar: '在左侧边栏显示入口',
+        configPluginsTab: '在插件页显示 tab',
+        configLive: '开关即时生效，无需重载插件。',
+        configPending: '配置还没就绪，稍后再试。',
         configOff: '关闭（P1 范围外）',
         configReadonly: 'P1 不提供写入入口。',
         errorTitle: '读取失败',
@@ -82,6 +91,8 @@ window.__ModuleLoader__.load({
       en: {
         title: 'Biz Bridge Service',
         panel: 'Biz Bridge Service',
+        tab: 'Biz Bridge Service',
+        settingsTab: 'Biz Bridge Service',
         description: 'Bridge service that connects business systems to DSH (P1: read-only panel)',
         refresh: 'Refresh',
         refreshing: 'Loading…',
@@ -103,6 +114,10 @@ window.__ModuleLoader__.load({
         configTitle: 'Configuration',
         configProfile: 'Service profile',
         configSettingsTab: 'Show entry in Settings',
+        configSidebar: 'Show entry in the sidebar',
+        configPluginsTab: 'Show a tab on the Plugins page',
+        configLive: 'Toggles apply immediately; no plugin reload needed.',
+        configPending: 'Configuration is not projected yet; retrying shortly.',
         configOff: 'off (out of P1 scope)',
         configReadonly: 'P1 exposes no write entry.',
         errorTitle: 'Failed to read',
@@ -132,6 +147,8 @@ window.__ModuleLoader__.load({
       key: { color: MUTED },
       value: { fontFamily: 'var(--dsw-font-mono, ui-monospace, monospace)', fontSize: 12, wordBreak: 'break-all' },
       hint: { color: MUTED, fontSize: 11, lineHeight: 1.5 },
+      flagRow: { display: 'flex', alignItems: 'center', gap: 8, padding: '4px 0' },
+      flagLabel: { fontSize: 12, lineHeight: 1.5 },
       muted: { color: MUTED, fontSize: 12 },
       error: { color: DANGER, fontSize: 12, display: 'flex', alignItems: 'center', gap: 6 },
       toolbar: { display: 'flex', justifyContent: 'flex-end' },
@@ -228,29 +245,75 @@ window.__ModuleLoader__.load({
           h('div', { style: style.hint }, t('configReadonly'))))
     }
 
-    /** The read-only panel body shared by the sidebar page and the plugin detail view. */
+    /**
+     * One entry switch. Controlled by the caller; `disabled` while the host has
+     * not projected the config schema yet (there is nothing to write to).
+     */
+    function FlagRow(props) {
+      return h('div', { style: style.flagRow },
+        h(Switch, {
+          checked: props.checked === true,
+          disabled: props.disabled === true,
+          label: props.label,
+          onChange: next => { props.onChange(next) },
+        }),
+        h('span', { style: style.flagLabel }, props.label))
+    }
+
+    /** Configuration card: read-only facts plus the three entry switches. */
+    function ConfigCard(props) {
+      const t = props.t
+      const form = props.getForm?.()
+      const value = form?.getSnapshot?.()?.value
+      const ready = value !== undefined
+      const ui = value?.ui ?? {}
+      const save = (key, next) => {
+        const target = props.getForm?.()
+        if (target?.mutate === undefined) return
+        void target.mutate([{ op: 'set', path: ['ui', key], value: next }])
+      }
+      return h('section', { style: style.card },
+        h('div', { style: style.cardHead }, h('div', { style: style.cardTitle }, t('configTitle'))),
+        h('div', { style: style.cardBody },
+          factRow(t, t('configProfile'), props.facts.status?.serviceProfile),
+          h(FlagRow, { label: t('configSidebar'), checked: ui.showSidebarEntry !== false, disabled: !ready, onChange: next => save('showSidebarEntry', next) }),
+          h(FlagRow, { label: t('configPluginsTab'), checked: ui.showPluginsTab === true, disabled: !ready, onChange: next => save('showPluginsTab', next) }),
+          h(FlagRow, { label: t('configSettingsTab'), checked: ui.showSettingsTab === true, disabled: !ready, onChange: next => save('showSettingsTab', next) }),
+          h('div', { style: style.hint }, ready ? t('configLive') : t('configPending'))))
+    }
+
+    /**
+     * The read-only status body shared by every entry. `getForm` is optional: the
+     * sidebar page has one, the plugin detail view has one too, but a profile
+     * without config forms simply renders the facts and disables the switches.
+     */
     function PanelBody(props) {
       const t = props.t ?? (key => key)
       const [facts, refresh] = usePanelFacts()
+      const [, setTick] = React.useState(0)
+      React.useEffect(() => {
+        const timer = setInterval(() => setTick(value => value + 1), 500)
+        return () => clearInterval(timer)
+      }, [])
       return h('div', { style: style.page },
         h('div', { style: style.toolbar }, h('span', { style: style.muted }, t('description'))),
         h(StateCard, { t, facts, onRefresh: refresh }),
         h('div', { style: style.grid },
           h(HostCard, { t, facts }),
           h(ServiceCard, { t, facts }),
-          h(ConfigCard, { t, facts })))
+          h(ConfigCard, { t, facts, getForm: props.getForm })))
     }
 
     /** The sidebar's panel page (`main` slot, key = PANEL_ID). */
     function PanelPage(props) {
-      return h(PanelBody, { t: props.t })
+      return h(PanelBody, { t: props.t, getForm: props.getForm })
     }
 
     /** The plugin detail page's config view (summary and page share the body). */
     function BundleConfig(props) {
       const t = props.t ?? (key => key)
       if (props.view !== 'page') return h('span', { style: style.muted }, t('summary'))
-      return h(PanelBody, { t })
+      return h(PanelBody, { t, getForm: props.getForm })
     }
 
     /** Sidebar glyph: two linked nodes — the bridge between business systems and DSH. */
@@ -272,6 +335,16 @@ window.__ModuleLoader__.load({
         h('path', { d: 'M9 12h6' }))
     }
 
+    /** The Settings → Plugins tab body (mounted only when ui.showPluginsTab is on). */
+    function PluginsTabPage(props) {
+      return h(PanelBody, { t: props.t, getForm: props.getForm })
+    }
+
+    /** The Settings navigation row body (mounted only when ui.showSettingsTab is on). */
+    function SettingsSection(props) {
+      return h(PanelBody, { t: props.t, getForm: props.getForm })
+    }
+
     /** A short compatibility note shown in the plugin detail page. */
     function CompatibilitySection(props) {
       const t = props.t ?? (key => key)
@@ -286,26 +359,130 @@ window.__ModuleLoader__.load({
      */
     const inject = ['slots', 'locale', 'configForms']
 
+    /**
+     * Read the `ui.*` entry switches from the host's config form. The form can be
+     * absent or still unprojected for a while after boot, so callers treat
+     * `ready === false` as "keep the default" (sidebar on, tabs off).
+     */
+    function createFlags(ctx) {
+      let ready = false
+      let values = { sidebar: true, pluginsTab: false, settingsTab: false }
+      const forms = NAMESPACES
+        .map(namespace => ctx.configForms?.get?.(namespace))
+        .filter(form => form !== undefined)
+      const live = () => {
+        for (const form of forms) {
+          const snapshot = form.getSnapshot?.()
+          if (snapshot !== undefined && snapshot.value !== undefined) return { form, value: snapshot.value }
+        }
+        return undefined
+      }
+      const read = () => {
+        const current = live()
+        if (current === undefined) return false
+        const ui = current.value.ui ?? {}
+        values = {
+          sidebar: ui.showSidebarEntry !== false,
+          pluginsTab: ui.showPluginsTab === true,
+          settingsTab: ui.showSettingsTab === true,
+        }
+        ready = true
+        return true
+      }
+      return {
+        get ready() { return ready },
+        want(kind) {
+          if (kind === 'sidebar') return ready === true ? values.sidebar : true
+          return ready === true && (kind === 'pluginsTab' ? values.pluginsTab : values.settingsTab)
+        },
+        read,
+        form: () => live()?.form,
+      }
+    }
+
+    /**
+     * Keep one entry mounted only while its switch is on. `register` runs once
+     * per mounting and must return the slot disposer; the poll below re-reads
+     * the form so a toggle in the plugin settings page takes effect without a
+     * reload (150ms is the interval the reference implementation uses).
+     */
+    function mountByFlag(flags, kind, register) {
+      let dispose = null
+      const sync = () => {
+        flags.read()
+        const want = flags.want(kind)
+        if (want === true && dispose === null) {
+          dispose = register()
+        } else if (want === false && dispose !== null) {
+          const off = dispose
+          dispose = null
+          off()
+        }
+      }
+      sync()
+      const timer = setInterval(sync, 150)
+      return () => {
+        clearInterval(timer)
+        if (dispose !== null) {
+          const off = dispose
+          dispose = null
+          off()
+        }
+      }
+    }
+
     function apply(ctx) {
       let t = key => key
       if (ctx.locale !== undefined) {
         ctx.effect(() => ctx.locale.register(NS, LOCALE))
         t = ctx.locale.bind(NS)
       }
-      const pageFace = () => ({ t })
-      ctx.effect(() => ctx.slots.inject('main', () => ctx.slots.register({
-        name: 'main',
-        key: PANEL_ID,
-        locale: NS,
-        inject: pageFace,
-      }, PanelPage)))
-      ctx.effect(() => ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
-        name: 'sidebar.panellist',
+      const flags = createFlags(ctx)
+      const pageFace = () => ({ t, getForm: () => flags.form() })
+
+      // Entry #1: a panel row in the left sidebar + its `main` page.
+      ctx.effect(() => mountByFlag(flags, 'sidebar', () => {
+        const page = ctx.slots.inject('main', () => ctx.slots.register({
+          name: 'main',
+          key: PANEL_ID,
+          locale: NS,
+          inject: pageFace,
+        }, PanelPage))
+        const row = ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+          name: 'sidebar.panellist',
+          id: PANEL_ID,
+          order: PANEL_ORDER,
+          locale: NS,
+          label: () => t('panel'),
+        }, BridgeIcon))
+        return () => {
+          if (page !== undefined) page()
+          if (row !== undefined) row()
+        }
+      }))
+
+      // Entry #2: a tab inside Settings → Plugins (`ui.showPluginsTab`, default off).
+      // Not `plugins.tab`: that strip belongs to the host's own discover tab.
+      ctx.effect(() => mountByFlag(flags, 'pluginsTab', () => ctx.slots.inject('settings.plugins.tab', () => ctx.slots.register({
+        name: 'settings.plugins.tab',
         id: PANEL_ID,
         order: PANEL_ORDER,
         locale: NS,
-        label: () => t('panel'),
-      }, BridgeIcon)))
+        label: () => t('tab'),
+        inject: pageFace,
+      }, PluginsTabPage))))
+
+      // Entry #3: a row in the Settings dialog's navigation (`ui.showSettingsTab`).
+      ctx.effect(() => mountByFlag(flags, 'settingsTab', () => ctx.slots.inject('settings.section', () => ctx.slots.register({
+        name: 'settings.section',
+        id: PANEL_ID,
+        order: PANEL_ORDER,
+        locale: NS,
+        label: () => t('settingsTab'),
+        inject: pageFace,
+      }, SettingsSection))))
+
+      // The plugin's own config/detail surfaces are not switchable.
       ctx.effect(() => ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
         name: 'plugins.bundle.config',
         key: PACKAGE,
@@ -317,6 +494,26 @@ window.__ModuleLoader__.load({
         order: 100,
         inject: () => ({ t }),
       }, CompatibilitySection)))
+
+      // Flags bootstrap: poll until the form is projected, then subscribe so a
+      // toggle re-syncs the mount timers immediately.
+      ctx.effect(() => {
+        let unsubscribe
+        const start = () => {
+          if (flags.ready === true) return
+          if (flags.read() === false) return
+          const form = flags.form()
+          if (form?.subscribe !== undefined) {
+            unsubscribe = form.subscribe(() => { flags.read() })
+          }
+        }
+        start()
+        const timer = setInterval(start, 150)
+        return () => {
+          clearInterval(timer)
+          if (unsubscribe !== undefined) unsubscribe()
+        }
+      })
     }
 
     exports.apply = apply

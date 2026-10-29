@@ -1,5 +1,5 @@
 /**
- * Browser half of dsh-biz-bridge — the P1 Plugins-page panel.
+ * Browser half of dsh-biz-bridge — the P1 read-only panel.
  *
  * Loaded through the Web client module loader (`window.__ModuleLoader__.load`)
  * and registered into the Plugins page. P1 is read-only on purpose: the panel
@@ -9,16 +9,16 @@
  * This file is hand-written and shipped as-is: it lives outside `lib/` so that
  * `tsdown --clean` cannot delete it, and `package.json` exports it directly.
  *
- * Shape:
- * - `plugins.bundle.config` renders the status panel inside the plugin detail
- *   page — that is the single entry point: open the installed package in the
- *   Plugins page and the panel shows service state and host facts;
+ * Entries:
+ * - `sidebar.panellist` + `main`: the sidebar row (after Plugins and Scheduled
+ *   Tasks) opens a full page with the read-only status panel;
+ * - `plugins.bundle.config` renders the same panel inside the plugin detail
+ *   page, so the package stays self-describing;
  * - `plugins.detail.section` adds a short compatibility note.
  *
- * No top-level `plugins.tab` is registered on purpose. The Plugins page already
- * lists this package under the installed plugins, and adding a tab next to
- * the installed tab would take over the slot the host reserves for its own
- * discovery tab.
+ * No top-level `plugins.tab` is registered on purpose: the Plugins page already
+ * lists this package under the installed plugins, and a tab there would take
+ * over the slot the host reserves for its own discovery tab.
  */
 window.__ModuleLoader__.load({
   id: 'dsh-biz-bridge',
@@ -34,6 +34,10 @@ window.__ModuleLoader__.load({
     const PACKAGE = 'dsh-biz-bridge'
     /** Locale namespace for this plugin's copy. */
     const NS = 'dsh-biz-bridge'
+    /** Main-panel id: the `main` slot key and the sidebar row id. */
+    const PANEL_ID = 'bizbridge'
+    /** Sidebar row order: Plugins is 0, Scheduled Tasks is 10, this row is 20. */
+    const PANEL_ORDER = 20
     /** Settings namespaces to try: the expanded entry id first, then the raw row id. */
     const NAMESPACES = ['include:bizbridge-panel', 'bizbridge-panel', 'include:dsh-biz-bridge', 'dsh-biz-bridge']
     /** Panel routes served by the Host half (see src/panel/routes.ts). */
@@ -44,6 +48,7 @@ window.__ModuleLoader__.load({
     const LOCALE = {
       zh: {
         title: '业务桥接服务',
+        panel: '业务桥接服务',
         description: '把业务系统接到 DSH 的桥接服务（P1：只读状态面板）',
         refresh: '刷新',
         refreshing: '读取中…',
@@ -76,6 +81,7 @@ window.__ModuleLoader__.load({
       },
       en: {
         title: 'Biz Bridge Service',
+        panel: 'Biz Bridge Service',
         description: 'Bridge service that connects business systems to DSH (P1: read-only panel)',
         refresh: 'Refresh',
         refreshing: 'Loading…',
@@ -222,11 +228,9 @@ window.__ModuleLoader__.load({
           h('div', { style: style.hint }, t('configReadonly'))))
     }
 
-    /** The plugin detail page's config view (summary and page share the body). */
-    function BundleConfig(props) {
+    /** The read-only panel body shared by the sidebar page and the plugin detail view. */
+    function PanelBody(props) {
       const t = props.t ?? (key => key)
-      const view = props.view === 'page' ? 'page' : 'summary'
-      if (view === 'summary') return h('span', { style: style.muted }, t('summary'))
       const [facts, refresh] = usePanelFacts()
       return h('div', { style: style.page },
         h('div', { style: style.toolbar }, h('span', { style: style.muted }, t('description'))),
@@ -235,6 +239,37 @@ window.__ModuleLoader__.load({
           h(HostCard, { t, facts }),
           h(ServiceCard, { t, facts }),
           h(ConfigCard, { t, facts })))
+    }
+
+    /** The sidebar's panel page (`main` slot, key = PANEL_ID). */
+    function PanelPage(props) {
+      return h(PanelBody, { t: props.t })
+    }
+
+    /** The plugin detail page's config view (summary and page share the body). */
+    function BundleConfig(props) {
+      const t = props.t ?? (key => key)
+      if (props.view !== 'page') return h('span', { style: style.muted }, t('summary'))
+      return h(PanelBody, { t })
+    }
+
+    /** Sidebar glyph: two linked nodes — the bridge between business systems and DSH. */
+    function BridgeIcon(props) {
+      const size = props.size ?? 18
+      return h('svg', {
+        width: size,
+        height: size,
+        viewBox: '0 0 24 24',
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.6,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        'aria-hidden': true,
+      },
+        h('circle', { cx: 6.5, cy: 12, r: 2.5 }),
+        h('circle', { cx: 17.5, cy: 12, r: 2.5 }),
+        h('path', { d: 'M9 12h6' }))
     }
 
     /** A short compatibility note shown in the plugin detail page. */
@@ -258,6 +293,19 @@ window.__ModuleLoader__.load({
         t = ctx.locale.bind(NS)
       }
       const pageFace = () => ({ t })
+      ctx.effect(() => ctx.slots.inject('main', () => ctx.slots.register({
+        name: 'main',
+        key: PANEL_ID,
+        locale: NS,
+        inject: pageFace,
+      }, PanelPage)))
+      ctx.effect(() => ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+        name: 'sidebar.panellist',
+        id: PANEL_ID,
+        order: PANEL_ORDER,
+        locale: NS,
+        label: () => t('panel'),
+      }, BridgeIcon)))
       ctx.effect(() => ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
         name: 'plugins.bundle.config',
         key: PACKAGE,

@@ -1,23 +1,23 @@
 /**
  * 服务探测（P3，panel 侧只读）。
  *
- * 判定顺序（越靠前越可信）：
- *   1. 描述符不存在                → `stopped`
- *   2. 描述符在、pid 不在          → `stale`（进程被强杀，文件残留）
- *   3. pid 在、health 应答 ok      → `running`
- *   4. pid 在、health 不应答       → `starting`（刚拉起还没就绪）或 `unreachable`
+ * 数据源只有一个：`service_instance_log` 里最新一条 `started` 事件。
+ * 它给出 pid / host / port / uid / issuedAt，是唯一的「句柄」来源。
  *
- * 本模块只读文件系统与 HTTP，不建目录、不写文件、不碰 SQLite。
+ * 判定（两个手段都用上，缺一不可）：
+ *   - 没有 started 行                    → `stopped`
+ *   - 有 started 行、但 pid 已不在        → `stale`（进程被外部杀掉；由 control 补 `killed`）
+ *   - pid 在、health 应答 ok             → `running`
+ *   - pid 在、health 不应答              → `unreachable`（刚拉起未就绪，或端口被占）
+ *
+ * 探活一律走 `GET /bizbridge/health`，不问 DB 要「活着吗」——DB 只提供句柄。
+ * 本模块不做任何写操作。
  */
 
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import {
-  isProcessAlive,
-  originOf,
-  readServiceDescriptor,
-  type ServiceDescriptor,
-} from './descriptor.ts'
+import { isProcessAlive, originOf } from './descriptor.ts'
+import type { ServiceEventRow, ServiceStore } from './store.ts'
 
 /** 探测结论。 */
 export type ProbeState = 'stopped' | 'stale' | 'running' | 'unreachable'
@@ -31,13 +31,13 @@ export interface HealthPayload {
 
 export interface ServiceProbe {
   state: ProbeState
-  /** 描述符（state 为 stopped 时为 null）。 */
-  descriptor: ServiceDescriptor | null
+  /** 最新一条 started 事件行（stopped 时为 null）。 */
+  row: ServiceEventRow | null
   /** 最近一次 health 结果（未应答则 null）。 */
   health: HealthPayload | null
-  /** panel 侧算的 uptime（健康应答用服务端 uptimeMs，否则用 startedAt 推算）。 */
+  /** panel 侧算的 uptime（健康应答用服务端 uptimeMs，否则用 issuedAt 推算）。 */
   uptimeMs: number | null
-  /** 日志尾部（最近若干行，倒序前的原始顺序）。 */
+  /** 日志尾部（原始顺序）。 */
   logTail: string[]
 }
 
@@ -69,9 +69,9 @@ export function readLogTail(logsDir: string, lines: number = LOG_TAIL_LINES): st
 }
 
 /** 请求 runtime 的 `/bizbridge/health`。任何网络/超时错误都返回 null。 */
-async function fetchHealth(descriptor: ServiceDescriptor, timeoutMs: number): Promise<HealthPayload | null> {
+async function fetchHealth(host: string, port: number, timeoutMs: number): Promise<HealthPayload | null> {
   try {
-    const response = await fetch(`${originOf(descriptor)}/bizbridge/health`, {
+    const response = await fetch(`${originOf({ host, port })}/bizbridge/health`, {
       signal: AbortSignal.timeout(timeoutMs),
     })
     if (!response.ok) return null
@@ -85,35 +85,40 @@ async function fetchHealth(descriptor: ServiceDescriptor, timeoutMs: number): Pr
 
 /**
  * 探测服务。
- * @param options.descriptorPath 描述符路径（测试注入）
+ * @param options.store 服务管理存储（已打开）
+ * @param options.logsDir 日志目录（不给则不读日志）
  * @param options.timeoutMs health 请求超时（默认 1200ms；面板状态轮询要快）
  * @param options.readLogs 是否附带日志尾部（状态轮询可关掉，详情页再开）
  */
 export async function probeService(options: {
-  descriptorPath?: string
+  store: ServiceStore
+  logsDir?: string
   timeoutMs?: number
   readLogs?: boolean
-} = {}): Promise<ServiceProbe> {
-  const descriptor = readServiceDescriptor(options.descriptorPath)
-  if (descriptor === null) {
-    return { state: 'stopped', descriptor: null, health: null, uptimeMs: null, logTail: [] }
+}): Promise<ServiceProbe> {
+  const row = options.store.lastStarted()
+  if (row === null || row.pid === null || row.host === null || row.port === null) {
+    return { state: 'stopped', row: null, health: null, uptimeMs: null, logTail: [] }
   }
-  const alive = isProcessAlive(descriptor.pid)
-  const health = alive ? await fetchHealth(descriptor, options.timeoutMs ?? 1200) : null
+  const alive = isProcessAlive(row.pid)
+  const health = alive ? await fetchHealth(row.host, row.port, options.timeoutMs ?? 1200) : null
+  // health 自报的 pid 必须和我们记下的 pid 一致：否则是 pid 复用 —— 老进程已死，
+  // 这个 pid 被别的进程（或新起的另一个服务）占了，不能当成「本实例还活着」。
   const healthy = health !== null && health.ok !== false
+    && (typeof health.pid !== 'number' || health.pid === row.pid)
   const state: ProbeState = !alive ? 'stale' : healthy ? 'running' : 'unreachable'
   let uptimeMs: number | null = null
   if (healthy && typeof health?.uptimeMs === 'number') {
     uptimeMs = health.uptimeMs
-  } else if (descriptor.startedAt !== '') {
-    const started = Date.parse(descriptor.startedAt)
+  } else {
+    const started = Date.parse(row.issuedAt)
     if (Number.isFinite(started)) uptimeMs = Math.max(0, Date.now() - started)
   }
   return {
     state,
-    descriptor,
+    row,
     health,
     uptimeMs,
-    logTail: options.readLogs === true ? readLogTail(descriptor.logsDir) : [],
+    logTail: options.readLogs === true ? readLogTail(options.logsDir ?? '') : [],
   }
 }

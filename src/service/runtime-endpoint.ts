@@ -4,31 +4,32 @@
  * 两个 exact 路由，挂在 runtime 自己的 webServer 上（与 `/bizbridge` prefix 共存，
  * webserver 的 exact 优先于 prefix）：
  *   - `GET  /bizbridge/health`   健康探针，免鉴权（不含任何敏感信息）
- *   - `POST /bizbridge/shutdown` 优雅退出，**需描述符里的 token**（`x-bizbridge-token`）
+ *   - `POST /bizbridge/shutdown` 优雅退出，**需 esign**（`x-bizbridge-esign`）
  *
- * 启动时把自身事实写进 `<DSH_HOME>/bizbridge/service.json`（见 descriptor.ts），
- * 正常退出时删除；被强杀时残留由 panel 侧 `stale` 判定处理。
+ * 不再写任何发现文件：启动时往 `service_instance_log` 追加一条 `started`
+ * （带 uid / issuedAt / pid / host / port / version），退出前追加一条 `stopped`。
+ * 这两行是 panel 侧唯一的句柄来源，也是 esign 的推导输入。
+ *
+ * 被强杀时 `stopped` 写不进来，panel 探查到 pid 不存在会补一条 `killed`。
  */
 
-import { randomBytes } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { writeJson } from '../http/http-util.ts'
-import {
-  removeServiceDescriptor,
-  resolveDshHome,
-  serviceFilePath,
-  writeServiceDescriptor,
-  type ServiceDescriptor,
-} from './descriptor.ts'
+import { computeEsign, esignEquals } from './esign.ts'
+import { openServiceStore, type ServiceStore } from './store.ts'
 
 /** 健康探针路径。 */
 export const HEALTH_PATH = '/bizbridge/health'
 
 /** 优雅退出路径。 */
 export const SHUTDOWN_PATH = '/bizbridge/shutdown'
+
+/** esign 请求头。 */
+export const ESIGN_HEADER = 'x-bizbridge-esign'
 
 /** 从打包产物自身位置读插件版本（<包根>/lib/<entry>.mjs → <包根>/package.json）。 */
 export function ownVersion(): string {
@@ -53,12 +54,15 @@ export interface RuntimeControlOptions {
 }
 
 export interface RuntimeControl {
-  /** 本机 token（只进描述符，不进任何响应）。 */
-  token: string
-  descriptor: ServiceDescriptor
+  /** 实例 UUID（每次启动新生成）。 */
+  uid: string
+  /** started 事件时间（ISO-8601 UTC）。 */
+  issuedAt: string
+  /** 插件版本。 */
+  version: string
   /** 两条 exact 路由的公共 handler。 */
   handler: (req: IncomingMessage, res: ServerResponse) => Promise<void>
-  /** 进程退出前清理（幂等）。 */
+  /** 进程退出前清理：追加 stopped 事件 + 关连接（幂等）。 */
   dispose: () => void
   startedMs: number
 }
@@ -70,34 +74,44 @@ function pathnameOf(req: IncomingMessage): string {
 }
 
 /**
- * 创建服务控制面：写描述符 + 生成 token + 返回 handler。
- * 此函数有副作用（落一个文件），只在 runtime 入口的 apply 里调用一次。
+ * 创建服务控制面：生成实例身份 + 追加 started 事件 + 返回 handler。
+ * 此函数有副作用（写一行日志表），只在 runtime 入口的 apply 里调用一次。
  */
 export function createRuntimeControl(options: RuntimeControlOptions): RuntimeControl {
   const startedMs = Date.now()
-  const token = randomBytes(24).toString('base64url')
-  const dshHome = resolveDshHome()
-  const descriptor: ServiceDescriptor = {
-    schema: 1,
-    pid: process.pid,
-    host: options.host,
-    port: options.port,
-    startedAt: new Date(startedMs).toISOString(),
-    token,
-    version: ownVersion(),
-    profile: options.profile,
-    runtimeRoot: options.runtimeRoot,
-    logsDir: options.logsDir,
-    dbFile: options.dbFile,
-    dshHome,
+  const uid = randomUUID()
+  const issuedAt = new Date(startedMs).toISOString()
+  const version = ownVersion()
+  const pid = process.pid
+
+  // 连接失败不应拖垮服务本体：写不进去就降级（面板看不到，但服务照跑）。
+  let store: ServiceStore | null = null
+  try {
+    store = openServiceStore(options.dbFile)
+    store.appendEvent({ event: 'started', uid, issuedAt, pid, host: options.host, port: options.port, version })
+  } catch {
+    store = null
   }
-  writeServiceDescriptor(descriptor, serviceFilePath(dshHome))
+
+  const esign = computeEsign({ uid, issuedAt, pid, host: options.host, port: options.port, version })
 
   let disposed = false
   const dispose = (): void => {
     if (disposed) return
     disposed = true
-    removeServiceDescriptor(serviceFilePath(dshHome))
+    if (store !== null) {
+      try {
+        store.appendEvent({ event: 'stopped', uid, issuedAt: new Date().toISOString(), pid, host: options.host, port: options.port, version })
+      } catch {
+        // 退出路径上的异常不该阻止退出
+      }
+      try {
+        store.close()
+      } catch {
+        // 同上
+      }
+      store = null
+    }
   }
 
   const handler = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
@@ -110,9 +124,10 @@ export function createRuntimeControl(options: RuntimeControlOptions): RuntimeCon
       writeJson(res, 200, {
         ok: true,
         schema: 1,
-        pid: process.pid,
+        pid,
+        uid,
         uptimeMs: Date.now() - startedMs,
-        version: descriptor.version,
+        version,
       })
       return
     }
@@ -121,12 +136,12 @@ export function createRuntimeControl(options: RuntimeControlOptions): RuntimeCon
         writeJson(res, 405, { error: { code: 'METHOD_NOT_ALLOWED', message: `method not allowed: ${req.method}` } })
         return
       }
-      const presented = typeof req.headers['x-bizbridge-token'] === 'string' ? req.headers['x-bizbridge-token'] : ''
-      if (presented !== token) {
-        writeJson(res, 403, { error: { code: 'FORBIDDEN', message: 'invalid shutdown token' } })
+      const presented = typeof req.headers[ESIGN_HEADER] === 'string' ? String(req.headers[ESIGN_HEADER]) : ''
+      if (presented === '' || !esignEquals(presented, esign)) {
+        writeJson(res, 403, { error: { code: 'FORBIDDEN', message: 'invalid instance esign' } })
         return
       }
-      writeJson(res, 200, { ok: true, pid: process.pid })
+      writeJson(res, 200, { ok: true, pid, uid })
       // 先让响应刷出去，再退出：给 80ms 宽限，正好跨过一个事件循环回合。
       setTimeout(() => {
         try {
@@ -142,5 +157,5 @@ export function createRuntimeControl(options: RuntimeControlOptions): RuntimeCon
     writeJson(res, 404, { error: { code: 'NOT_FOUND', message: `route not found: ${req.method} ${pathname}` } })
   }
 
-  return { token, descriptor, handler, dispose, startedMs }
+  return { uid, issuedAt, version, handler, dispose, startedMs }
 }

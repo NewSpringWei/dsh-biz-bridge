@@ -30,7 +30,7 @@ window.__ModuleLoader__.load({
     var exports = module.exports
 
     const React = require('react')
-    const { Button, StateDot, Switch } = require('@deepseek-ai/dsh-client-ui-primitives')
+    const { Button, Modal, StateDot, Switch } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
 
     /** The bundle package name: the key `plugins.bundle.config` is addressed by. */
@@ -46,6 +46,9 @@ window.__ModuleLoader__.load({
     /** Panel routes served by the Host half (see src/panel/routes.ts). */
     const STATUS_URL = '/bizbridge/panel/status'
     const HOST_URL = '/bizbridge/panel/host'
+    const INSTANCES_URL = '/bizbridge/panel/instances'
+    /** Instance-log page size: the modal shows a short window, newest first. */
+    const INSTANCE_PAGE_SIZE = 20
 
     /** Simplified Chinese and English copy. */
     const LOCALE = {
@@ -61,14 +64,15 @@ window.__ModuleLoader__.load({
         stateUnmanaged: '未托管',
         stateManaged: '已托管',
         stateUnknown: '未知',
-        stateRunning: '运行中',
-        stateStopped: '未运行',
-        stateOrphan: '残留进程',
-        stateConflicting: '状态异常',
+        stateStarted: '已启动',
+        stateStopped: '已停止',
+        stateOrphaned: '进程残留',
+        stateConflicted: '状态冲突',
         actionStart: '启动',
         actionStop: '停止',
         actionStarting: '启动中…',
         actionStopping: '停止中…',
+        actionInstances: '实例记录',
         runtimeTitle: '运行态',
         runtimePid: 'PID',
         runtimePort: '端口',
@@ -85,12 +89,30 @@ window.__ModuleLoader__.load({
         actionOpenLogs: '打开日志文件夹',
         actionOpening: '正在打开…',
         openLogsError: '打开失败',
-        reasonManagedStopped: '服务未运行，可以启动。',
-        reasonOrphan: '发现上次残留的描述文件（进程已被强杀），启动时会自动清理。',
+        reasonManagedStopped: '服务已停止，可以启动。',
+        reasonOrphan: '上次记录的实例进程已不在（被外部终止）；启动时会补一条终止记录并重新拉起。',
         reasonConflicting: '进程在但健康探针不应答，可能仍在启动，或端口被占用。',
         reasonUnmanaged: '当前不是便携包形态，无法托管；请用 dsh-biz-bridge.cmd 手工部署。',
         reasonP1: 'P1 范围内只提供只读面板；能力服务、SDK 与托管在后续阶段接入。',
         reasonGeneric: '当前阶段尚未接入托管能力。',
+        instancesTitle: '实例记录',
+        instancesEmpty: '还没有实例记录',
+        instancesHint: '按时间倒序，只增不改。',
+        instancesEvent: '事件',
+        instancesTime: '时间',
+        instancesPid: 'PID',
+        instancesPort: '端口',
+        instancesVersion: '版本',
+        instancesDetail: '说明',
+        instancesPrev: '上一页',
+        instancesNext: '下一页',
+        instancesPage: '第 {page} / {total} 页',
+        instancesTotal: '共 {total} 条',
+        eventStarted: '已启动',
+        eventStopped: '已停止',
+        eventKilled: '被终止',
+        eventFailed: '启动失败',
+        close: '关闭',
         hostTitle: '宿主机',
         hostProfile: 'Profile',
         hostDsh: 'DSH 版本',
@@ -133,14 +155,15 @@ window.__ModuleLoader__.load({
         stateUnmanaged: 'Unmanaged',
         stateManaged: 'Managed',
         stateUnknown: 'Unknown',
-        stateRunning: 'Running',
+        stateStarted: 'Started',
         stateStopped: 'Stopped',
-        stateOrphan: 'Orphaned',
-        stateConflicting: 'Conflicting',
+        stateOrphaned: 'Orphaned',
+        stateConflicted: 'Conflicted',
         actionStart: 'Start',
         actionStop: 'Stop',
         actionStarting: 'Starting…',
         actionStopping: 'Stopping…',
+        actionInstances: 'Instance log',
         runtimeTitle: 'Runtime',
         runtimePid: 'PID',
         runtimePort: 'Port',
@@ -157,12 +180,30 @@ window.__ModuleLoader__.load({
         actionOpenLogs: 'Open log folder',
         actionOpening: 'Opening…',
         openLogsError: 'Open failed',
-        reasonManagedStopped: 'Service is stopped and can be started.',
-        reasonOrphan: 'A stale descriptor was found (the process was killed); starting cleans it up.',
+        reasonManagedStopped: 'The service is stopped and can be started.',
+        reasonOrphan: 'The last recorded instance is gone (terminated from outside); starting appends a killed record and launches a new one.',
         reasonConflicting: 'The process is alive but the health probe does not answer — still starting, or the port is taken.',
         reasonUnmanaged: 'This is not the portable bundle layout, so the service cannot be supervised; deploy with dsh-biz-bridge.cmd.',
         reasonP1: 'P1 only ships a read-only panel; capability service, SDK and supervision arrive in later phases.',
         reasonGeneric: 'Supervision is not wired yet at this stage.',
+        instancesTitle: 'Instance log',
+        instancesEmpty: 'No instance records yet',
+        instancesHint: 'Newest first; append-only.',
+        instancesEvent: 'Event',
+        instancesTime: 'Time',
+        instancesPid: 'PID',
+        instancesPort: 'Port',
+        instancesVersion: 'Version',
+        instancesDetail: 'Detail',
+        instancesPrev: 'Previous',
+        instancesNext: 'Next',
+        instancesPage: 'Page {page} / {total}',
+        instancesTotal: '{total} records',
+        eventStarted: 'Started',
+        eventStopped: 'Stopped',
+        eventKilled: 'Killed',
+        eventFailed: 'Failed',
+        close: 'Close',
         hostTitle: 'Host',
         hostProfile: 'Profile',
         hostDsh: 'DSH version',
@@ -248,6 +289,32 @@ window.__ModuleLoader__.load({
         fontFamily: 'var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace)',
         whiteSpace: 'pre-wrap', wordBreak: 'break-all', tabSize: 2,
       },
+      // 实例记录 Modal：宿主的 Modal 卡片固定 min(380px, 100%)，六列表格放不下，
+      // 因此每条记录排成「事件 + 时间」一行、「PID · 端口 · 版本」一行，窄也读得清。
+      modalBody: { display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 },
+      instanceList: {
+        display: 'flex', flexDirection: 'column', maxHeight: 360, overflow: 'auto',
+        border: '0.5px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.25))', borderRadius: 8,
+      },
+      instanceRow: {
+        display: 'flex', flexDirection: 'column', gap: 2, padding: '8px 12px',
+        borderBottom: '0.5px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.18))',
+      },
+      instanceTop: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+      instanceEvent: { fontSize: 13, fontWeight: 600, lineHeight: '20px' },
+      instanceTime: {
+        fontSize: 12, lineHeight: '20px', fontVariantNumeric: 'tabular-nums',
+        color: 'var(--dsw-alias-label-secondary, rgba(128,128,128,0.85))',
+      },
+      instanceMeta: {
+        fontSize: 12, lineHeight: '18px', fontVariantNumeric: 'tabular-nums',
+        color: 'var(--dsw-alias-label-secondary, rgba(128,128,128,0.85))',
+      },
+      instanceDetail: {
+        fontSize: 12, lineHeight: '18px', overflowWrap: 'anywhere',
+        color: 'var(--dsw-alias-label-secondary, rgba(128,128,128,0.85))',
+      },
+      pager: { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8 },
     }
 
     /** Read one panel route; throws on a non-2xx answer so callers can surface it. */
@@ -259,26 +326,40 @@ window.__ModuleLoader__.load({
 
     /** Map the panel's state word onto a StateDot state. */
     function dotOf(state) {
-      if (state === 'managed-running' || state === 'managed') return 'done'
-      if (state === 'orphan' || state === 'conflicting') return 'warning'
+      if (state === 'started') return 'done'
+      if (state === 'orphaned' || state === 'conflicted') return 'warning'
       return 'idle'
     }
 
-    /** Human label for a service state. */
+    /** Human label for a service state (past tense: the state it is already in). */
     function stateTextOf(t, state) {
-      if (state === 'managed-running' || state === 'managed') return t('stateRunning')
-      if (state === 'managed-stopped' || state === 'managed-startable') return t('stateStopped')
-      if (state === 'orphan') return t('stateOrphan')
-      if (state === 'conflicting') return t('stateConflicting')
+      if (state === 'started') return t('stateStarted')
+      if (state === 'stopped') return t('stateStopped')
+      if (state === 'orphaned') return t('stateOrphaned')
+      if (state === 'conflicted') return t('stateConflicted')
       if (state === 'unmanaged') return t('stateUnmanaged')
       return t('stateUnknown')
+    }
+
+    /** Human label for an instance-log event. */
+    function eventTextOf(t, event) {
+      if (event === 'started') return t('eventStarted')
+      if (event === 'stopped') return t('eventStopped')
+      if (event === 'killed') return t('eventKilled')
+      if (event === 'failed') return t('eventFailed')
+      return String(event)
+    }
+
+    /** Replace `{name}` placeholders without pulling in a formatter. */
+    function formatTemplate(text, vars) {
+      return String(text).replace(/\{(\w+)\}/g, (whole, key) => (vars[key] === undefined ? whole : String(vars[key])))
     }
 
     /** Human label for the snapshot's reason short-code. */
     function reasonTextOf(t, reason) {
       if (reason === 'healthy') return t('healthyYes')
       if (reason === 'stopped') return t('reasonManagedStopped')
-      if (reason === 'stale-descriptor') return t('reasonOrphan')
+      if (reason === 'stale-instance') return t('reasonOrphan')
       if (reason === 'process-alive-but-unhealthy') return t('reasonConflicting')
       if (reason === 'no-bundle') return t('reasonUnmanaged')
       if (reason === 'p1-scope') return t('reasonP1')
@@ -351,7 +432,7 @@ window.__ModuleLoader__.load({
     }
 
     /** Service state card: state, runtime facts, and the start/stop actions. */
-    function StateCard({ t, facts, onRefresh, onAction }) {
+    function StateCard({ t, facts, onRefresh, onAction, onInstances }) {
       const status = facts.status
       const state = status?.state ?? 'unknown'
       const runtime = status?.runtime ?? null
@@ -387,6 +468,9 @@ window.__ModuleLoader__.load({
             h(StateDot, { state: facts.phase === 'error' ? 'error' : dotOf(state) }),
             t('stateTitle')),
           h('div', { style: style.cardActions },
+            typeof onInstances === 'function'
+              ? h(Button, { variant: 'outline', size: 'sm', onClick: onInstances }, t('actionInstances'))
+              : null,
             actionButtons,
             h(Button, { variant: 'outline', size: 'sm', onClick: onRefresh, disabled: facts.phase === 'loading' },
               facts.phase === 'loading' ? t('refreshing') : t('refresh')))),
@@ -459,6 +543,81 @@ window.__ModuleLoader__.load({
           lines.length === 0
             ? h('div', { style: style.hint }, t('logEmpty'))
             : h('pre', { style: style.logBox }, lines.map(clipLogLine).join('\n'))))
+    }
+
+    /** Render an ISO timestamp as a compact local date-time for the log table. */
+    function formatStamp(iso) {
+      const date = new Date(iso)
+      if (Number.isNaN(date.getTime())) return String(iso ?? '')
+      const pad = value => String(value).padStart(2, '0')
+      return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+    }
+
+    /**
+     * Instance log modal: append-only start/stop/killed/failed records for the
+     * managed service, newest first, one page at a time. Read-only — the log is
+     * the evidence trail, so nothing here writes.
+     */
+    function InstancesModal({ t, open, onClose }) {
+      const [page, setPage] = React.useState(1)
+      const [data, setData] = React.useState(null)
+      const [problem, setProblem] = React.useState(null)
+      const [busy, setBusy] = React.useState(false)
+
+      // Every reopen starts from the newest page.
+      React.useEffect(() => {
+        if (open) { setPage(1); setData(null); setProblem(null) }
+      }, [open])
+
+      React.useEffect(() => {
+        if (!open) return undefined
+        let cancelled = false
+        setBusy(true)
+        setProblem(null)
+        fetch(new URL(`${INSTANCES_URL}?page=${page}&pageSize=${INSTANCE_PAGE_SIZE}`, window.location.origin))
+          .then(response => (response.ok ? response.json() : Promise.reject(new Error(`HTTP ${response.status}`))))
+          .then(json => { if (!cancelled) setData(json) })
+          .catch(error => { if (!cancelled) setProblem(String(error?.message ?? error)) })
+          .finally(() => { if (!cancelled) setBusy(false) })
+        return () => { cancelled = true }
+      }, [open, page])
+
+      if (!open) return null
+      const rows = Array.isArray(data?.rows) ? data.rows : []
+      const total = Number.isFinite(data?.total) ? data.total : 0
+      const pageSize = Number.isFinite(data?.pageSize) && data.pageSize > 0 ? data.pageSize : INSTANCE_PAGE_SIZE
+      const pageCount = Math.max(1, Math.ceil(total / pageSize))
+
+      const body = rows.map(row => h('div', { key: row.id, style: style.instanceRow },
+        h('div', { style: style.instanceTop },
+          h('span', { style: style.instanceEvent }, eventTextOf(t, row.event)),
+          h('span', { style: style.instanceTime }, formatStamp(row.issuedAt))),
+        h('div', { style: style.instanceMeta },
+          `${t('instancesPid')} ${row.pid ?? '—'} · ${t('instancesPort')} ${row.port ?? '—'} · ${t('instancesVersion')} ${row.version ?? '—'}`),
+        row.detail !== null && row.detail !== undefined && String(row.detail) !== ''
+          ? h('div', { style: style.instanceDetail }, String(row.detail))
+          : null))
+
+      return h(Modal, { open, title: t('instancesTitle'), onClose, closeLabel: t('close') },
+        h('div', { style: style.modalBody },
+          h('div', { style: style.hint }, t('instancesHint')),
+          problem !== null
+            ? h('div', { style: style.error }, h(StateDot, { state: 'error' }), problem)
+            : null,
+          rows.length === 0
+            ? h('div', { style: style.hint }, busy ? t('refreshing') : t('instancesEmpty'))
+            : h('div', { style: style.instanceList }, body),
+          h('div', { style: style.pager },
+            h('span', { style: style.muted },
+              `${formatTemplate(t('instancesPage'), { page, total: pageCount })} · ${formatTemplate(t('instancesTotal'), { total })}`),
+            h(Button, {
+              variant: 'outline', size: 'sm', disabled: busy || page <= 1,
+              onClick: () => { setPage(current => Math.max(1, current - 1)) },
+            }, t('instancesPrev')),
+            h(Button, {
+              variant: 'outline', size: 'sm', disabled: busy || page >= pageCount,
+              onClick: () => { setPage(current => Math.min(pageCount, current + 1)) },
+            }, t('instancesNext')))))
     }
 
     /** Host facts card. */
@@ -541,6 +700,7 @@ window.__ModuleLoader__.load({
     function PanelBody(props) {
       const t = props.t ?? (key => key)
       const [facts, load, act] = usePanelFacts()
+      const [instancesOpen, setInstancesOpen] = React.useState(false)
       const refresh = React.useCallback(() => { load() }, [load])
       // 自动刷新：页面可见时每 3s 静默拉一次状态快照（含日志尾部），
       // 切到后台就停 —— 不给宿主和其它页面添无谓的轮询。
@@ -567,8 +727,18 @@ window.__ModuleLoader__.load({
           h(HostCard, { t, facts }),
           h(ServiceCard, { t, facts }),
           h(ConfigCard, { t, facts, getForm: props.getForm })),
-        h(StateCard, { t, facts, onRefresh: refresh, onAction: act }),
-        h(LogCard, { t, facts }))
+        h(StateCard, {
+          t, facts,
+          onRefresh: refresh,
+          onAction: act,
+          onInstances: () => { setInstancesOpen(true) },
+        }),
+        h(LogCard, { t, facts }),
+        h(InstancesModal, {
+          t,
+          open: instancesOpen,
+          onClose: () => { setInstancesOpen(false) },
+        }))
     }
 
     /** The sidebar's panel page (`main` slot, key = PANEL_ID). */

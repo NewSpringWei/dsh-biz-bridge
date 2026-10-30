@@ -342,10 +342,11 @@ export function apply(ctx: Context, rawConfig: Config): void {
   )
   fileLogger.info('startup', 'HTTP route registered', { prefix: '/bizbridge' })
 
-  // 7b. 服务控制面（P3）：写发现描述符 + health / shutdown 两条 exact 路由。
+  // 7b. 服务控制面（P3）：写实例记录 + health / shutdown 两条 exact 路由。
   //     - exact 优先于上面的 /bizbridge prefix，两条各只占一种方法。
-  //     - shutdown 只认描述符里的 token（只给同 DSH_HOME 的 panel 用），
-  //       拿到后先让响应刷出，再取消活动 run、关库、删描述符、退出进程。
+  //     - shutdown 只认「按 service_instance_log 最后一条 started 行现算的 esign」
+  //       （只给同 DSH_HOME 的 panel 用）；拿到后先让响应刷出，再取消活动 run、
+  //       关库、补一条 stopped 记录、退出进程。
   const profileName = (() => {
     const profileContext = ctx.get('profileContext') as { name?: unknown } | undefined
     return typeof profileContext?.name === 'string' && profileContext.name !== '' ? profileContext.name : null
@@ -370,7 +371,7 @@ export function apply(ctx: Context, rawConfig: Config): void {
       }
     },
   })
-  ctx.effect(() => () => control.dispose(), 'dsh-biz-bridge: service descriptor cleanup')
+  ctx.effect(() => () => control.dispose(), 'dsh-biz-bridge: service instance log cleanup')
   ctx.effect(
     () => ctx.webServer.register({ kind: 'exact', path: HEALTH_PATH, handler: control.handler }),
     'dsh-biz-bridge: /bizbridge/health',
@@ -380,9 +381,10 @@ export function apply(ctx: Context, rawConfig: Config): void {
     'dsh-biz-bridge: /bizbridge/shutdown',
   )
   fileLogger.info('startup', 'service control surface ready', {
-    pid: control.descriptor.pid,
-    port: control.descriptor.port,
-    version: control.descriptor.version,
+    pid: process.pid,
+    port: ctx.webServer.port,
+    version: control.version,
+    uid: control.uid,
   })
 
   // 8. 调度轮询（§7.2：effect 包裹的受管 setInterval）

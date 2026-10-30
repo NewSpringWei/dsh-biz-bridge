@@ -21,21 +21,21 @@ export const PANEL_STATUS_SCHEMA = 1
 export type DshVersionSource = 'app-boot' | 'argv' | 'env' | null
 
 /**
- * 服务态。
+ * 服务态（过去时：描述服务「已经处在」的既成状态）。
  * - `unmanaged`：不可托管（非便携包形态，或托管所需的基础设施缺失）
- * - `managed-startable`：可托管，当前未运行（P3 起由 `managed-stopped` 承载，保留别名位）
- * - `managed-stopped`：可托管，已确认停止
- * - `managed-running`：运行中且健康
- * - `orphan`：描述符残留但进程已死（被强杀），可清理后重启
- * - `conflicting`：描述符在、进程在，但健康探针不应答（启动中 / 端口被占）
+ * - `started`：已启动，运行中且健康
+ * - `stopped`：可托管，已确认停止
+ * - `orphaned`：流水里有 started 行，但进程已死（被强杀）
+ * - `conflicted`：进程在、health 不应答（启动中 / 端口被占 / 不是本服务）
+ *
+ * 只增不改：P1/P2 的读者不认识新值时按「未知态」处理即可。
  */
 export type PanelServiceState =
   | 'unmanaged'
-  | 'managed-startable'
-  | 'managed-running'
-  | 'managed-stopped'
-  | 'orphan'
-  | 'conflicting'
+  | 'started'
+  | 'stopped'
+  | 'orphaned'
+  | 'conflicted'
 
 /** 宿主自身的事实（诊断用，页面「环境」区块展示）。 */
 export interface PanelHostInfo {

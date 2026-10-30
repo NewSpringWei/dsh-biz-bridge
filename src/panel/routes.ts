@@ -6,17 +6,18 @@
  * 匹配，因此 `/bizbridge/panel/*` 与 runtime 的 `/bizbridge` 前缀可以共存。
  *
  * 方法约定：
- *   GET  /bizbridge/panel/status  状态快照（含运行态与可执行动作）
- *   GET  /bizbridge/panel/host    宿主诊断信息
- *   POST /bizbridge/panel/start   启动 bizbridge profile
- *   POST /bizbridge/panel/stop    停止 bizbridge profile
+ *   GET  /bizbridge/panel/status     状态快照（含运行态与可执行动作）
+ *   GET  /bizbridge/panel/host       宿主诊断信息
+ *   GET  /bizbridge/panel/instances  实例流水分页（?page=1&pageSize=20）
+ *   POST /bizbridge/panel/start      启动 bizbridge profile
+ *   POST /bizbridge/panel/stop       停止 bizbridge profile
  *   POST /bizbridge/panel/open-logs  用系统文件管理器打开日志目录
  */
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
 import { writeJson } from '../http/http-util.ts'
-import { buildRuntimeView, runStart, runStop } from './control.ts'
+import { PANEL_INSTANCES_PATH, buildRuntimeView, runListInstances, runStart, runStop } from './control.ts'
 import { PANEL_OPEN_LOGS_PATH, runOpenLogs } from './open-logs.ts'
 import { composePanelStatus, readHostInfo } from './status.ts'
 
@@ -34,6 +35,9 @@ export const PANEL_STOP_PATH = '/bizbridge/panel/stop'
 
 /** 用系统文件管理器打开日志目录（POST；`open-logs.ts` 里定义实际路径常量）。 */
 export { PANEL_OPEN_LOGS_PATH }
+
+/** 实例流水分页查询（GET；`control.ts` 里定义实际路径常量）。 */
+export { PANEL_INSTANCES_PATH }
 
 /** 从 req.url 取 pathname：只截掉查询串，不做编解码（webserver 的 exact 匹配已按 pathname 判等）。 */
 function pathnameOf(req: IncomingMessage): string {
@@ -66,6 +70,19 @@ export function createPanelHandler(ctx: Context, serviceProfile: string) {
         return
       }
       writeJson(res, 200, readHostInfo(ctx))
+      return
+    }
+    if (pathname === PANEL_INSTANCES_PATH) {
+      if (method !== 'GET' && method !== 'HEAD') {
+        writeJson(res, 405, {
+          error: { code: 'METHOD_NOT_ALLOWED', message: `method not allowed: ${method}`, details: {} },
+        })
+        return
+      }
+      const page = Number(new URL(req.url ?? '/', 'http://localhost').searchParams.get('page') ?? '1')
+      const pageSize = Number(new URL(req.url ?? '/', 'http://localhost').searchParams.get('pageSize') ?? '20')
+      const result = await runListInstances(Number.isFinite(page) ? page : 1, Number.isFinite(pageSize) ? pageSize : 20)
+      writeJson(res, result.status, result.body)
       return
     }
     if (pathname === PANEL_START_PATH || pathname === PANEL_STOP_PATH) {

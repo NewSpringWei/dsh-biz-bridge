@@ -16,16 +16,11 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
-import {
-  isProcessAlive,
-  originOf,
-  readServiceDescriptor,
-  removeServiceDescriptor,
-  resolveDshHome,
-  serviceFilePath,
-  type ServiceDescriptor,
-} from './descriptor.ts'
+import { computeEsign } from './esign.ts'
+import { isProcessAlive, originOf, resolveDshHome } from './descriptor.ts'
 import { probeService, type ServiceProbe } from './probe.ts'
+import { ownVersion } from './runtime-endpoint.ts'
+import type { ServiceEventRow, ServiceStore } from './store.ts'
 
 /** 服务 profile 名（与随包 cordis.patch.yml / 模板约定一致）。 */
 export const SERVICE_PROFILE = 'bizbridge'
@@ -229,13 +224,16 @@ function trim(value: string): string {
   return value.trim().split('\n').slice(-3).join(' | ')
 }
 
+/** 同进程内的启动互斥状态。 */
+let inFlightStart: Promise<StartOutcome> | null = null
+
 /**
  * 启动服务（对外）：同进程内只允许一个 start 在飞，第二个立即返回
  * `already-starting` —— 双宿主/双击按钮并发时不会重复 spawn 子进程。
  * 跨进程（两个 dsh 实例各点一次）靠端口冲突兜底：后起的那个会一直等不到
  * health，最终 timeout，不会真的起出第二个服务。
  */
-export async function startService(options: { env?: HostingEnv; startTimeoutMs?: number } = {}): Promise<StartOutcome> {
+export async function startService(options: { store: ServiceStore; env?: HostingEnv; startTimeoutMs?: number }): Promise<StartOutcome> {
   if (inFlightStart !== null) {
     return {
       ok: false,
@@ -253,24 +251,25 @@ export async function startService(options: { env?: HostingEnv; startTimeoutMs?:
   }
 }
 
-/** 同进程内的启动互斥状态。 */
-let inFlightStart: Promise<StartOutcome> | null = null
-
 /** 启动服务本体：探测已有实例 → 确保 profile → detached spawn → 等健康。 */
-async function startServiceInner(options: { env?: HostingEnv; startTimeoutMs?: number } = {}): Promise<StartOutcome> {
+async function startServiceInner(options: { store: ServiceStore; env?: HostingEnv; startTimeoutMs?: number }): Promise<StartOutcome> {
+  const { store } = options
   const env = options.env ?? detectHostingEnv()
-  const existing = await probeService({ readLogs: false })
+  const existing = await probeService({ store, readLogs: false })
   if (existing.state === 'running') {
-    return { ok: false, status: 'already-running', runtime: existing, message: `service already running (pid ${existing.descriptor?.pid})` }
+    return { ok: false, status: 'already-running', runtime: existing, message: `service already running (pid ${existing.row?.pid})` }
+  }
+  // pid 已不在：补一条 killed，把「自己关掉」与「被别人关掉」在流水里分开。
+  if (existing.state === 'stale' && existing.row !== null) {
+    appendKilled(store, existing.row, 'pid no longer alive before start')
   }
   if (!env.available) {
     return { ok: false, status: env.reason ?? 'no-bundle', runtime: existing, message: 'not a portable bundle; provision the profile manually' }
   }
-  // 残留描述符：进程已死但文件还在，先清掉再启动
-  if (existing.state === 'stale') removeServiceDescriptor()
   const prepared = await ensureProfile(env)
   if (!prepared.ok) return { ok: false, status: 'spawn-failed', runtime: existing, message: prepared.message }
 
+  const config = store.readConfig()
   const child = spawn(env.nodePath, [env.cliPath, '--profile', SERVICE_PROFILE], {
     cwd: env.bundleRoot ?? env.dshHome,
     env: { ...process.env },
@@ -279,26 +278,52 @@ async function startServiceInner(options: { env?: HostingEnv; startTimeoutMs?: n
     stdio: 'ignore',
   })
   child.unref()
+  const timeoutMs = options.startTimeoutMs ?? START_TIMEOUT_MS
   if (child.pid === undefined) {
+    recordFailed(store, config.host, config.port, null, 'spawn did not return a pid')
     return { ok: false, status: 'spawn-failed', runtime: existing, message: 'spawn did not return a pid' }
   }
-  const probe = await waitForRunning(options.startTimeoutMs ?? START_TIMEOUT_MS)
+  const probe = await waitForRunning(store, timeoutMs)
   if (probe.state === 'running') return { ok: true, status: 'started', runtime: probe }
-  return {
-    ok: false,
-    status: 'timeout',
-    runtime: probe,
-    message: `service did not become healthy within ${Math.round((options.startTimeoutMs ?? START_TIMEOUT_MS) / 1000)}s`,
+  const detail = `started pid ${child.pid} but health did not answer within ${Math.round(timeoutMs / 1000)}s`
+  recordFailed(store, config.host, config.port, child.pid, detail)
+  return { ok: false, status: 'timeout', runtime: probe, message: detail }
+}
+
+/** 追加一条 failed（写失败不影响主流程）。 */
+function recordFailed(store: ServiceStore, host: string, port: number, pid: number | null, detail: string): void {
+  try {
+    store.appendEvent({ event: 'failed', host, port, version: ownVersion(), detail, ...(pid === null ? {} : { pid }) })
+  } catch {
+    // 记录失败不阻塞
+  }
+}
+
+/** 追加一条 killed（写失败不影响主流程）。 */
+function appendKilled(store: ServiceStore, row: ServiceEventRow, detail: string): void {
+  try {
+    store.appendEvent({
+      event: 'killed',
+      issuedAt: new Date().toISOString(),
+      detail,
+      ...(row.uid === null ? {} : { uid: row.uid }),
+      ...(row.pid === null ? {} : { pid: row.pid }),
+      ...(row.host === null ? {} : { host: row.host }),
+      ...(row.port === null ? {} : { port: row.port }),
+      ...(row.version === null ? {} : { version: row.version }),
+    })
+  } catch {
+    // 记录失败不阻塞
   }
 }
 
 /** 轮询直到 state=running 或超时。 */
-export async function waitForRunning(timeoutMs: number, intervalMs = 700): Promise<ServiceProbe> {
+export async function waitForRunning(store: ServiceStore, timeoutMs: number, intervalMs = 700): Promise<ServiceProbe> {
   const deadline = Date.now() + timeoutMs
-  let last = await probeService({ readLogs: false })
+  let last = await probeService({ store, readLogs: false })
   while (probeIsUp(last) === false && Date.now() < deadline) {
     await new Promise(resolvePromise => setTimeout(resolvePromise, intervalMs))
-    last = await probeService({ readLogs: false })
+    last = await probeService({ store, readLogs: false })
   }
   return last
 }
@@ -308,37 +333,51 @@ function probeIsUp(probe: ServiceProbe): boolean {
 }
 
 /**
- * 停止服务：先请求 `/bizbridge/shutdown`（带描述符 token），等进程退出；
- * 超过宽限期就强杀（Windows 用 taskkill /T 连带子进程树）。
+ * 停止服务：从实例流水取最后一条 `started`（句柄候选）→ 用它的字段现算 esign
+ * → POST `/bizbridge/shutdown` 让服务自己退出 → 等进程消失；超过宽限期强杀。
+ * 管理面不存任何秘密：esign 是「读过那行启动记录」的证明，现算现用。
  */
-export async function stopService(options: { graceMs?: number } = {}): Promise<StopOutcome> {
-  const descriptor = readServiceDescriptor()
-  if (descriptor === null) {
-    const probe = await probeService({ readLogs: false })
-    if (probe.state === 'stopped') return { ok: true, status: 'not-running' }
-    if (probe.descriptor !== null) return killDescriptor(probe.descriptor, options.graceMs ?? STOP_GRACE_MS, 'killed')
+export async function stopService(options: { store: ServiceStore; graceMs?: number }): Promise<StopOutcome> {
+  const { store } = options
+  const probe = await probeService({ store, readLogs: false })
+  const row = probe.row
+  if (row === null || row.pid === null) {
     return { ok: true, status: 'not-running' }
   }
-  if (!isProcessAlive(descriptor.pid)) {
-    removeServiceDescriptor()
+  if (!isProcessAlive(row.pid)) {
+    appendKilled(store, row, 'pid already gone when stopping')
     return { ok: true, status: 'not-running', message: 'recorded process was already gone' }
   }
-  const requested = await requestShutdown(descriptor)
+  const requested = await requestShutdown(row)
   const graceMs = options.graceMs ?? STOP_GRACE_MS
-  const exited = await waitForExit(descriptor.pid, graceMs)
+  const exited = await waitForExit(row.pid, graceMs)
   if (exited) {
-    removeServiceDescriptor()
-    return { ok: true, status: requested ? 'stopped' : 'graceful', message: requested ? 'shutdown accepted' : 'process exited' }
+    return {
+      ok: true,
+      status: requested ? 'stopped' : 'graceful',
+      message: requested ? 'shutdown accepted' : 'process exited without shutdown ack',
+    }
   }
-  const killed = killDescriptor(descriptor, 0, 'killed')
-  return killed
+  killTarget(row.pid)
+  appendKilled(store, row, 'grace period elapsed; killed')
+  return { ok: true, status: 'killed', message: `killed pid ${row.pid}` }
 }
 
-async function requestShutdown(descriptor: ServiceDescriptor): Promise<boolean> {
+/** 用流水行的字段现算 esign，请求运行中的服务优雅退出。 */
+async function requestShutdown(row: ServiceEventRow): Promise<boolean> {
+  if (row.uid === null || row.pid === null || row.host === null || row.port === null || row.version === null) return false
   try {
-    const response = await fetch(`${originOf(descriptor)}/bizbridge/shutdown`, {
+    const esign = computeEsign({
+      uid: row.uid,
+      issuedAt: row.issuedAt,
+      pid: row.pid,
+      host: row.host,
+      port: row.port,
+      version: row.version,
+    })
+    const response = await fetch(`${originOf({ host: row.host, port: row.port })}/bizbridge/shutdown`, {
       method: 'POST',
-      headers: { 'x-bizbridge-token': descriptor.token },
+      headers: { 'x-bizbridge-esign': esign },
       signal: AbortSignal.timeout(2000),
     })
     return response.ok
@@ -357,8 +396,7 @@ async function waitForExit(pid: number, timeoutMs: number, intervalMs = 250): Pr
 }
 
 /** 强杀：Windows 用 taskkill /T 连子进程树；其它平台 SIGKILL。 */
-function killDescriptor(descriptor: ServiceDescriptor, _graceMs: number, status: string): StopOutcome {
-  const pid = descriptor.pid
+function killTarget(pid: number): void {
   try {
     if (process.platform === 'win32') {
       spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' })
@@ -368,8 +406,6 @@ function killDescriptor(descriptor: ServiceDescriptor, _graceMs: number, status:
   } catch {
     // 进程已消失
   }
-  removeServiceDescriptor()
-  return { ok: true, status, message: `killed pid ${pid}` }
 }
 
 /** 让子进程类型在 esbuild 侧被保留（仅类型用途，运行时不需要）。 */

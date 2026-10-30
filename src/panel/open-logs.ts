@@ -6,8 +6,8 @@
  *
  * 目录从哪来：runtime 的日志目录是 `resolve(cwd, config.runtime.path)/logs`
  * （见 `src/config/config.ts` 的 `resolveRuntimeLayout`），panel 不知道
- * bizbridge 的 `runtime.path`，所以优先读描述符里记下的真实路径；
- * 服务从没跑过（没有描述符）时按 layout 约定推断 `<DSH_HOME>/logs`。
+ * bizbridge 的 `runtime.path`，但两边约定 DSH_HOME 相同，所以按 layout 推断
+ * `<DSH_HOME>/logs`。
  *
  * 只做 reveal：不解析、不读取日志内容，也不判断哪一天的文件最新。
  */
@@ -15,7 +15,7 @@
 import { spawn } from 'node:child_process'
 import { existsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { readServiceDescriptor, resolveDshHome } from '../service/descriptor.ts'
+import { resolveDshHome } from '../service/descriptor.ts'
 
 /** 打开日志目录（POST）。 */
 export const PANEL_OPEN_LOGS_PATH = '/bizbridge/panel/open-logs'
@@ -31,10 +31,8 @@ export interface OpenLogsOutcome {
   }
 }
 
-/** 日志目录：优先描述符里的真实路径，否则按 layout 约定推断。 */
+/** 日志目录：按 layout 约定推断 `<DSH_HOME>/logs`。 */
 export function resolveLogsDir(): string {
-  const descriptor = readServiceDescriptor()
-  if (descriptor !== null && descriptor.logsDir.trim() !== '') return descriptor.logsDir
   return join(resolveDshHome(), 'logs')
 }
 

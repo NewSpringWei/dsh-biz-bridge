@@ -444,6 +444,11 @@ if (isWinTarget) {
 setlocal enabledelayedexpansion
 set "ROOT=%~dp0"
 set "DSH_HOME=%ROOT%runtime"
+rem temp goes to a package-local writable dir: the user temp dir can be
+rem blocked for unsigned binaries by security software (EPERM on mkdtemp).
+set "TEMP=%ROOT%runtime\tmp"
+set "TMP=%ROOT%runtime\tmp"
+if not exist "%TEMP%" mkdir "%TEMP%"
 set "PATH=%ROOT%program\node;%ROOT%program\dsh\node_modules\.bin;%PATH%"
 cd /d "%ROOT%"
 set "NODE=%ROOT%program\node\node.exe"
@@ -533,6 +538,10 @@ exit /b %ERRORLEVEL%
 #   带参数 = 原样透传给 dsh
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 export DSH_HOME="$ROOT/runtime"
+# keep temp inside the package: the system temp dir may be unwritable
+# for these binaries under a hardened host.
+export TMPDIR="$ROOT/runtime/tmp"
+mkdir -p "$TMPDIR"
 export PATH="$ROOT/program/node/bin:$ROOT/program/dsh/node_modules/.bin:$PATH"
 cd "$ROOT"
 NODE="$ROOT/program/node/bin/node"
@@ -614,6 +623,11 @@ if (isWinTarget) {
 setlocal enabledelayedexpansion
 set "ROOT=%~dp0"
 set "DSH_HOME=%ROOT%runtime"
+rem temp goes to a package-local writable dir: the user temp dir can be
+rem blocked for unsigned binaries by security software (EPERM on mkdtemp).
+set "TEMP=%ROOT%runtime\tmp"
+set "TMP=%ROOT%runtime\tmp"
+if not exist "%TEMP%" mkdir "%TEMP%"
 set "PATH=%ROOT%program\node;%ROOT%program\dsh\node_modules\.bin;%PATH%"
 cd /d "%ROOT%"
 set "NODE=%ROOT%program\node\node.exe"
@@ -687,6 +701,10 @@ exit /b %ERRORLEVEL%`, { crlf: true })
 # 与 dsh-biz-bridge.sh 共享 DSH_HOME：在 web 里配的模型与凭据桥那边直接读得到。
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 export DSH_HOME="$ROOT/runtime"
+# keep temp inside the package: the system temp dir may be unwritable
+# for these binaries under a hardened host.
+export TMPDIR="$ROOT/runtime/tmp"
+mkdir -p "$TMPDIR"
 export PATH="$ROOT/program/node/bin:$ROOT/program/dsh/node_modules/.bin:$PATH"
 cd "$ROOT"
 NODE="$ROOT/program/node/bin/node"

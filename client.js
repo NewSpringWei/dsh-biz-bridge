@@ -84,7 +84,12 @@ window.__ModuleLoader__.load({
         errorTitle: '读取失败',
         retry: '重试',
         compatTitle: '兼容性',
-        compatBody: '本插件与 DSH 0.2.1-rc.3 兼容；面板只读，不启动进程。',
+        compatDsh: 'DSH 版本',
+        compatDshValue: '^0.2.1-rc.3',
+        compatNode: 'Node',
+        compatNodeValue: '≥ 22',
+        compatRoles: '插件形态',
+        compatRolesValue: '面板（GUI）+ 服务（runtime）',
         summary: '业务桥接服务面板：只读状态',
         empty: '暂无数据',
       },
@@ -123,7 +128,12 @@ window.__ModuleLoader__.load({
         errorTitle: 'Failed to read',
         retry: 'Retry',
         compatTitle: 'Compatibility',
-        compatBody: 'Compatible with DSH 0.2.1-rc.3; the panel is read-only and starts no process.',
+        compatDsh: 'DSH version',
+        compatDshValue: '^0.2.1-rc.3',
+        compatNode: 'Node',
+        compatNodeValue: '≥ 22',
+        compatRoles: 'Package roles',
+        compatRolesValue: 'Panel (GUI) + service (runtime)',
         summary: 'Biz Bridge panel: read-only state',
         empty: 'No data',
       },
@@ -147,6 +157,26 @@ window.__ModuleLoader__.load({
       key: { color: MUTED },
       value: { fontFamily: 'var(--dsw-font-mono, ui-monospace, monospace)', fontSize: 12, wordBreak: 'break-all' },
       hint: { color: MUTED, fontSize: 11, lineHeight: 1.5 },
+      mainPage: {
+        display: 'flex', flexDirection: 'column', alignItems: 'center',
+        boxSizing: 'border-box', height: '100%', overflowY: 'auto',
+        padding: '0 clamp(24px, 4vw, 48px)',
+        color: 'var(--dsw-alias-label-primary, inherit)',
+      },
+      mainInner: {
+        display: 'flex', flexDirection: 'column', width: '100%', maxWidth: 960,
+        paddingTop: 28, paddingBottom: 48,
+      },
+      detailSection: { display: 'flex', flexDirection: 'column', gap: 12 },
+      sectionTitle: { margin: 0, fontSize: 14, lineHeight: '20px', fontWeight: 500 },
+      facts: { margin: 0 },
+      factRow: {
+        display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16,
+        minHeight: 44, padding: '8px 2px',
+        borderBottom: '0.5px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.25))',
+      },
+      factKey: { flex: 'none', fontSize: 13, lineHeight: '20px', color: 'var(--dsw-alias-label-secondary, rgba(128,128,128,0.85))' },
+      factValue: { minWidth: 0, margin: 0, fontSize: 13, lineHeight: '20px', textAlign: 'end', overflowWrap: 'anywhere' },
       flagRow: { display: 'flex', alignItems: 'center', gap: 8, padding: '4px 0' },
       flagLabel: { fontSize: 12, lineHeight: 1.5 },
       muted: { color: MUTED, fontSize: 12 },
@@ -305,8 +335,15 @@ window.__ModuleLoader__.load({
     }
 
     /** The sidebar's panel page (`main` slot, key = PANEL_ID). */
+    /**
+     * The sidebar's full page. Mirrors the host's own main panels: a centred
+     * column capped at 960px with the same clamp(24px, 4vw, 48px) inline inset
+     * (see ui-plugin-manager's PluginManagerPage.module.css `.page`).
+     */
     function PanelPage(props) {
-      return h(PanelBody, { t: props.t, getForm: props.getForm })
+      return h('div', { style: style.mainPage },
+        h('div', { style: style.mainInner },
+          h(PanelBody, { t: props.t, getForm: props.getForm })))
     }
 
     /** The plugin detail page's config view (summary and page share the body). */
@@ -345,12 +382,25 @@ window.__ModuleLoader__.load({
       return h(PanelBody, { t: props.t, getForm: props.getForm })
     }
 
-    /** A short compatibility note shown in the plugin detail page. */
+    /**
+     * Compatibility facts in the plugin detail page. Rendered with the same
+     * <section>/<h4>/<dl> structure as the host's own "Source" section so the
+     * lower half of the detail page keeps one visual rhythm.
+     */
     function CompatibilitySection(props) {
       const t = props.t ?? (key => key)
-      return h('section', { style: style.card },
-        h('div', { style: style.cardHead }, h('div', { style: style.cardTitle }, t('compatTitle'))),
-        h('div', { style: style.cardBody }, h('div', { style: style.hint }, t('compatBody'))))
+      return h('section', { style: style.detailSection },
+        h('h4', { style: style.sectionTitle }, t('compatTitle')),
+        h('dl', { style: style.facts },
+          h('div', { style: style.factRow },
+            h('dt', { style: style.factKey }, t('compatDsh')),
+            h('dd', { style: style.factValue }, t('compatDshValue'))),
+          h('div', { style: style.factRow },
+            h('dt', { style: style.factKey }, t('compatNode')),
+            h('dd', { style: style.factValue }, t('compatNodeValue'))),
+          h('div', { style: style.factRow },
+            h('dt', { style: style.factKey }, t('compatRoles')),
+            h('dd', { style: style.factValue }, t('compatRolesValue')))))
     }
 
     /**

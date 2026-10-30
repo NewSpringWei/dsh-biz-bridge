@@ -5,9 +5,13 @@
  * 托管动作。P3 起**只允许加字段、只允许扩 state 枚举**：`schema: 1` 的
  * 读者必须对未知字段无感（新增字段不得改变既有字段的语义）。
  *
- * 本文件只读宿主上下文与 `process`，不碰文件系统、不建目录、不开 DB（C6）。
- * 探测与托管动作在 `control.ts`，二者拼装由 `routes.ts` 完成（单向依赖）。
+ * 本文件只读宿主上下文、`process` 与 CLI 的 `package.json`（读清单取版本），
+ * 不建目录、不开 DB、不起进程（C6）。探测与托管动作在 `control.ts`，
+ * 二者拼装由 `routes.ts` 完成（单向依赖）。
  */
+
+import { readFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 
 /** 结构版本。只增不改：加字段不改它，改字段语义才升它。 */
 export const PANEL_STATUS_SCHEMA = 1
@@ -83,16 +87,61 @@ export interface PanelStatus {
   logTail: string[]
 }
 
+/** 版本缓存：`undefined` = 还没算过，`null` = 算过但取不到。 */
+let cachedDshVersion: string | null | undefined
+
+/**
+ * 读正在运行的 dsh 版本。
+ *
+ * 宿主没有把版本暴露到 context 里（`ProfileContext` 只有 name/dir/patchPath/...），
+ * `process.env.DSH_VERSION` 也不存在。可靠来源是 CLI 入口的包清单：
+ * `process.argv[1]` = `<...>/@deepseek-ai/dsh/lib/bin.js`，从它所在目录向上找
+ * `@deepseek-ai/dsh/package.json` 的 `version`。便携包与 npm 全局安装都成立。
+ *
+ * 只读、只算一次；任何异常返回 null（页面显示「未知」而不是报错）。
+ */
+export function resolveDshVersion(): string | null {
+  if (cachedDshVersion !== undefined) return cachedDshVersion
+  const envVersion = process.env.DSH_VERSION
+  if (typeof envVersion === 'string' && envVersion !== '') {
+    cachedDshVersion = envVersion
+    return cachedDshVersion
+  }
+  cachedDshVersion = null
+  const argv1 = process.argv[1]
+  if (typeof argv1 !== 'string' || argv1 === '') return cachedDshVersion
+  let dir = dirname(resolve(argv1))
+  for (let depth = 0; depth < 6; depth += 1) {
+    try {
+      const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as {
+        name?: unknown
+        version?: unknown
+      }
+      if (manifest.name === '@deepseek-ai/dsh'
+        && typeof manifest.version === 'string'
+        && manifest.version !== '') {
+        cachedDshVersion = manifest.version
+        return cachedDshVersion
+      }
+    } catch {
+      // 这一层没有 package.json（或不可读）：继续往上找
+    }
+    const parent = dirname(dir)
+    if (parent === dir) break
+    dir = parent
+  }
+  return cachedDshVersion
+}
+
 /** 只读宿主信息；任何分支都不产生副作用。 */
 export function readHostInfo(ctx: { get: (name: string) => unknown }): PanelHostInfo {
   const profileContext = ctx.get('profileContext') as { name?: unknown } | undefined
   const profile = typeof profileContext?.name === 'string' && profileContext.name !== ''
     ? profileContext.name
     : null
-  const envVersion = process.env.DSH_VERSION
   return {
     profile,
-    dshVersion: typeof envVersion === 'string' && envVersion !== '' ? envVersion : null,
+    dshVersion: resolveDshVersion(),
     nodeVersion: process.version,
     platform: process.platform,
     hasWebStartup: ctx.get('webStartup') !== undefined,

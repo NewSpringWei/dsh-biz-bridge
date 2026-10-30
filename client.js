@@ -79,7 +79,7 @@ window.__ModuleLoader__.load({
         runtimeNone: '服务未运行',
         healthyYes: '正常',
         healthyNo: '异常',
-        logTitle: '日志尾部',
+        logTitle: '服务日志',
         logEmpty: '暂无日志',
         reasonManagedStopped: '服务未运行，可以启动。',
         reasonOrphan: '发现上次残留的描述文件（进程已被强杀），启动时会自动清理。',
@@ -147,7 +147,7 @@ window.__ModuleLoader__.load({
         runtimeNone: 'Service is not running',
         healthyYes: 'ok',
         healthyNo: 'unhealthy',
-        logTitle: 'Log tail',
+        logTitle: 'Service log',
         logEmpty: 'No log yet',
         reasonManagedStopped: 'Service is stopped and can be started.',
         reasonOrphan: 'A stale descriptor was found (the process was killed); starting cleans it up.',
@@ -231,12 +231,14 @@ window.__ModuleLoader__.load({
       error: { color: DANGER, fontSize: 12, display: 'flex', alignItems: 'center', gap: 6 },
       toolbar: { display: 'flex', justifyContent: 'flex-end' },
       cardActions: { display: 'flex', alignItems: 'center', gap: 8 },
+      // 终端风：固定深色底 + 浅色字，不跟随主题（日志区在浅色主题下也应该是「终端」）。
       logBox: {
-        margin: 0, maxHeight: 220, overflow: 'auto', padding: 10, borderRadius: 8,
-        background: 'var(--dsw-alias-bg-module-platform, rgba(128,128,128,0.06))',
-        fontSize: 11, lineHeight: 1.5,
-        fontFamily: 'var(--dsw-font-mono, ui-monospace, monospace)',
-        whiteSpace: 'pre-wrap', wordBreak: 'break-all',
+        margin: 0, maxHeight: 300, overflow: 'auto', padding: '12px 14px', borderRadius: 8,
+        background: '#0b0e14', color: '#c9d1d9',
+        border: '1px solid rgba(255,255,255,0.08)',
+        fontSize: 12, lineHeight: 1.75,
+        fontFamily: 'var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace)',
+        whiteSpace: 'pre-wrap', wordBreak: 'break-all', tabSize: 2,
       },
     }
 
@@ -306,8 +308,10 @@ window.__ModuleLoader__.load({
      */
     function usePanelFacts() {
       const [facts, setFacts] = React.useState({ phase: 'loading', status: null, host: null, error: null, busy: null })
-      const load = React.useCallback(async () => {
-        setFacts(current => ({ ...current, phase: 'loading', error: null }))
+      const load = React.useCallback(async silent => {
+        const quiet = silent === true
+        if (!quiet) setFacts(current => ({ ...current, phase: 'loading', error: null }))
+        else setFacts(current => ({ ...current, error: null }))
         try {
           const [status, host] = await Promise.all([readJson(STATUS_URL), readJson(HOST_URL)])
           setFacts(current => ({ ...current, phase: 'ok', status, host, error: null }))
@@ -391,7 +395,19 @@ window.__ModuleLoader__.load({
           : null)
     }
 
-    /** Log tail card: last lines of the newest runtime log file. */
+    /** 单行日志最多展示多少字符（那一行 config JSON 能到 1.5k）。 */
+    const LOG_LINE_LIMIT = 260
+
+    /**
+     * Truncate one log line for display. Pure presentation: the full line is
+     * still in the file; the card is a tail preview, not a log viewer.
+     */
+    function clipLogLine(line) {
+      const text = String(line)
+      return text.length <= LOG_LINE_LIMIT ? text : text.slice(0, LOG_LINE_LIMIT) + ' …'
+    }
+
+    /** Service log card: last lines of the newest runtime log file. */
     function LogCard({ t, facts }) {
       const lines = Array.isArray(facts.status?.logTail) ? facts.status.logTail : []
       return h('section', { style: style.card },
@@ -399,7 +415,7 @@ window.__ModuleLoader__.load({
         h('div', { style: style.cardBody },
           lines.length === 0
             ? h('div', { style: style.hint }, t('logEmpty'))
-            : h('pre', { style: style.logBox }, lines.join('\n'))))
+            : h('pre', { style: style.logBox }, lines.map(clipLogLine).join('\n'))))
     }
 
     /** Host facts card. */
@@ -476,22 +492,40 @@ window.__ModuleLoader__.load({
      * sidebar page has one, the plugin detail view has one too, but a profile
      * without config forms simply renders the facts and disables the switches.
      */
+    /** 自动刷新间隔（ms）。日志尾部随状态快照一起返回，3s 够「近似实时」。 */
+    const AUTO_REFRESH_MS = 3000
+
     function PanelBody(props) {
       const t = props.t ?? (key => key)
-      const [facts, refresh, act] = usePanelFacts()
-      const [, setTick] = React.useState(0)
+      const [facts, load, act] = usePanelFacts()
+      const refresh = React.useCallback(() => { load() }, [load])
+      // 自动刷新：页面可见时每 3s 静默拉一次状态快照（含日志尾部），
+      // 切到后台就停 —— 不给宿主和其它页面添无谓的轮询。
       React.useEffect(() => {
-        const timer = setInterval(() => setTick(value => value + 1), 500)
-        return () => clearInterval(timer)
-      }, [])
+        let timer = null
+        const stop = () => {
+          if (timer !== null) { clearInterval(timer); timer = null }
+        }
+        const start = () => {
+          stop()
+          if (document.visibilityState === 'visible') {
+            timer = setInterval(() => { load(true) }, AUTO_REFRESH_MS)
+          }
+        }
+        start()
+        document.addEventListener('visibilitychange', start)
+        return () => { stop(); document.removeEventListener('visibilitychange', start) }
+      }, [load])
+      // 版式（与宿主插件详情页一致）：先三张事实卡（宿主机 / 服务 Profile / 配置），
+      // 再「服务状态」操作卡，最后是「服务日志」。
       return h('div', { style: style.page },
         h('div', { style: style.toolbar }, h('span', { style: style.muted }, t('description'))),
-        h(StateCard, { t, facts, onRefresh: refresh, onAction: act }),
-        h(LogCard, { t, facts }),
         h('div', { style: style.grid },
           h(HostCard, { t, facts }),
           h(ServiceCard, { t, facts }),
-          h(ConfigCard, { t, facts, getForm: props.getForm })))
+          h(ConfigCard, { t, facts, getForm: props.getForm })),
+        h(StateCard, { t, facts, onRefresh: refresh, onAction: act }),
+        h(LogCard, { t, facts }))
     }
 
     /** The sidebar's panel page (`main` slot, key = PANEL_ID). */

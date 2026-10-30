@@ -3,7 +3,7 @@
 ## 0.2.0-20261029
 
 详见 [`logs/0.2.0-20261029.md`](logs/0.2.0-20261029.md)
-一个包两种角色（P1）：默认入口改为 GUI 面板 `lib/panel.mjs`（挂「插件」页「业务桥接服务」tab，只读状态/宿主机/服务 profile，不起进程不开 DB），服务本体移到 `./runtime`，浏览器半边走 `./client`；随包 patch 只声明 panel 行。便携包（P2）的 `dsh-web` 启动器首次运行自动把随包插件装进 `web` profile，开箱即是「纯 web + 自带桥接服务」。修复 `release.mjs` 在 Git Bash 下 tar 误把盘符当远程主机的问题。发布 `dsh-biz-bridge-0.2.0-win-x64` 便携包。
+一个包两种角色（P1）：默认入口改为 GUI 面板 `lib/panel.mjs`（不建目录、不开 DB、不起进程），服务本体移到 `./runtime`，浏览器半边走 `./client`；随包 patch 只声明 panel 行。面板提供三个可由 `ui.*` 开关运行期挂载的入口（左侧边栏 / 设置·导航栏 / 设置·内置插件），详情页四卡只读；**不占用** `plugins.tab`（宿主留给发现位），激活改为 `ctx.inject(['webServer'], …)` 延迟注册而非 patch 里 `!!js` 门禁。产品名统一「业务桥接服务」。便携包（P2）的 `dsh-web` 启动器首次运行把随包插件装进 `web` profile，开箱即「纯 web + 自带桥接服务」；启动器把临时目录指向包内 `runtime/tmp`（规避安全软件对系统临时目录的写入拦截，曾有 `spill-local` EPERM 致 `1 entry did not activate`）。修复 `release.mjs` 在 Git Bash 下 tar 误把盘符当远程主机的问题。发布 `dsh-biz-bridge-0.2.0-win-x64` 便携包。
 
 ## 0.1.5-20261019
 

@@ -16,3 +16,6 @@ data/
 # 受限环境（无法写入已存在的 lib/ 与 release/）下的构建与待归位产物
 lib-build/
 release-pending/
+
+# finding-ledger / hook 状态（工具产物，非源码）
+.mimosa/

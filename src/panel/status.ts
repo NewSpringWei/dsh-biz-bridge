@@ -94,6 +94,8 @@ export interface PanelStatus {
    * 读者必须按「可能为空」处理 —— 服务从未运行、日志目录不存在都返回空。
    */
   logTail: string[]
+  /** 日志目录绝对路径（`open-logs` 打开的就是它）。 */
+  logDir: string
 }
 
 /**
@@ -223,6 +225,7 @@ export interface PanelRuntimeViewInput {
   hosting: PanelHostingInfo
   /** 日志尾部；探测时未包含日志则为空数组。 */
   logTail?: string[]
+  logDir?: string
 }
 
 /** 把静态宿主事实与动态运行态拼成完整快照。 */
@@ -241,5 +244,6 @@ export function composePanelStatus(
     hosting: view.hosting,
     host: readHostInfo(ctx),
     logTail: view.logTail ?? [],
+    logDir: view.logDir ?? '',
   }
 }

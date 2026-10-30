@@ -81,6 +81,10 @@ window.__ModuleLoader__.load({
         healthyNo: '异常',
         logTitle: '服务日志',
         logEmpty: '暂无日志',
+        logDirLabel: '目录',
+        actionOpenLogs: '打开日志文件夹',
+        actionOpening: '正在打开…',
+        openLogsError: '打开失败',
         reasonManagedStopped: '服务未运行，可以启动。',
         reasonOrphan: '发现上次残留的描述文件（进程已被强杀），启动时会自动清理。',
         reasonConflicting: '进程在但健康探针不应答，可能仍在启动，或端口被占用。',
@@ -149,6 +153,10 @@ window.__ModuleLoader__.load({
         healthyNo: 'unhealthy',
         logTitle: 'Service log',
         logEmpty: 'No log yet',
+        logDirLabel: 'Folder',
+        actionOpenLogs: 'Open log folder',
+        actionOpening: 'Opening…',
+        openLogsError: 'Open failed',
         reasonManagedStopped: 'Service is stopped and can be started.',
         reasonOrphan: 'A stale descriptor was found (the process was killed); starting cleans it up.',
         reasonConflicting: 'The process is alive but the health probe does not answer — still starting, or the port is taken.',
@@ -410,9 +418,44 @@ window.__ModuleLoader__.load({
     /** Service log card: last lines of the newest runtime log file. */
     function LogCard({ t, facts }) {
       const lines = Array.isArray(facts.status?.logTail) ? facts.status.logTail : []
+      const logDir = typeof facts.status?.logDir === 'string' ? facts.status.logDir : ''
+      const [opening, setOpening] = React.useState(false)
+      const [problem, setProblem] = React.useState(null)
+      // 浏览器打不开本地目录，这一步落到 Host：POST 让它用系统文件管理器 reveal。
+      const openFolder = React.useCallback(async () => {
+        setOpening(true)
+        setProblem(null)
+        try {
+          const response = await fetch(new URL('/bizbridge/panel/open-logs', window.location.origin), {
+            method: 'POST',
+            headers: { accept: 'application/json' },
+          })
+          const body = await response.json().catch(() => null)
+          if (!response.ok) {
+            const detail = body && typeof body.message === 'string' && body.message !== ''
+              ? body.message
+              : `HTTP ${response.status}`
+            setProblem(detail)
+          }
+        } catch (error) {
+          setProblem(error instanceof Error ? error.message : String(error))
+        } finally {
+          setOpening(false)
+        }
+      }, [])
       return h('section', { style: style.card },
-        h('div', { style: style.cardHead }, h('div', { style: style.cardTitle }, t('logTitle'))),
+        h('div', { style: style.cardHead },
+          h('div', { style: style.cardTitle }, t('logTitle')),
+          h('div', { style: style.cardActions },
+            h(Button, { variant: 'outline', size: 'sm', disabled: opening, onClick: openFolder },
+              opening ? t('actionOpening') : t('actionOpenLogs')))),
         h('div', { style: style.cardBody },
+          logDir !== ''
+            ? h('div', { style: style.hint }, `${t('logDirLabel')}：${logDir}`)
+            : null,
+          problem !== null
+            ? h('div', { style: style.error }, h(StateDot, { state: 'error' }), `${t('openLogsError')}：${problem}`)
+            : null,
           lines.length === 0
             ? h('div', { style: style.hint }, t('logEmpty'))
             : h('pre', { style: style.logBox }, lines.map(clipLogLine).join('\n'))))

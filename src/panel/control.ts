@@ -13,6 +13,7 @@
  */
 
 import { detectHostingEnv, startService, stopService, type StartOutcome, type StopOutcome } from '../service/launcher.ts'
+import { resolveLogsDir } from './open-logs.ts'
 import { probeService, type ServiceProbe } from '../service/probe.ts'
 import type { PanelHostingInfo, PanelRuntimeInfo, PanelServiceState } from './status.ts'
 
@@ -28,6 +29,8 @@ export interface PanelRuntimeView {
   hosting: PanelHostingInfo
   /** 日志尾部（仅详情请求时带）。 */
   logTail: string[]
+  /** 日志目录绝对路径：界面上显示、`open-logs` 按钮也用同一个目录。 */
+  logDir: string
 }
 
 function originOf(probe: ServiceProbe): string {
@@ -56,7 +59,7 @@ export async function buildRuntimeView(options: { includeLogs?: boolean } = {}):
       version: p.descriptor.version,
     }
   }
-  const base = { runtime: runtimeOf(probe), hosting, logTail: probe.logTail }
+  const base = { runtime: runtimeOf(probe), hosting, logTail: probe.logTail, logDir: resolveLogsDir() }
   if (probe.state === 'running') {
     return { ...base, state: 'managed-running', reason: 'healthy', actions: ['stop', 'logs'] }
   }

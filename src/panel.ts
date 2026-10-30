@@ -22,6 +22,7 @@ import { PanelConfig as PanelConfigSchema, resolvePanelConfig, type PanelConfig 
 import {
   createPanelHandler,
   PANEL_HOST_PATH,
+  PANEL_OPEN_LOGS_PATH,
   PANEL_START_PATH,
   PANEL_STATUS_PATH,
   PANEL_STOP_PATH,
@@ -56,6 +57,10 @@ export function apply(ctx: Context, rawConfig: PanelConfig): void {
     webCtx.effect(
       () => webCtx.webServer.register({ kind: 'exact', path: PANEL_STOP_PATH, handler }),
       'bizbridge-panel: stop route',
+    )
+    webCtx.effect(
+      () => webCtx.webServer.register({ kind: 'exact', path: PANEL_OPEN_LOGS_PATH, handler }),
+      'bizbridge-panel: open-logs route',
     )
   })
 }

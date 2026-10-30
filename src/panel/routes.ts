@@ -10,12 +10,14 @@
  *   GET  /bizbridge/panel/host    宿主诊断信息
  *   POST /bizbridge/panel/start   启动 bizbridge profile
  *   POST /bizbridge/panel/stop    停止 bizbridge profile
+ *   POST /bizbridge/panel/open-logs  用系统文件管理器打开日志目录
  */
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
 import { writeJson } from '../http/http-util.ts'
 import { buildRuntimeView, runStart, runStop } from './control.ts'
+import { PANEL_OPEN_LOGS_PATH, runOpenLogs } from './open-logs.ts'
 import { composePanelStatus, readHostInfo } from './status.ts'
 
 /** 纳管状态快照。 */
@@ -30,6 +32,9 @@ export const PANEL_START_PATH = '/bizbridge/panel/start'
 /** 停止托管服务（POST）。 */
 export const PANEL_STOP_PATH = '/bizbridge/panel/stop'
 
+/** 用系统文件管理器打开日志目录（POST；`open-logs.ts` 里定义实际路径常量）。 */
+export { PANEL_OPEN_LOGS_PATH }
+
 /** 从 req.url 取 pathname：只截掉查询串，不做编解码（webserver 的 exact 匹配已按 pathname 判等）。 */
 function pathnameOf(req: IncomingMessage): string {
   const url = req.url ?? '/'
@@ -37,7 +42,7 @@ function pathnameOf(req: IncomingMessage): string {
   return cut === -1 ? url : url.slice(0, cut)
 }
 
-/** panel 的请求处理器（四条 exact 路由共用一个入口）。 */
+/** panel 的请求处理器（五条 exact 路由共用一个入口）。 */
 export function createPanelHandler(ctx: Context, serviceProfile: string) {
   return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const pathname = pathnameOf(req)
@@ -71,6 +76,17 @@ export function createPanelHandler(ctx: Context, serviceProfile: string) {
         return
       }
       const result = pathname === PANEL_START_PATH ? await runStart() : await runStop()
+      writeJson(res, result.status, result.body)
+      return
+    }
+    if (pathname === PANEL_OPEN_LOGS_PATH) {
+      if (method !== 'POST') {
+        writeJson(res, 405, {
+          error: { code: 'METHOD_NOT_ALLOWED', message: `method not allowed: ${method}`, details: {} },
+        })
+        return
+      }
+      const result = runOpenLogs()
       writeJson(res, result.status, result.body)
       return
     }

@@ -5,16 +5,20 @@
  * 托管动作。P3 起**只允许加字段、只允许扩 state 枚举**：`schema: 1` 的
  * 读者必须对未知字段无感（新增字段不得改变既有字段的语义）。
  *
- * 本文件只读宿主上下文、`process` 与 CLI 的 `package.json`（读清单取版本），
+ * 本文件只读宿主上下文、`process` 与宿主包清单（读清单取版本），
  * 不建目录、不开 DB、不起进程（C6）。探测与托管动作在 `control.ts`，
  * 二者拼装由 `routes.ts` 完成（单向依赖）。
  */
 
 import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 
 /** 结构版本。只增不改：加字段不改它，改字段语义才升它。 */
 export const PANEL_STATUS_SCHEMA = 1
+
+/** dsh 版本的解析来源：诊断「为什么显示未知」用，对读者只是附加信息。 */
+export type DshVersionSource = 'app-boot' | 'argv' | 'env' | null
 
 /**
  * 服务态。
@@ -39,6 +43,11 @@ export interface PanelHostInfo {
   profile: string | null
   /** 宿主 dsh 版本；取不到可靠来源时为 null。 */
   dshVersion: string | null
+  /**
+   * `dshVersion` 来自哪条来源（诊断用）：`app-boot` = 官方包清单路线，
+   * `argv` = CLI 入口反推，`env` = 环境变量，`null` = 取不到。
+   */
+  dshVersionSource: DshVersionSource
   nodeVersion: string
   platform: string
   /** 宿主是否提供 webStartup（Web GUI 组合）；desktop/headless 下可能为 false。 */
@@ -87,24 +96,73 @@ export interface PanelStatus {
   logTail: string[]
 }
 
+/**
+ * 读一份 package.json 的 `version`；`expectedName` 给了就同时校验 `name`。
+ * 任何异常都当作「读不到」返回 null —— 版本显示缺失比抛错更合适。
+ */
+function readManifestVersion(manifestPath: string, expectedName?: string): string | null {
+  try {
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
+      name?: unknown
+      version?: unknown
+    }
+    if (typeof manifest.version !== 'string' || manifest.version.trim() === '') return null
+    if (expectedName !== undefined && manifest.name !== expectedName) return null
+    return manifest.version
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 官方路线：`@deepseek-ai/dsh-app-boot` 的清单版本就是 dsh 运行时版本。
+ *
+ * 宿主自己的 `getDshRuntimeVersion()`（`packages/boot/app-boot/src/plugin-compatibility.ts`）
+ * 就是用 `new URL('../package.json', import.meta.url)` 读这个包的清单 —— 它能在包内
+ * 相对定位，我们这个外部插件只能靠解析器把它找出来。
+ *
+ * profile 里的插件本不该直接依赖 app-boot，所以这里用 `createRequire` 动态解析、
+ * 失败就静默回退（普通 dsh 安装里解析链由宿主的 runtime interception 供给）。
+ */
+function versionFromAppBoot(): string | null {
+  try {
+    const manifestPath = createRequire(import.meta.url).resolve('@deepseek-ai/dsh-app-boot/package.json')
+    return readManifestVersion(manifestPath, '@deepseek-ai/dsh-app-boot')
+  } catch {
+    return null
+  }
+}
+
 /** 版本缓存：`undefined` = 还没算过，`null` = 算过但取不到。 */
 let cachedDshVersion: string | null | undefined
+let cachedDshVersionSource: DshVersionSource = null
 
 /**
  * 读正在运行的 dsh 版本。
  *
  * 宿主没有把版本暴露到 context 里（`ProfileContext` 只有 name/dir/patchPath/...），
- * `process.env.DSH_VERSION` 也不存在。可靠来源是 CLI 入口的包清单：
- * `process.argv[1]` = `<...>/@deepseek-ai/dsh/lib/bin.js`，从它所在目录向上找
- * `@deepseek-ai/dsh/package.json` 的 `version`。便携包与 npm 全局安装都成立。
+ * `process.env.DSH_VERSION` 通常也不存在。三条来源，从官方到兜底：
+ *
+ * 1. `@deepseek-ai/dsh-app-boot/package.json` 的 `version` —— 宿主
+ *    `getDshRuntimeVersion()` 读的就是它，是本插件的首选；
+ * 2. `process.argv[1]`（= `<...>/@deepseek-ai/dsh/lib/bin.js`）向上找
+ *    `@deepseek-ai/dsh/package.json` —— 便携包与 npm 全局安装都成立；
+ * 3. `process.env.DSH_VERSION` —— 有些打包渠道会设，设了就信它。
  *
  * 只读、只算一次；任何异常返回 null（页面显示「未知」而不是报错）。
  */
 export function resolveDshVersion(): string | null {
   if (cachedDshVersion !== undefined) return cachedDshVersion
+  const appBootVersion = versionFromAppBoot()
+  if (appBootVersion !== null) {
+    cachedDshVersion = appBootVersion
+    cachedDshVersionSource = 'app-boot'
+    return cachedDshVersion
+  }
   const envVersion = process.env.DSH_VERSION
   if (typeof envVersion === 'string' && envVersion !== '') {
     cachedDshVersion = envVersion
+    cachedDshVersionSource = 'env'
     return cachedDshVersion
   }
   cachedDshVersion = null
@@ -121,6 +179,7 @@ export function resolveDshVersion(): string | null {
         && typeof manifest.version === 'string'
         && manifest.version !== '') {
         cachedDshVersion = manifest.version
+        cachedDshVersionSource = 'argv'
         return cachedDshVersion
       }
     } catch {
@@ -133,6 +192,12 @@ export function resolveDshVersion(): string | null {
   return cachedDshVersion
 }
 
+/** 版本号的解析来源；`null` 表示还没解析过或取不到版本。 */
+export function dshVersionSource(): DshVersionSource {
+  resolveDshVersion()
+  return cachedDshVersionSource
+}
+
 /** 只读宿主信息；任何分支都不产生副作用。 */
 export function readHostInfo(ctx: { get: (name: string) => unknown }): PanelHostInfo {
   const profileContext = ctx.get('profileContext') as { name?: unknown } | undefined
@@ -142,6 +207,7 @@ export function readHostInfo(ctx: { get: (name: string) => unknown }): PanelHost
   return {
     profile,
     dshVersion: resolveDshVersion(),
+    dshVersionSource: dshVersionSource(),
     nodeVersion: process.version,
     platform: process.platform,
     hasWebStartup: ctx.get('webStartup') !== undefined,

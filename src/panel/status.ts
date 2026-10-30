@@ -77,6 +77,15 @@ export interface PanelRuntimeInfo {
   version: string
 }
 
+/** 服务配置（`service_config` 表）+ 当前是否允许编辑。 */
+export interface PanelServiceConfigView {
+  profile: string
+  host: string
+  port: number
+  /** 运行中不允许改：改端口/换 profile 都要重启才生效。 */
+  editable: boolean
+}
+
 /** GET /bizbridge/panel/status 的响应体。 */
 export interface PanelStatus {
   schema: number
@@ -88,6 +97,8 @@ export interface PanelStatus {
   actions: string[]
   runtime: PanelRuntimeInfo | null
   hosting: PanelHostingInfo
+  /** `service_config` 表当前值（面板配置卡的读写对象）。 */
+  serviceConfig: PanelServiceConfigView
   host: PanelHostInfo
   /**
    * 服务日志尾部（P3）。只读快照，最多几十行；`actions` 不含 `logs` 时为空数组。
@@ -223,6 +234,7 @@ export interface PanelRuntimeViewInput {
   actions: string[]
   runtime: PanelRuntimeInfo | null
   hosting: PanelHostingInfo
+  serviceConfig: PanelServiceConfigView
   /** 日志尾部；探测时未包含日志则为空数组。 */
   logTail?: string[]
   logDir?: string
@@ -242,6 +254,7 @@ export function composePanelStatus(
     actions: view.actions,
     runtime: view.runtime,
     hosting: view.hosting,
+    serviceConfig: view.serviceConfig,
     host: readHostInfo(ctx),
     logTail: view.logTail ?? [],
     logDir: view.logDir ?? '',

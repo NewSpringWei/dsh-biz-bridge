@@ -11,13 +11,22 @@
  *   GET  /bizbridge/panel/instances  实例流水分页（?page=1&pageSize=20）
  *   POST /bizbridge/panel/start      启动 bizbridge profile
  *   POST /bizbridge/panel/stop       停止 bizbridge profile
+ *   POST /bizbridge/panel/config     保存服务配置（运行中拒绝）
  *   POST /bizbridge/panel/open-logs  用系统文件管理器打开日志目录
  */
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
-import { writeJson } from '../http/http-util.ts'
-import { PANEL_INSTANCES_PATH, buildRuntimeView, runListInstances, runStart, runStop } from './control.ts'
+import { parseJsonBody, readBody, writeJson } from '../http/http-util.ts'
+import {
+  PANEL_CONFIG_PATH,
+  PANEL_INSTANCES_PATH,
+  buildRuntimeView,
+  runListInstances,
+  runSaveConfig,
+  runStart,
+  runStop,
+} from './control.ts'
 import { PANEL_OPEN_LOGS_PATH, runOpenLogs } from './open-logs.ts'
 import { composePanelStatus, readHostInfo } from './status.ts'
 
@@ -38,6 +47,9 @@ export { PANEL_OPEN_LOGS_PATH }
 
 /** 实例流水分页查询（GET；`control.ts` 里定义实际路径常量）。 */
 export { PANEL_INSTANCES_PATH }
+
+/** 服务配置保存（POST；`control.ts` 里定义实际路径常量）。 */
+export { PANEL_CONFIG_PATH }
 
 /** 从 req.url 取 pathname：只截掉查询串，不做编解码（webserver 的 exact 匹配已按 pathname 判等）。 */
 function pathnameOf(req: IncomingMessage): string {
@@ -93,6 +105,26 @@ export function createPanelHandler(ctx: Context, serviceProfile: string) {
         return
       }
       const result = pathname === PANEL_START_PATH ? await runStart() : await runStop()
+      writeJson(res, result.status, result.body)
+      return
+    }
+    if (pathname === PANEL_CONFIG_PATH) {
+      if (method !== 'POST') {
+        writeJson(res, 405, {
+          error: { code: 'METHOD_NOT_ALLOWED', message: `method not allowed: ${method}`, details: {} },
+        })
+        return
+      }
+      let input: Record<string, unknown> = {}
+      try {
+        input = parseJsonBody(await readBody(req))
+      } catch {
+        writeJson(res, 400, {
+          error: { code: 'BAD_REQUEST', message: 'request body is not valid JSON', details: {} },
+        })
+        return
+      }
+      const result = await runSaveConfig({ port: input.port, host: input.host, profile: input.profile })
       writeJson(res, result.status, result.body)
       return
     }

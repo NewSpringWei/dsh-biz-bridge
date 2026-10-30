@@ -14,16 +14,17 @@
  */
 
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { computeEsign } from './esign.ts'
 import { isProcessAlive, originOf, resolveDshHome } from './descriptor.ts'
 import { probeService, type ServiceProbe } from './probe.ts'
 import { ownVersion } from './runtime-endpoint.ts'
-import type { ServiceEventRow, ServiceStore } from './store.ts'
+import type { ServiceConfig, ServiceEventRow, ServiceStore } from './store.ts'
+import { DEFAULT_SERVICE_PROFILE } from './store.ts'
 
-/** 服务 profile 名（与随包 cordis.patch.yml / 模板约定一致）。 */
-export const SERVICE_PROFILE = 'bizbridge'
+/** 服务 profile 名（缺省值；实际以 service_config.profile 为准）。 */
+export const SERVICE_PROFILE = DEFAULT_SERVICE_PROFILE
 
 /** 启动后等健康的上限（首次运行要装插件，宽一点）。 */
 export const START_TIMEOUT_MS = 90_000
@@ -53,9 +54,9 @@ export interface HostingEnv {
 }
 
 /** 探测托管环境。找不到时返回 available=false 与原因，不抛。 */
-export function detectHostingEnv(): HostingEnv {
+export function detectHostingEnv(profileName: string = SERVICE_PROFILE): HostingEnv {
   const dshHome = resolveDshHome()
-  const profileDir = join(dshHome, 'profiles', SERVICE_PROFILE)
+  const profileDir = join(dshHome, 'profiles', profileName)
   const nodePath = process.execPath
   const argv1 = process.argv[1]
   const cliPath = typeof argv1 === 'string' && argv1 !== '' ? argv1 : ''
@@ -130,7 +131,7 @@ export interface StopOutcome {
 }
 
 /** 确保 bizbridge profile 里有当前版本的插件，并把模板播进 profile（仅缺失时）。 */
-async function ensureProfile(env: HostingEnv): Promise<{ ok: boolean; message?: string }> {
+async function ensureProfile(env: HostingEnv, config: ServiceConfig): Promise<{ ok: boolean; message?: string }> {
   const profilePackage = join(env.profileDir, 'package.json')
   const tgzName = basename(env.tgzPath ?? '')
   let needAdd = true
@@ -143,12 +144,12 @@ async function ensureProfile(env: HostingEnv): Promise<{ ok: boolean; message?: 
   }
   if (needAdd) {
     if (existsSync(profilePackage)) {
-      await runCli(env, ['plugin', '--profile', SERVICE_PROFILE, 'remove', 'dsh-biz-bridge'])
+      await runCli(env, ['plugin', '--profile', config.profile, 'remove', 'dsh-biz-bridge'])
     }
-    const add = await runCli(env, ['plugin', '--profile', SERVICE_PROFILE, 'add', env.tgzPath ?? ''])
+    const add = await runCli(env, ['plugin', '--profile', config.profile, 'add', env.tgzPath ?? ''])
     if (!add.ok) return { ok: false, message: `plugin add failed: ${trim(add.stderr) || trim(add.stdout)}` }
   }
-  ensureProfilePatch(env)
+  ensureProfilePatch(env, config)
   return { ok: true }
 }
 
@@ -173,13 +174,53 @@ const MANAGED_PATCH_BLOCK = `
 `
 
 /**
+ * 把 profile patch 里 webserver 的端口改成期望值。
+ *
+ * 端口的唯一真相在 `service_config.port`；模板只是初值。改端口要重启生效，
+ * 所以调用方必须保证服务当前没在跑（control 层把关）。
+ * 只动 `- id: webserver` 块内的 `port:`，用户自写的其它 port 不受影响。
+ *
+ * @returns 是否真的改动了文件
+ */
+const WEBSERVER_PORT_RE = /(id:\s*webserver[\s\S]{0,600}?\n[ \t]*port:\s*)(\d+)/
+
+export function syncPatchPort(patchPath: string, port: number): boolean {
+  let text = ''
+  try {
+    if (!existsSync(patchPath)) return false
+    text = readFileSync(patchPath, 'utf8')
+  } catch {
+    return false
+  }
+  const next = text.replace(WEBSERVER_PORT_RE, (_whole, head: string) => `${head}${String(port)}`)
+  if (next === text) return false
+  try {
+    writeFileSync(patchPath, next, 'utf8')
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 把 service_config 里的端口同步到**已存在**的 profile patch（不播种、不建目录）。
+ * 保存配置时用；服务没装过就什么也不做。
+ */
+export function syncStoredPatchPort(config: ServiceConfig): boolean {
+  const env = detectHostingEnv(config.profile)
+  if (!env.available) return false
+  return syncPatchPort(join(env.profileDir, 'cordis.patch.yml'), config.port)
+}
+
+/**
  * 播种/修复 bizbridge profile 的 cordis.patch.yml。
  *
  * `dsh plugin add` 会给新 profile 生成一个空数组 `[]`，bundles 里的
  * `dsh-biz-bridge` 于是按随包 patch 加载 —— 那是 panel 入口。这里保证 patch 里
  * 有模板全文（首次）或至少追加 runtime 入口行 + 禁用面板行（用户自写过时）。
+ * 两种情况最后都把 webserver 端口对齐到 service_config。
  */
-function ensureProfilePatch(env: HostingEnv): void {
+function ensureProfilePatch(env: HostingEnv, config: ServiceConfig): void {
   const patch = join(env.profileDir, 'cordis.patch.yml')
   const template = join(env.templatesDir ?? '', 'cordis.patch.yml')
   mkdirSync(env.profileDir, { recursive: true })
@@ -189,7 +230,11 @@ function ensureProfilePatch(env: HostingEnv): void {
   } catch {
     text = ''
   }
-  if (text.includes(RUNTIME_ENTRY_MARKER)) return
+  if (text.includes(RUNTIME_ENTRY_MARKER)) {
+    // 已有受管 patch：只把端口对齐到配置（改端口要重启生效，调用方已把关）。
+    syncPatchPort(patch, config.port)
+    return
+  }
   const meaningful = text
     .split('\n')
     .filter(line => line.trim() !== '' && !line.trim().startsWith('#'))
@@ -197,9 +242,10 @@ function ensureProfilePatch(env: HostingEnv): void {
     .trim()
   if (meaningful === '' || meaningful === '[]') {
     copyFileSync(template, patch)
-    return
+  } else {
+    appendFileSync(patch, MANAGED_PATCH_BLOCK, 'utf8')
   }
-  appendFileSync(patch, MANAGED_PATCH_BLOCK, 'utf8')
+  syncPatchPort(patch, config.port)
 }
 
 /** 跑一次 CLI（同步等待，但不阻塞事件循环之外的其它工作；命令本身是子进程）。 */
@@ -254,7 +300,9 @@ export async function startService(options: { store: ServiceStore; env?: Hosting
 /** 启动服务本体：探测已有实例 → 确保 profile → detached spawn → 等健康。 */
 async function startServiceInner(options: { store: ServiceStore; env?: HostingEnv; startTimeoutMs?: number }): Promise<StartOutcome> {
   const { store } = options
-  const env = options.env ?? detectHostingEnv()
+  // 配置是启动的唯一真相：profile / 端口都先读表，再据此探测托管环境。
+  const config = store.readConfig()
+  const env = options.env ?? detectHostingEnv(config.profile)
   const existing = await probeService({ store, readLogs: false })
   if (existing.state === 'running') {
     return { ok: false, status: 'already-running', runtime: existing, message: `service already running (pid ${existing.row?.pid})` }
@@ -266,11 +314,10 @@ async function startServiceInner(options: { store: ServiceStore; env?: HostingEn
   if (!env.available) {
     return { ok: false, status: env.reason ?? 'no-bundle', runtime: existing, message: 'not a portable bundle; provision the profile manually' }
   }
-  const prepared = await ensureProfile(env)
+  const prepared = await ensureProfile(env, config)
   if (!prepared.ok) return { ok: false, status: 'spawn-failed', runtime: existing, message: prepared.message }
 
-  const config = store.readConfig()
-  const child = spawn(env.nodePath, [env.cliPath, '--profile', SERVICE_PROFILE], {
+  const child = spawn(env.nodePath, [env.cliPath, '--profile', config.profile], {
     cwd: env.bundleRoot ?? env.dshHome,
     env: { ...process.env },
     detached: true,

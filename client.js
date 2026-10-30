@@ -30,7 +30,7 @@ window.__ModuleLoader__.load({
     var exports = module.exports
 
     const React = require('react')
-    const { Button, Modal, StateDot, Switch } = require('@deepseek-ai/dsh-client-ui-primitives')
+    const { Button, Input, Modal, StateDot, Switch } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
 
     /** The bundle package name: the key `plugins.bundle.config` is addressed by. */
@@ -124,6 +124,14 @@ window.__ModuleLoader__.load({
         serviceHint: '后续阶段的服务进程运行在独立 profile 中，可由宿主启动/停止并监控状态。',
         configTitle: '配置',
         configProfile: '服务 Profile',
+        configPort: '服务端口',
+        configPortHint: '改端口后需重启服务生效；服务运行中不可改。',
+        configPortLocked: '服务运行中，停止后可改端口。',
+        configPortInvalid: '端口需为 1024–65535 的整数。',
+        actionSaveConfig: '保存',
+        actionSaving: '保存中…',
+        configSaveOk: '已保存，下次启动生效。',
+        configSaveError: '保存失败',
         configSettingsTab: '在设置里显示入口',
         configSidebar: '在左侧边栏显示入口',
         configPluginsTab: '在设置-内置插件里显示入口',
@@ -215,6 +223,14 @@ window.__ModuleLoader__.load({
         serviceHint: 'Later phases run the service in its own profile so the host can start, stop and monitor it.',
         configTitle: 'Configuration',
         configProfile: 'Service profile',
+        configPort: 'Service port',
+        configPortHint: 'The new port takes effect on the next start; not editable while running.',
+        configPortLocked: 'Service is running — stop it to change the port.',
+        configPortInvalid: 'Port must be an integer between 1024 and 65535.',
+        actionSaveConfig: 'Save',
+        actionSaving: 'Saving…',
+        configSaveOk: 'Saved; takes effect on next start.',
+        configSaveError: 'Save failed',
         configSettingsTab: 'Show entry in Settings',
         configSidebar: 'Show entry in the sidebar',
         configPluginsTab: 'Show entry under Settings › Plugins',
@@ -274,6 +290,10 @@ window.__ModuleLoader__.load({
       },
       factKey: { flex: 'none', fontSize: 13, lineHeight: '20px', color: 'var(--dsw-alias-label-secondary, rgba(128,128,128,0.85))' },
       factValue: { minWidth: 0, margin: 0, fontSize: 13, lineHeight: '20px', textAlign: 'end', overflowWrap: 'anywhere' },
+      portRow: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '2px 0' },
+      portControls: { display: 'flex', alignItems: 'center', gap: 8, flex: 'none' },
+      portInput: { width: 96 },
+      hintDanger: { color: DANGER, fontSize: 11, lineHeight: 1.5 },
       flagRow: { display: 'flex', alignItems: 'center', gap: 8, padding: '4px 0' },
       flagLabel: { fontSize: 12, lineHeight: 1.5 },
       muted: { color: MUTED, fontSize: 12 },
@@ -642,16 +662,6 @@ window.__ModuleLoader__.load({
           h('div', { style: style.hint }, t('serviceHint'))))
     }
 
-    /** P1 has no write surface; this card states it plainly. */
-    function ConfigCard({ t, facts }) {
-      return h('section', { style: style.card },
-        h('div', { style: style.cardHead }, h('div', { style: style.cardTitle }, t('configTitle'))),
-        h('div', { style: style.cardBody },
-          factRow(t, t('configProfile'), facts.status?.serviceProfile),
-          factRow(t, t('configSettingsTab'), t('configOff')),
-          h('div', { style: style.hint }, t('configReadonly'))))
-    }
-
     /**
      * One entry switch. Controlled by the caller; `disabled` while the host has
      * not projected the config schema yet (there is nothing to write to).
@@ -667,7 +677,7 @@ window.__ModuleLoader__.load({
         h('span', { style: style.flagLabel }, props.label))
     }
 
-    /** Configuration card: read-only facts plus the three entry switches. */
+    /** Configuration card: service port plus the three entry switches. */
     function ConfigCard(props) {
       const t = props.t
       const form = props.getForm?.()
@@ -679,10 +689,66 @@ window.__ModuleLoader__.load({
         if (target?.mutate === undefined) return
         void target.mutate([{ op: 'set', path: ['ui', key], value: next }])
       }
+      // 服务端口（service_config 表）：运行中不可改，改完要重启才生效。
+      const serviceConfig = props.facts?.status?.serviceConfig ?? {}
+      const port = typeof serviceConfig.port === 'number' ? serviceConfig.port : null
+      const editable = serviceConfig.editable === true
+      const [draft, setDraft] = React.useState(port === null ? '' : String(port))
+      const [phase, setPhase] = React.useState('idle')
+      const [problem, setProblem] = React.useState('')
+      React.useEffect(() => {
+        if (port !== null) setDraft(String(port))
+      }, [port])
+      const submit = () => {
+        const next = Number(draft)
+        if (!Number.isInteger(next) || next < 1024 || next > 65535) {
+          setPhase('error')
+          setProblem(t('configPortInvalid'))
+          return
+        }
+        setPhase('saving')
+        setProblem('')
+        void fetch(new URL('/bizbridge/panel/config', window.location.origin), {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ port: next }),
+        })
+          .then(async res => {
+            const body = await res.json().catch(() => ({}))
+            if (!res.ok || body.ok !== true) {
+              setPhase('error')
+              setProblem(String(body.message ?? t('configSaveError')))
+              return
+            }
+            setPhase('ok')
+            props.onSaved?.()
+          })
+          .catch(err => {
+            setPhase('error')
+            setProblem(String(err?.message ?? err))
+          })
+      }
       return h('section', { style: style.card },
         h('div', { style: style.cardHead }, h('div', { style: style.cardTitle }, t('configTitle'))),
         h('div', { style: style.cardBody },
-          factRow(t, t('configProfile'), props.facts.status?.serviceProfile),
+          factRow(t, t('configProfile'), serviceConfig.profile ?? props.facts.status?.serviceProfile),
+          h('div', { style: style.portRow },
+            h('span', { style: style.factKey }, t('configPort')),
+            h('div', { style: style.portControls },
+              h('span', { style: style.portInput },
+                h(Input, {
+                  value: draft,
+                  disabled: !editable || phase === 'saving',
+                  onChange: event => { setDraft(event.target.value); setPhase('idle'); setProblem('') },
+                })),
+              h(Button, {
+                variant: 'outline', size: 'sm',
+                disabled: !editable || phase === 'saving',
+                onClick: submit,
+              }, phase === 'saving' ? t('actionSaving') : t('actionSaveConfig')))),
+          editable ? h('div', { style: style.hint }, t('configPortHint')) : h('div', { style: style.hint }, t('configPortLocked')),
+          phase === 'ok' ? h('div', { style: style.hint }, t('configSaveOk')) : null,
+          phase === 'error' ? h('div', { style: style.hintDanger }, problem) : null,
           h(FlagRow, { label: t('configSidebar'), checked: ui.showSidebarEntry !== false, disabled: !ready, onChange: next => save('showSidebarEntry', next) }),
           h(FlagRow, { label: t('configPluginsTab'), checked: ui.showPluginsTab === true, disabled: !ready, onChange: next => save('showPluginsTab', next) }),
           h(FlagRow, { label: t('configSettingsTab'), checked: ui.showSettingsTab === true, disabled: !ready, onChange: next => save('showSettingsTab', next) }),
@@ -726,7 +792,7 @@ window.__ModuleLoader__.load({
         h('div', { style: style.grid },
           h(HostCard, { t, facts }),
           h(ServiceCard, { t, facts }),
-          h(ConfigCard, { t, facts, getForm: props.getForm })),
+          h(ConfigCard, { t, facts, getForm: props.getForm, onSaved: () => { load(true) } })),
         h(StateCard, {
           t, facts,
           onRefresh: refresh,

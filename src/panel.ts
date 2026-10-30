@@ -21,6 +21,7 @@ import type {} from '@deepseek-ai/dsh-host-webserver'
 import { PanelConfig as PanelConfigSchema, resolvePanelConfig, type PanelConfig } from './panel/config.ts'
 import {
   createPanelHandler,
+  PANEL_CONFIG_PATH,
   PANEL_HOST_PATH,
   PANEL_INSTANCES_PATH,
   PANEL_OPEN_LOGS_PATH,
@@ -54,6 +55,10 @@ export function apply(ctx: Context, rawConfig: PanelConfig): void {
     webCtx.effect(
       () => webCtx.webServer.register({ kind: 'exact', path: PANEL_INSTANCES_PATH, handler }),
       'bizbridge-panel: instances route',
+    )
+    webCtx.effect(
+      () => webCtx.webServer.register({ kind: 'exact', path: PANEL_CONFIG_PATH, handler }),
+      'bizbridge-panel: config route',
     )
     webCtx.effect(
       () => webCtx.webServer.register({ kind: 'exact', path: PANEL_START_PATH, handler }),

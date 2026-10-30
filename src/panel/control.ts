@@ -16,11 +16,23 @@
  */
 
 import { resolveDshHome } from '../service/descriptor.ts'
-import { detectHostingEnv, startService, stopService, type StartOutcome, type StopOutcome } from '../service/launcher.ts'
-import { openServiceStore, resolveServiceDbPath, type ServiceStore } from '../service/store.ts'
+import {
+  detectHostingEnv,
+  startService,
+  stopService,
+  syncStoredPatchPort,
+  type StartOutcome,
+  type StopOutcome,
+} from '../service/launcher.ts'
+import { openServiceStore, resolveServiceDbPath, type ServiceConfig, type ServiceStore } from '../service/store.ts'
 import { resolveLogsDir } from './open-logs.ts'
 import { probeService, type ServiceProbe } from '../service/probe.ts'
-import type { PanelHostingInfo, PanelRuntimeInfo, PanelServiceState } from './status.ts'
+import type {
+  PanelHostingInfo,
+  PanelRuntimeInfo,
+  PanelServiceConfigView,
+  PanelServiceState,
+} from './status.ts'
 
 /** 面板看到的 runtime 运行态。 */
 export interface PanelRuntimeView {
@@ -32,6 +44,8 @@ export interface PanelRuntimeView {
   runtime: PanelRuntimeInfo | null
   /** 托管环境（便携包）是否可用。 */
   hosting: PanelHostingInfo
+  /** `service_config` 表的当前值。 */
+  serviceConfig: PanelServiceConfigView
   /** 日志尾部（仅详情请求时带）。 */
   logTail: string[]
   /** 日志目录绝对路径：界面上显示、`open-logs` 按钮也用同一个目录。 */
@@ -70,20 +84,35 @@ function originOfRow(host: string | null, port: number): string {
 
 /** 探测 + 托管环境 → 面板视图。 */
 export async function buildRuntimeView(options: { includeLogs?: boolean } = {}): Promise<PanelRuntimeView> {
-  const [probe, env] = await withStore(async store => [
-    await probeService({
+  const [probe, config] = await withStore(async store => {
+    const config = store.readConfig()
+    const probe = await probeService({
       store,
       logsDir: resolveLogsDir(),
       readLogs: options.includeLogs === true,
-    }),
-    detectHostingEnv(),
-  ] as const)
+    })
+    return [probe, config] as const
+  })
+  // profile 名以表为准：用户可能把服务 profile 换掉。
+  const env = detectHostingEnv(config.profile)
   const hosting = {
     available: env.available,
     reason: env.reason,
     hint: env.available ? null : '当前不是便携包形态：请用 dsh-biz-bridge.cmd / dsh plugin add 手工部署桥接服务',
   }
-  const base = { runtime: runtimeOf(probe), hosting, logTail: probe.logTail, logDir: resolveLogsDir() }
+  const base = {
+    runtime: runtimeOf(probe),
+    hosting,
+    serviceConfig: {
+      profile: config.profile,
+      host: config.host,
+      port: config.port,
+      // 进程在跑（started / conflicted）时一律不给改：端口 next start 才生效。
+      editable: env.available && (probe.state === 'stopped' || probe.state === 'stale'),
+    },
+    logTail: probe.logTail,
+    logDir: resolveLogsDir(),
+  }
   if (probe.state === 'running') {
     return { ...base, state: 'started', reason: 'healthy', actions: ['stop', 'logs'] }
   }
@@ -123,6 +152,66 @@ export async function runStop(): Promise<{ status: number; body: unknown }> {
 
 /** 实例流水查询路径（GET，分页倒序）。 */
 export const PANEL_INSTANCES_PATH = '/bizbridge/panel/instances'
+
+/** 服务配置读写路径（POST，仅运行中禁改）。 */
+export const PANEL_CONFIG_PATH = '/bizbridge/panel/config'
+
+/**
+ * 保存服务配置 → HTTP 响应体。
+ *
+ * 规则（m02754 第 2 点）：改端口/换 profile 都要重启才生效，因此进程活着时
+ * 直接 409 拒绝，不做「先存下来下次生效」的隐式行为 —— 那种行为会让面板显示
+ * 的配置和实际监听端口对不上。
+ */
+export async function runSaveConfig(input: {
+  port?: unknown
+  host?: unknown
+  profile?: unknown
+}): Promise<{ status: number; body: unknown }> {
+  const wantedPort = input.port === undefined ? undefined : Number(input.port)
+  if (wantedPort !== undefined && (!Number.isInteger(wantedPort) || wantedPort < 1024 || wantedPort > 65535)) {
+    return {
+      status: 400,
+      body: { ok: false, status: 'bad-port', message: 'port must be an integer between 1024 and 65535' },
+    }
+  }
+  return withStore(async store => {
+    const config = store.readConfig()
+    const probe = await probeService({ store, readLogs: false })
+    if (probe.state === 'running' || probe.state === 'unreachable') {
+      return {
+        status: 409,
+        body: { ok: false, status: 'running', message: 'stop the service before changing its configuration' },
+      }
+    }
+    const patch: Partial<Pick<ServiceConfig, 'profile' | 'host' | 'port'>> = {}
+    if (wantedPort !== undefined) patch.port = wantedPort
+    if (typeof input.host === 'string' && input.host.trim() !== '') patch.host = input.host.trim()
+    if (typeof input.profile === 'string' && input.profile.trim() !== '') patch.profile = input.profile.trim()
+    if (Object.keys(patch).length === 0) {
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          serviceConfig: { profile: config.profile, host: config.host, port: config.port },
+          patchSynced: false,
+        },
+      }
+    }
+    const next = store.writeConfig(patch)
+    // 端口不是「下次启动才用」的纯配置：profile patch 里的 webserver 端口也要同步，
+    // 否则下次启动会监听旧端口，界面显示的却是新端口。
+    const patchSynced = syncStoredPatchPort(next)
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        serviceConfig: { profile: next.profile, host: next.host, port: next.port },
+        patchSynced,
+      },
+    }
+  })
+}
 
 /**
  * 实例流水 → HTTP 响应体。

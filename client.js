@@ -54,13 +54,37 @@ window.__ModuleLoader__.load({
         panel: '业务桥接服务',
         tab: '业务桥接服务',
         settingsTab: '业务桥接服务',
-        description: '把业务系统接到 DSH 的桥接服务（P1：只读状态面板）',
+        description: '把业务系统接到 DSH 的桥接服务（P3：可在宿主内启动 / 停止并监控）',
         refresh: '刷新',
         refreshing: '读取中…',
         stateTitle: '服务状态',
         stateUnmanaged: '未托管',
         stateManaged: '已托管',
         stateUnknown: '未知',
+        stateRunning: '运行中',
+        stateStopped: '未运行',
+        stateOrphan: '残留进程',
+        stateConflicting: '状态异常',
+        actionStart: '启动',
+        actionStop: '停止',
+        actionStarting: '启动中…',
+        actionStopping: '停止中…',
+        runtimeTitle: '运行态',
+        runtimePid: 'PID',
+        runtimePort: '端口',
+        runtimeUptime: '运行时长',
+        runtimeVersion: '版本',
+        runtimeHealthy: '健康',
+        runtimeOrigin: '地址',
+        runtimeNone: '服务未运行',
+        healthyYes: '正常',
+        healthyNo: '异常',
+        logTitle: '日志尾部',
+        logEmpty: '暂无日志',
+        reasonManagedStopped: '服务未运行，可以启动。',
+        reasonOrphan: '发现上次残留的描述文件（进程已被强杀），启动时会自动清理。',
+        reasonConflicting: '进程在但健康探针不应答，可能仍在启动，或端口被占用。',
+        reasonUnmanaged: '当前不是便携包形态，无法托管；请用 dsh-biz-bridge.cmd 手工部署。',
         reasonP1: 'P1 范围内只提供只读面板；能力服务、SDK 与托管在后续阶段接入。',
         reasonGeneric: '当前阶段尚未接入托管能力。',
         hostTitle: '宿主机',
@@ -90,7 +114,7 @@ window.__ModuleLoader__.load({
         compatNodeValue: '≥ 22',
         compatRoles: '插件形态',
         compatRolesValue: '面板（GUI）+ 服务（runtime）',
-        summary: '业务桥接服务面板：只读状态',
+        summary: '业务桥接服务面板：启动、停止并监控桥接服务',
         empty: '暂无数据',
       },
       en: {
@@ -98,13 +122,37 @@ window.__ModuleLoader__.load({
         panel: 'Biz Bridge Service',
         tab: 'Biz Bridge Service',
         settingsTab: 'Biz Bridge Service',
-        description: 'Bridge service that connects business systems to DSH (P1: read-only panel)',
+        description: 'Bridge service that connects business systems to DSH (P3: start, stop and monitor from the host)',
         refresh: 'Refresh',
         refreshing: 'Loading…',
         stateTitle: 'Service state',
         stateUnmanaged: 'Unmanaged',
         stateManaged: 'Managed',
         stateUnknown: 'Unknown',
+        stateRunning: 'Running',
+        stateStopped: 'Stopped',
+        stateOrphan: 'Orphaned',
+        stateConflicting: 'Conflicting',
+        actionStart: 'Start',
+        actionStop: 'Stop',
+        actionStarting: 'Starting…',
+        actionStopping: 'Stopping…',
+        runtimeTitle: 'Runtime',
+        runtimePid: 'PID',
+        runtimePort: 'Port',
+        runtimeUptime: 'Uptime',
+        runtimeVersion: 'Version',
+        runtimeHealthy: 'Healthy',
+        runtimeOrigin: 'Origin',
+        runtimeNone: 'Service is not running',
+        healthyYes: 'ok',
+        healthyNo: 'unhealthy',
+        logTitle: 'Log tail',
+        logEmpty: 'No log yet',
+        reasonManagedStopped: 'Service is stopped and can be started.',
+        reasonOrphan: 'A stale descriptor was found (the process was killed); starting cleans it up.',
+        reasonConflicting: 'The process is alive but the health probe does not answer — still starting, or the port is taken.',
+        reasonUnmanaged: 'This is not the portable bundle layout, so the service cannot be supervised; deploy with dsh-biz-bridge.cmd.',
         reasonP1: 'P1 only ships a read-only panel; capability service, SDK and supervision arrive in later phases.',
         reasonGeneric: 'Supervision is not wired yet at this stage.',
         hostTitle: 'Host',
@@ -134,7 +182,7 @@ window.__ModuleLoader__.load({
         compatNodeValue: '≥ 22',
         compatRoles: 'Package roles',
         compatRolesValue: 'Panel (GUI) + service (runtime)',
-        summary: 'Biz Bridge panel: read-only state',
+        summary: 'Biz Bridge panel: start, stop and monitor the service',
         empty: 'No data',
       },
     }
@@ -182,6 +230,14 @@ window.__ModuleLoader__.load({
       muted: { color: MUTED, fontSize: 12 },
       error: { color: DANGER, fontSize: 12, display: 'flex', alignItems: 'center', gap: 6 },
       toolbar: { display: 'flex', justifyContent: 'flex-end' },
+      cardActions: { display: 'flex', alignItems: 'center', gap: 8 },
+      logBox: {
+        margin: 0, maxHeight: 220, overflow: 'auto', padding: 10, borderRadius: 8,
+        background: 'var(--dsw-alias-bg-module-platform, rgba(128,128,128,0.06))',
+        fontSize: 11, lineHeight: 1.5,
+        fontFamily: 'var(--dsw-font-mono, ui-monospace, monospace)',
+        whiteSpace: 'pre-wrap', wordBreak: 'break-all',
+      },
     }
 
     /** Read one panel route; throws on a non-2xx answer so callers can surface it. */
@@ -193,9 +249,47 @@ window.__ModuleLoader__.load({
 
     /** Map the panel's state word onto a StateDot state. */
     function dotOf(state) {
-      if (state === 'managed') return 'done'
-      if (state === 'unmanaged') return 'idle'
-      return 'warning'
+      if (state === 'managed-running' || state === 'managed') return 'done'
+      if (state === 'orphan' || state === 'conflicting') return 'warning'
+      return 'idle'
+    }
+
+    /** Human label for a service state. */
+    function stateTextOf(t, state) {
+      if (state === 'managed-running' || state === 'managed') return t('stateRunning')
+      if (state === 'managed-stopped' || state === 'managed-startable') return t('stateStopped')
+      if (state === 'orphan') return t('stateOrphan')
+      if (state === 'conflicting') return t('stateConflicting')
+      if (state === 'unmanaged') return t('stateUnmanaged')
+      return t('stateUnknown')
+    }
+
+    /** Human label for the snapshot's reason short-code. */
+    function reasonTextOf(t, reason) {
+      if (reason === 'healthy') return t('healthyYes')
+      if (reason === 'stopped') return t('reasonManagedStopped')
+      if (reason === 'stale-descriptor') return t('reasonOrphan')
+      if (reason === 'process-alive-but-unhealthy') return t('reasonConflicting')
+      if (reason === 'no-bundle') return t('reasonUnmanaged')
+      if (reason === 'p1-scope') return t('reasonP1')
+      return reason === undefined || reason === '' ? t('reasonGeneric') : String(reason)
+    }
+
+    /** 123456 ms → "2m 3s" / "1h 5m" / "42s"; null when unknown. */
+    function formatUptime(ms) {
+      if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return null
+      const total = Math.floor(ms / 1000)
+      const hours = Math.floor(total / 3600)
+      const minutes = Math.floor((total % 3600) / 60)
+      const seconds = total % 60
+      if (hours > 0) return `${hours}h ${minutes}m`
+      if (minutes > 0) return `${minutes}m ${seconds}s`
+      return `${seconds}s`
+    }
+
+    /** One action URL under the panel prefix. */
+    function actionUrl(action) {
+      return `/bizbridge/panel/${action}`
     }
 
     /** One key/value line. */
@@ -205,42 +299,107 @@ window.__ModuleLoader__.load({
         h('span', { style: style.value }, value === undefined || value === null || value === '' ? t('hostUnknown') : String(value)))
     }
 
-    /** Shared load hook: fetch both panel routes once and expose a refresh. */
+    /**
+     * Shared load hook: fetch both panel routes once, expose `refresh` and
+     * `act(action)` (POST start/stop, then reload). `busy` holds the in-flight
+     * action name so buttons can show a pending label.
+     */
     function usePanelFacts() {
-      const [facts, setFacts] = React.useState({ phase: 'loading', status: null, host: null, error: null })
+      const [facts, setFacts] = React.useState({ phase: 'loading', status: null, host: null, error: null, busy: null })
       const load = React.useCallback(async () => {
         setFacts(current => ({ ...current, phase: 'loading', error: null }))
         try {
           const [status, host] = await Promise.all([readJson(STATUS_URL), readJson(HOST_URL)])
-          setFacts({ phase: 'ok', status, host, error: null })
+          setFacts(current => ({ ...current, phase: 'ok', status, host, error: null }))
         } catch (error) {
-          setFacts({ phase: 'error', status: null, host: null, error: String(error?.message ?? error) })
+          setFacts(current => ({ ...current, phase: 'error', error: String(error?.message ?? error) }))
         }
       }, [])
+      const act = React.useCallback(async action => {
+        setFacts(current => ({ ...current, busy: action, error: null }))
+        try {
+          const response = await fetch(new URL(actionUrl(action), window.location.origin), {
+            method: 'POST',
+            headers: { accept: 'application/json' },
+          })
+          const body = await response.json().catch(() => null)
+          if (!response.ok) {
+            const detail = body && typeof body.message === 'string' && body.message !== '' ? `: ${body.message}` : ''
+            throw new Error(`${action} → HTTP ${response.status}${detail}`)
+          }
+          await load()
+        } catch (error) {
+          setFacts(current => ({ ...current, phase: 'error', error: String(error?.message ?? error) }))
+        } finally {
+          setFacts(current => ({ ...current, busy: null }))
+        }
+      }, [load])
       React.useEffect(() => { load() }, [load])
-      return [facts, load]
+      return [facts, load, act]
     }
 
-    /** Service state card: the one thing P1 actually reports. */
-    function StateCard({ t, facts, onRefresh }) {
+    /** Service state card: state, runtime facts, and the start/stop actions. */
+    function StateCard({ t, facts, onRefresh, onAction }) {
       const status = facts.status
       const state = status?.state ?? 'unknown'
-      const stateText = state === 'managed' ? t('stateManaged') : state === 'unmanaged' ? t('stateUnmanaged') : t('stateUnknown')
-      const reason = status?.reason === 'p1-scope' ? t('reasonP1') : status?.reason === undefined ? t('reasonGeneric') : status.reason
+      const runtime = status?.runtime ?? null
+      const actions = Array.isArray(status?.actions) ? status.actions : []
+      const busy = facts.busy
+      const runtimeRows = runtime === null
+        ? [h('div', { key: 'none', style: style.hint }, t('runtimeNone'))]
+        : [
+            factRow(t, t('runtimePid'), runtime.pid),
+            factRow(t, t('runtimePort'), runtime.port),
+            factRow(t, t('runtimeOrigin'), runtime.origin),
+            factRow(t, t('runtimeUptime'), formatUptime(runtime.uptimeMs)),
+            factRow(t, t('runtimeVersion'), runtime.version),
+            factRow(t, t('runtimeHealthy'), runtime.healthy ? t('healthyYes') : t('healthyNo')),
+          ]
+      const actionButtons = actions
+        .filter(action => action === 'start' || action === 'stop')
+        .map(action => {
+          const label = action === 'start' ? t('actionStart') : t('actionStop')
+          const pendingLabel = action === 'start' ? t('actionStarting') : t('actionStopping')
+          return h(Button, {
+            key: action,
+            variant: 'outline',
+            size: 'sm',
+            disabled: busy !== null,
+            onClick: () => { onAction(action) },
+          }, busy === action ? pendingLabel : label)
+        })
+      const hosting = status?.hosting
       return h('section', { style: style.card },
         h('div', { style: style.cardHead },
           h('div', { style: style.cardTitle },
             h(StateDot, { state: facts.phase === 'error' ? 'error' : dotOf(state) }),
             t('stateTitle')),
-          h(Button, { variant: 'outline', size: 'sm', onClick: onRefresh, disabled: facts.phase === 'loading' },
-            facts.phase === 'loading' ? t('refreshing') : t('refresh'))),
+          h('div', { style: style.cardActions },
+            actionButtons,
+            h(Button, { variant: 'outline', size: 'sm', onClick: onRefresh, disabled: facts.phase === 'loading' },
+              facts.phase === 'loading' ? t('refreshing') : t('refresh')))),
         h('div', { style: style.cardBody },
           h('div', { style: style.row },
             h('span', { style: style.key }, t('stateTitle')),
-            h('span', { style: style.value }, stateText)),
+            h('span', { style: style.value }, stateTextOf(t, state))),
           facts.phase === 'error'
             ? h('div', { style: style.error }, h(StateDot, { state: 'error' }), facts.error)
-            : h('div', { style: style.hint }, reason)))
+            : h('div', { style: style.hint }, reasonTextOf(t, status?.reason))),
+        h('div', { style: style.cardBody }, runtimeRows),
+        hosting !== undefined && hosting.available !== true && typeof hosting.hint === 'string' && hosting.hint !== ''
+          ? h('div', { style: style.hint }, hosting.hint)
+          : null)
+    }
+
+    /** Log tail card: last lines of the newest runtime log file. */
+    function LogCard({ t, facts }) {
+      const lines = Array.isArray(facts.status?.logTail) ? facts.status.logTail : []
+      return h('section', { style: style.card },
+        h('div', { style: style.cardHead }, h('div', { style: style.cardTitle }, t('logTitle'))),
+        h('div', { style: style.cardBody },
+          lines.length === 0
+            ? h('div', { style: style.hint }, t('logEmpty'))
+            : h('pre', { style: style.logBox }, lines.join('\n'))))
     }
 
     /** Host facts card. */
@@ -319,7 +478,7 @@ window.__ModuleLoader__.load({
      */
     function PanelBody(props) {
       const t = props.t ?? (key => key)
-      const [facts, refresh] = usePanelFacts()
+      const [facts, refresh, act] = usePanelFacts()
       const [, setTick] = React.useState(0)
       React.useEffect(() => {
         const timer = setInterval(() => setTick(value => value + 1), 500)
@@ -327,7 +486,8 @@ window.__ModuleLoader__.load({
       }, [])
       return h('div', { style: style.page },
         h('div', { style: style.toolbar }, h('span', { style: style.muted }, t('description'))),
-        h(StateCard, { t, facts, onRefresh: refresh }),
+        h(StateCard, { t, facts, onRefresh: refresh, onAction: act }),
+        h(LogCard, { t, facts }),
         h('div', { style: style.grid },
           h(HostCard, { t, facts }),
           h(ServiceCard, { t, facts }),

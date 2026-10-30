@@ -3,7 +3,9 @@
  *
  * 一个包两种角色（规划 v0.3 §5 P1 / exec-01 C1）：
  * - panel（本文件，裸包名 = `.` 出口）：装进 web/desktop 的 GUI profile，
- *   只注册只读路由、给 Plugins 页提供状态快照，**不建目录、不开 DB、不起进程**。
+ *   注册只读状态路由与 P3 的启停路由，**不建目录、不开 DB、自己不起桥服务进程**
+ *   （P3 起它会按用户点击去 spawn 独立的 bizbridge profile 子进程，但宿主这一侧
+ *   仍然不建 DB、不写业务数据）。
  * - runtime（`./runtime` 出口 = src/index.ts）：装进独立的 bizbridge profile，
  *   承载完整的桥接服务（SQLite 队列、/bizbridge 前缀、调度器）。
  *
@@ -17,7 +19,13 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import { PanelConfig as PanelConfigSchema, resolvePanelConfig, type PanelConfig } from './panel/config.ts'
-import { createPanelHandler, PANEL_HOST_PATH, PANEL_STATUS_PATH } from './panel/routes.ts'
+import {
+  createPanelHandler,
+  PANEL_HOST_PATH,
+  PANEL_START_PATH,
+  PANEL_STATUS_PATH,
+  PANEL_STOP_PATH,
+} from './panel/routes.ts'
 
 /** 插件名（诊断用；patch 行 id 是 `bizbridge-panel`）。 */
 export const name = 'bizbridge-panel'
@@ -40,6 +48,14 @@ export function apply(ctx: Context, rawConfig: PanelConfig): void {
     webCtx.effect(
       () => webCtx.webServer.register({ kind: 'exact', path: PANEL_HOST_PATH, handler }),
       'bizbridge-panel: host route',
+    )
+    webCtx.effect(
+      () => webCtx.webServer.register({ kind: 'exact', path: PANEL_START_PATH, handler }),
+      'bizbridge-panel: start route',
+    )
+    webCtx.effect(
+      () => webCtx.webServer.register({ kind: 'exact', path: PANEL_STOP_PATH, handler }),
+      'bizbridge-panel: stop route',
     )
   })
 }

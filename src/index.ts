@@ -42,6 +42,7 @@ import { FileLogger } from './core/logger.ts'
 import { decodeSessionEvent, type SessionEventLike } from './dsh/gateway.ts'
 import { modelCatalogSummary } from './core/models-config.ts'
 import { syncModelProviders, type ModelSyncOutcome, type ModelSyncSource, type ModelSyncState } from './core/models-sync.ts'
+import { createRuntimeControl, HEALTH_PATH, SHUTDOWN_PATH } from './service/runtime-endpoint.ts'
 
 /** 配置 schema 的 TS 接口（设计 §8.1 的扁平形态）。 */
 export interface Config {
@@ -340,6 +341,49 @@ export function apply(ctx: Context, rawConfig: Config): void {
     'dsh-biz-bridge: /bizbridge route',
   )
   fileLogger.info('startup', 'HTTP route registered', { prefix: '/bizbridge' })
+
+  // 7b. 服务控制面（P3）：写发现描述符 + health / shutdown 两条 exact 路由。
+  //     - exact 优先于上面的 /bizbridge prefix，两条各只占一种方法。
+  //     - shutdown 只认描述符里的 token（只给同 DSH_HOME 的 panel 用），
+  //       拿到后先让响应刷出，再取消活动 run、关库、删描述符、退出进程。
+  const profileName = (() => {
+    const profileContext = ctx.get('profileContext') as { name?: unknown } | undefined
+    return typeof profileContext?.name === 'string' && profileContext.name !== '' ? profileContext.name : null
+  })()
+  const control = createRuntimeControl({
+    port: ctx.webServer.port,
+    host: ctx.webServer.host,
+    runtimeRoot: layout.root,
+    logsDir: layout.logsDir,
+    dbFile: layout.dbFile,
+    profile: profileName,
+    onShutdown: () => {
+      try {
+        hub.cancelAll('service shutdown')
+      } catch {
+        // 取消失败不阻止退出
+      }
+      try {
+        db.close()
+      } catch {
+        // 已关闭
+      }
+    },
+  })
+  ctx.effect(() => () => control.dispose(), 'dsh-biz-bridge: service descriptor cleanup')
+  ctx.effect(
+    () => ctx.webServer.register({ kind: 'exact', path: HEALTH_PATH, handler: control.handler }),
+    'dsh-biz-bridge: /bizbridge/health',
+  )
+  ctx.effect(
+    () => ctx.webServer.register({ kind: 'exact', path: SHUTDOWN_PATH, handler: control.handler }),
+    'dsh-biz-bridge: /bizbridge/shutdown',
+  )
+  fileLogger.info('startup', 'service control surface ready', {
+    pid: control.descriptor.pid,
+    port: control.descriptor.port,
+    version: control.descriptor.version,
+  })
 
   // 8. 调度轮询（§7.2：effect 包裹的受管 setInterval）
   ctx.effect(() => {

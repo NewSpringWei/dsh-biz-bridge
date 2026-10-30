@@ -20,6 +20,15 @@
         compressionLevel: 1
         compressionThresholdBytes: 1024
 
+    # ── 服务本体（runtime 入口）────────────────────────────────────────
+    # 随包 cordis.patch.yml 会 insert 一行 id=bizbridge-panel / name=dsh-biz-bridge，
+    # 那是 **GUI 面板**（包根 "." 出口）。桥接 profile 要跑的是服务本体，必须显式
+    # 挂子路径入口；否则 profile 起来的是面板 —— 没有 /bizbridge 业务路由也没有
+    # 控制面，web 面板看起来「启动成功」但永远等不到 health。
+    # 配置（runtime.path / database / models ...）在下面 §4 用同一个 id 覆盖。
+    - id: dsh-biz-bridge
+      name: dsh-biz-bridge/runtime
+
     # ── Office 技能（可选）：让桥接会话能读/写 docx、xlsx、pptx ──────────
     # DSH 自带这两个插件（dsh-skill-office 提供 office-docx / office-pptx / office-xlsx），
     # 但它们默认只挂在 sdk-app bundle；桥接 profile = dsh-base + 本插件，需在此显式挂上。
@@ -124,3 +133,10 @@
       # 内网联调（回调地址指向本机）时必须显式放开，且**仅**放开回调：
       # allowInternalCallbackHosts: true
       # allowedHosts: ["files.biz.example.com"]   # 收紧拉取来源（空 = 不限制）
+
+# 5) 禁用 GUI 面板行
+#    随包 patch 在**任何**包含本包的 profile 里都会 insert id=bizbridge-panel 行
+#    （name=dsh-biz-bridge，即面板入口）。桥接服务 profile 不需要面板：
+#    面板只在 dsh-web / desktop 里跑，服务本体没有 GUI。
+- id: bizbridge-panel
+  disabled: true

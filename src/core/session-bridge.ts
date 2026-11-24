@@ -68,7 +68,7 @@ export interface SessionGateway {
    * @param selection - 本轮显式指定的 agent 覆盖项；`provider` 与 `model` **不成对时保持上次的选择**
    *   （单给一个 DSH 会直接报 `agent has no provider/model`，形状校验在 ops 层已做过）。
    */
-  applyModelSelection(agent: BridgeAgent, sessionId: string, selection?: AgentParamOverrides): void
+  applyModelSelection(agent: BridgeAgent, sessionId: string, selection?: AgentParamOverrides): Promise<void>
 }
 
 /** 目录物理等值比较（同 realpath；解析失败回退词法，对齐 ACP sameDirectory）。 */
@@ -113,8 +113,10 @@ export class AgentPool {
      * 实例级 `agentOptions` 只在 create/resume 进 DSH，复用 live agent 时无处可去。
      * 收成一个局部函数，是为了让"返回 agent"与"应用选择"在四条路径上不可能走散。
      */
-    const applied = (agent: BridgeAgent): BridgeAgent => {
-      this.gateway.applyModelSelection(agent, sessionId, agentOptions)
+    const applied = async (agent: BridgeAgent): Promise<BridgeAgent> => {
+      // 0.2.2 起 select 前要由调用方校验选择（宿主 Model.select 契约），这一步是异步的：
+      // 坏选择会让 openAgent 失败并由 HTTP 层回一条明确错误，而不是写进 durable state。
+      await this.gateway.applyModelSelection(agent, sessionId, agentOptions)
       return agent
     }
     // a. 已有 live agent → 直接复用（agents.get；绝不 resume——resume 会与 live

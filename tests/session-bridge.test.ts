@@ -44,8 +44,9 @@ function makeGateway(overrides: Partial<{
     applied,
     // 模型选择走 agent 自己的作用域（真实网关里是 installModelSelection），
     // 不进 `calls` —— 决策流的断言仍然只看 live/stat/resume/create 四步。
-    applyModelSelection(_agent: BridgeAgent, sessionId: string, selection?: AgentParamOverrides): void {
+    applyModelSelection(_agent: BridgeAgent, sessionId: string, selection?: AgentParamOverrides): Promise<void> {
       applied.push({ sessionId, selection })
+      return Promise.resolve()
     },
     liveAgent(sessionId: string): BridgeAgent | undefined {
       calls.push(`live:${sessionId}`)

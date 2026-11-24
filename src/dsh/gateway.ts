@@ -28,7 +28,7 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { clientWorkspaceDir } from '../config/config.ts'
 import { NotImplementedError } from '../shared/errors.ts'
-import { modelSelectionInstallLog, modelSwitchLog, type SessionModelSelection } from '../core/model-selection.ts'
+import { modelSelectionInstallLog, modelSwitchLog, sameModelSelection, type SessionModelSelection } from '../core/model-selection.ts'
 import type { BridgeAgent, SessionGateway } from '../core/session-bridge.ts'
 import type { AttachmentAdmissionPort } from '../core/attachments.ts'
 import type {
@@ -127,11 +127,22 @@ export function createSessionGateway(
   /**
    * 把本轮模型选择装到 agent 上（§5.2.2）。
    *
-   * 只写成 `current` 而不动 DSH 的任何内部状态：每步请求 DSH 自己会把
-   * `system-prompt/assemble` 的快照应用到 `agent/request`，并在路由变化时往会话追加
-   * 一条"model changed"通告 —— 所以这里不需要、也不应该自己拼提示词。
+   * DSH 0.2.2 起选择归属 Agent 的 durable state（`agent.model.select()` 会写
+   * `model/selection` 会话事件），`installModelSelection` 只负责“模型已切换”的通告注入
+   * —— 所以这里既不需要、也不应该自己拼提示词。
+   *
+   * **select 之前必须自己校验**：rc.5 的 `Model.select` 文档明确「Callers own model
+   * availability and capability validation」。坏值一旦写进 durable state 会随会话日志重放，
+   * 该会话此后每一轮都在 `prepareCall` 失败，重启也不自愈 —— rc.3 的 `ModelSelectionRef`
+   * 只在进程内存里，重启即自愈，所以这是迁移到 durable state 后**必须补的校验**。
+   * 官方 GUI 的 `selectModel` 同样是先 `ctx.llm.resolveCallConfig(selected)` 再
+   * `agent.model.select(selected)`。
    */
-  function applyModelSelection(agent: BridgeAgent, sessionId: string, selection?: AgentParamOverrides): void {
+  async function applyModelSelection(
+    agent: BridgeAgent,
+    sessionId: string,
+    selection?: AgentParamOverrides,
+  ): Promise<void> {
     const raw = (agent as BridgedAgent)[RAW_AGENT]
     if (raw === undefined) {
       throw new Error('dsh-biz-bridge: agent was not built by this gateway; cannot apply model selection')
@@ -145,6 +156,17 @@ export function createSessionGateway(
         model: selection.model,
         ...selection.reasoningEffort === undefined ? {} : { reasoningEffort: selection.reasoningEffort },
       }
+      const candidate = {
+        provider: next.provider,
+        model: next.model,
+        ...next.reasoningEffort === undefined
+          ? {}
+          : { reasoningEffort: ReasoningEffortId(next.reasoningEffort) },
+      }
+      // 先让宿主解析：未知 provider/model、不支持的 effort 在这里抛 LlmError。
+      // 失败时**不改 Map、不写 durable state**，把错误交给调用方（HTTP 层回明确错误）；
+      // 上一次有效选择原样保留给后续请求。未变化的选择不再重复解析，省一次模型目录查询。
+      if (!sameModelSelection(current, next)) await ctx.llm.resolveCallConfig(candidate)
       // **变了才记**（判定与文案见 core/model-selection.ts）：这行是"换了模型到底有没有生效"
       // 的第一手证据；每轮请求都写一条，真正的切换就淹在噪声里了。
       const switched = modelSwitchLog(sessionId, current, next)

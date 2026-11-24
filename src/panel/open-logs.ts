@@ -10,10 +10,17 @@
  * `<DSH_HOME>/logs`。
  *
  * 只做 reveal：不解析、不读取日志内容，也不判断哪一天的文件最新。
+ *
+ * 两个曾经让界面「点了没反应」的坑：
+ *  1. 目录由服务首次启动时创建，服务从没启动过就只剩一个 404 式的静默失败
+ *     ——现在改成先补建目录再打开（P3 面板即装即用）。
+ *  2. `spawn()` 只会在同步阶段抛错，命令不存在之类的失败走异步 `error`
+ *     事件，旧实现直接吞掉，于是界面只会看到 200。现在等一个很短的窗口，
+ *     把 `error` 变成可展示的 message。
  */
 
 import { spawn } from 'node:child_process'
-import { existsSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { resolveDshHome } from '../service/descriptor.ts'
 
@@ -36,39 +43,92 @@ export function resolveLogsDir(): string {
   return join(resolveDshHome(), 'logs')
 }
 
-/**
- * 用平台默认文件管理器打开目录。
- *
- * `explorer.exe` 成功时也常返回非 0，所以这里不看退出码，只看 spawn 有没有
- * 同步抛错（命令不存在要到异步的 'error' 事件才发现，而那时响应已经发出去了，
- * 因此这里只是吞掉、不让它变成 unhandled error）。
- */
-function reveal(dir: string): { ok: boolean; message?: string } {
-  const command = process.platform === 'win32' ? 'explorer.exe' : process.platform === 'darwin' ? 'open' : 'xdg-open'
+/** 目录不存在时先补建：日志目录由服务首次启动产生，先点按钮的用户不该吃闭门羹。 */
+function ensureDir(dir: string): { ok: boolean; message?: string } {
   try {
-    const child = spawn(command, [dir], { detached: true, stdio: 'ignore' })
-    child.on('error', () => {
-      // 桌面不可用（无 explorer / 无 DISPLAY）：响应已经发出，这里只防未处理事件
-    })
-    child.unref()
+    mkdirSync(dir, { recursive: true })
     return { ok: true }
   } catch (error) {
     return { ok: false, message: error instanceof Error ? error.message : String(error) }
   }
 }
 
-/** 展开日志目录 → HTTP 结果。目录不存在不算错误，回 409 让界面提示即可。 */
-export function runOpenLogs(): OpenLogsOutcome {
-  const dir = resolveLogsDir()
-  if (!existsSync(dir) || !statSync(dir).isDirectory()) {
+/**
+ * 用平台默认文件管理器打开目录。
+ *
+ * `explorer.exe` 成功时也常返回非 0，所以这里不看退出码，只看能不能拉起进程：
+ * 同步抛错与异步 `error` 事件都折算成 `ok:false`，并带上可读的 message。
+ */
+function reveal(dir: string): Promise<{ ok: boolean; message?: string }> {
+  const command = process.platform === 'win32' ? 'explorer.exe' : process.platform === 'darwin' ? 'open' : 'xdg-open'
+  return new Promise(resolve => {
+    let settled = false
+    const finish = (result: { ok: boolean; message?: string }): void => {
+      if (settled) return
+      settled = true
+      resolve(result)
+    }
+    let child
+    try {
+      child = spawn(command, [dir], { detached: true, stdio: 'ignore' })
+    } catch (error) {
+      finish({ ok: false, message: error instanceof Error ? error.message : String(error) })
+      return
+    }
+    child.once('error', error => {
+      finish({ ok: false, message: `${command} 启动失败：${error instanceof Error ? error.message : String(error)}` })
+    })
+    child.once('spawn', () => {
+      // 进程拉起来了：explorer 会把窗口交给桌面，退出码不可信，直接算成功。
+      finish({ ok: true })
+    })
+    // `spawn` 事件理论上先到；留一个超时兜底，避免永远挂着。
+    const timer = setTimeout(() => { finish({ ok: true }) }, 350)
+    timer.unref()
+    child.unref()
+  })
+}
+
+/** 可注入的依赖：测试里替换 `reveal` / `resolveDir`，生产走默认实现。 */
+export interface OpenLogsDeps {
+  resolveDir?: () => string
+  /** 返回目录的绝对路径 + 是否成功；默认 `mkdir -p`。 */
+  ensureDir?: (dir: string) => { ok: boolean; message?: string }
+  reveal?: (dir: string) => Promise<{ ok: boolean; message?: string }>
+}
+
+/** 展开日志目录 → HTTP 结果。目录不存在就先建，打不开则回可展示的失败原因。 */
+export async function runOpenLogs(deps: OpenLogsDeps = {}): Promise<OpenLogsOutcome> {
+  const dir = (deps.resolveDir ?? resolveLogsDir)()
+  if (existsSync(dir) && !statSync(dir).isDirectory()) {
     return {
       status: 409,
-      body: { ok: false, dir, reason: 'missing-dir', message: `日志目录还不存在：${dir}` },
+      body: { ok: false, dir, reason: 'not-a-directory', message: `日志路径不是目录：${dir}` },
     }
   }
-  const revealed = reveal(dir)
+  const ensured = (deps.ensureDir ?? ensureDir)(dir)
+  if (!ensured.ok) {
+    return {
+      status: 500,
+      body: {
+        ok: false,
+        dir,
+        reason: 'mkdir-failed',
+        message: `无法创建日志目录：${dir}${ensured.message ? `（${ensured.message}）` : ''}`,
+      },
+    }
+  }
+  const revealed = await (deps.reveal ?? reveal)(dir)
   if (!revealed.ok) {
-    return { status: 500, body: { ok: false, dir, reason: 'reveal-failed', message: revealed.message } }
+    return {
+      status: 500,
+      body: {
+        ok: false,
+        dir,
+        reason: 'reveal-failed',
+        message: revealed.message ?? '系统文件管理器没有接受打开请求',
+      },
+    }
   }
   return { status: 200, body: { ok: true, dir, reason: 'opened' } }
 }

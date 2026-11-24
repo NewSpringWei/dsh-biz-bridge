@@ -135,7 +135,7 @@ export function createPanelHandler(ctx: Context, serviceProfile: string) {
         })
         return
       }
-      const result = runOpenLogs()
+      const result = await runOpenLogs()
       writeJson(res, result.status, result.body)
       return
     }

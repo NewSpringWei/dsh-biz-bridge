@@ -16,6 +16,8 @@ export type BizErrorCode =
   | 'PAYLOAD_TOO_LARGE'
   | 'NOT_IMPLEMENTED'
   | 'INTERNAL'
+  // P4 能力平台专用错误码（exec-capability-core.md §4）：迁移失败即服务不启动。
+  | 'E_SCHEMA_MIGRATION'
 
 /** 错误码 → HTTP 状态（§6.3.1）。 */
 export const ERROR_HTTP_STATUS: Record<BizErrorCode, number> = {
@@ -31,6 +33,7 @@ export const ERROR_HTTP_STATUS: Record<BizErrorCode, number> = {
   PAYLOAD_TOO_LARGE: 413,
   INTERNAL: 500,
   NOT_IMPLEMENTED: 501,
+  E_SCHEMA_MIGRATION: 500,
 }
 
 /** 桥接统一错误（业务侧抛出的全部错误都收敛为此类或其子类）。 */

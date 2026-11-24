@@ -15,6 +15,7 @@
 import { mkdirSync } from 'node:fs'
 import { dirname, isAbsolute, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { runBizMigrations } from '../biz/schema.ts'
 import { DuplicateBizIdError, InvalidRequestError } from '../shared/errors.ts'
 import type {
   AttachmentDirection, CallbackStatus, TaskAttachmentRow, TaskLogRow, TaskRow, TaskStatus, TaskType,
@@ -39,7 +40,8 @@ export function resolveDbPath(path: string): string {
   return isAbsolute(path) ? path : resolve(process.cwd(), path)
 }
 
-interface DbConnection {
+/** 底层 SQLite 连接面（`BridgeDb` 与 biz 迁移模块共用）。 */
+export interface DbConnection {
   exec(sql: string): void
   prepare(sql: string): {
     run(...params: Array<string | number | null>): { changes: number; lastInsertRowid: number | bigint }
@@ -68,6 +70,9 @@ export class BridgeDb {
     this.conn.exec(`PRAGMA journal_mode = ${options.journalMode}`)
     this.conn.exec(`PRAGMA busy_timeout = ${options.busyTimeout}`)
     this.migrate()
+    // P4 能力平台：biz_* 表按 PRAGMA user_version 逐步迁移（§2.1）。
+    // 失败抛 E_SCHEMA_MIGRATION，宁可起不来也不在半迁移状态运行。
+    runBizMigrations(this.conn)
   }
 
   /** 关闭数据库连接。 */

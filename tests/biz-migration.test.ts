@@ -1,0 +1,145 @@
+/**
+ * P4 `biz_*` 迁移测试（exec-capability-core.md §2.1）。
+ *
+ * 验收门：新库升到 `BIZ_SCHEMA_VERSION` 并建出全部 biz_* 表；重复打开幂等；
+ * 没有 biz 表的老库被补齐且 tasks 表结构不变；库版本超前或迁移脚本失败时
+ * 抛 `E_SCHEMA_MIGRATION`（服务宁可起不来，也不在半迁移状态运行）。
+ */
+
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { BridgeDb } from '../src/core/db.ts'
+import { BIZ_SCHEMA_VERSION, BIZ_MIGRATIONS, runBizMigrations, type MigratableDb } from '../src/biz/schema.ts'
+import { BizError } from '../src/shared/errors.ts'
+
+/** §2.2 的 7 张表。 */
+const BIZ_TABLES = [
+  'biz_admin_session',
+  'biz_artifact',
+  'biz_audit',
+  'biz_capability',
+  'biz_client',
+  'biz_prompt',
+  'biz_usage_daily',
+] as const
+
+function open(path: string): BridgeDb {
+  return new BridgeDb({ path, journalMode: 'wal', busyTimeout: 5000 })
+}
+
+function withTempDir(run: (path: string) => void): void {
+  const dir = mkdtempSync(join(tmpdir(), 'biz-migrate-'))
+  try {
+    run(join(dir, 'bridge.db'))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+function readNames(path: string, sql: string): string[] {
+  const conn = new DatabaseSync(path)
+  try {
+    const rows = conn.prepare(sql).all() as unknown as Array<Record<string, unknown>>
+    return rows.map(row => String(row.name))
+  } finally {
+    conn.close()
+  }
+}
+
+function readUserVersion(path: string): number {
+  const conn = new DatabaseSync(path)
+  try {
+    const row = conn.prepare('PRAGMA user_version').get() as { user_version?: unknown } | undefined
+    return Number(row?.user_version ?? 0)
+  } finally {
+    conn.close()
+  }
+}
+
+test('新库：建出 7 张 biz_* 表并把 user_version 写成 BIZ_SCHEMA_VERSION', () => {
+  withTempDir((path) => {
+    open(path).close()
+    const names = readNames(path, "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
+    for (const table of BIZ_TABLES) assert.ok(names.includes(table), `缺少表 ${table}`)
+    assert.equal(readUserVersion(path), BIZ_SCHEMA_VERSION)
+  })
+})
+
+test('幂等：重复打开同一库不重复迁移、不报错', () => {
+  withTempDir((path) => {
+    open(path).close()
+    open(path).close()
+    assert.equal(readUserVersion(path), BIZ_SCHEMA_VERSION)
+    const names = readNames(path, "SELECT name FROM sqlite_master WHERE type='table'")
+    for (const table of BIZ_TABLES) assert.ok(names.includes(table))
+  })
+})
+
+test('老库兼容：缺 biz_* 表且 user_version=0 时补齐，且 tasks 表结构不变', () => {
+  withTempDir((path) => {
+    // 先造出真实的 tasks 表（当前版本建库），再退回"老库"：删 biz 表 + 版本归零。
+    open(path).close()
+    const conn = new DatabaseSync(path)
+    const before = (conn.prepare('PRAGMA table_info(tasks)').all() as unknown as Array<{ name: unknown }>)
+      .map(column => String(column.name))
+    for (const table of BIZ_TABLES) conn.exec(`DROP TABLE ${table}`)
+    conn.exec('PRAGMA user_version = 0')
+    conn.close()
+
+    open(path).close()
+
+    const names = readNames(path, "SELECT name FROM sqlite_master WHERE type='table'")
+    for (const table of BIZ_TABLES) assert.ok(names.includes(table), `缺少表 ${table}`)
+    const check = new DatabaseSync(path)
+    const after = (check.prepare('PRAGMA table_info(tasks)').all() as unknown as Array<{ name: unknown }>)
+      .map(column => String(column.name))
+    check.close()
+    assert.deepEqual(after, before)
+    assert.equal(readUserVersion(path), BIZ_SCHEMA_VERSION)
+  })
+})
+
+test('库版本高于插件：抛 E_SCHEMA_MIGRATION，不静默降级', () => {
+  const conn = new DatabaseSync(':memory:')
+  try {
+    conn.exec('PRAGMA user_version = 99')
+    assert.throws(
+      () => runBizMigrations(conn as unknown as MigratableDb),
+      (error: unknown) => {
+        assert.ok(error instanceof BizError, '应抛 BizError')
+        assert.equal(error.code, 'E_SCHEMA_MIGRATION')
+        return true
+      },
+    )
+  } finally {
+    conn.close()
+  }
+})
+
+test('迁移脚本失败：回滚并抛 E_SCHEMA_MIGRATION', () => {
+  const executed: string[] = []
+  const fake: MigratableDb = {
+    exec(sql: string): void {
+      executed.push(sql)
+      if (sql === BIZ_MIGRATIONS[1]) throw new Error('disk I/O error')
+    },
+    prepare(_sql: string): { get(): Record<string, unknown> } {
+      return { get: () => ({ user_version: 0 }) }
+    },
+  }
+  assert.throws(
+    () => runBizMigrations(fake),
+    (error: unknown) => {
+      assert.ok(error instanceof BizError)
+      assert.equal(error.code, 'E_SCHEMA_MIGRATION')
+      assert.match(error.message, /disk I\/O error/)
+      return true
+    },
+  )
+  assert.equal(executed[0], 'BEGIN')
+  assert.equal(executed.at(-1), 'ROLLBACK')
+})

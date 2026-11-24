@@ -89,6 +89,9 @@ window.__ModuleLoader__.load({
         actionOpenLogs: '打开日志文件夹',
         actionOpening: '正在打开…',
         openLogsError: '打开失败',
+        openLogsOk: '已在文件管理器中打开',
+        openLogsFailTitle: '打开日志文件夹失败',
+        openLogsFailHint: '可以手动打开下面的目录：',
         reasonManagedStopped: '服务已停止，可以启动。',
         reasonOrphan: '上次记录的实例进程已不在（被外部终止）；启动时会补一条终止记录并重新拉起。',
         reasonConflicting: '进程在但健康探针不应答，可能仍在启动，或端口被占用。',
@@ -119,11 +122,7 @@ window.__ModuleLoader__.load({
         hostNode: 'Node',
         hostPlatform: '平台',
         hostUnknown: '未知',
-        serviceTitle: '服务 Profile',
-        serviceProfile: 'Profile 名',
-        serviceHint: '后续阶段的服务进程运行在独立 profile 中，可由宿主启动/停止并监控状态。',
-        configTitle: '配置',
-        configProfile: '服务 Profile',
+        configTitle: '入口显示',
         configPort: '服务端口',
         configPortHint: '改端口后需重启服务生效；服务运行中不可改。',
         configPortLocked: '服务运行中，停止后可改端口。',
@@ -188,6 +187,9 @@ window.__ModuleLoader__.load({
         actionOpenLogs: 'Open log folder',
         actionOpening: 'Opening…',
         openLogsError: 'Open failed',
+        openLogsOk: 'Opened in the file manager',
+        openLogsFailTitle: 'Could not open the log folder',
+        openLogsFailHint: 'Open this folder manually:',
         reasonManagedStopped: 'The service is stopped and can be started.',
         reasonOrphan: 'The last recorded instance is gone (terminated from outside); starting appends a killed record and launches a new one.',
         reasonConflicting: 'The process is alive but the health probe does not answer — still starting, or the port is taken.',
@@ -218,11 +220,7 @@ window.__ModuleLoader__.load({
         hostNode: 'Node',
         hostPlatform: 'Platform',
         hostUnknown: 'unknown',
-        serviceTitle: 'Service profile',
-        serviceProfile: 'Profile name',
-        serviceHint: 'Later phases run the service in its own profile so the host can start, stop and monitor it.',
-        configTitle: 'Configuration',
-        configProfile: 'Service profile',
+        configTitle: 'Entries',
         configPort: 'Service port',
         configPortHint: 'The new port takes effect on the next start; not editable while running.',
         configPortLocked: 'Service is running — stop it to change the port.',
@@ -292,7 +290,10 @@ window.__ModuleLoader__.load({
       factValue: { minWidth: 0, margin: 0, fontSize: 13, lineHeight: '20px', textAlign: 'end', overflowWrap: 'anywhere' },
       portRow: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '2px 0' },
       portControls: { display: 'flex', alignItems: 'center', gap: 8, flex: 'none' },
-      portInput: { width: 96 },
+      // 端口编辑区：与状态卡的运行态行用一条分隔线隔开，避免「输入框」混在事实列表里。
+      portBlock: { display: 'flex', flexDirection: 'column', gap: 6, borderTop: BORDER, paddingTop: 8, marginTop: 2 },
+      portField: { width: 112, display: 'flex' },
+      portInputStyle: { width: '100%', textAlign: 'center', fontVariantNumeric: 'tabular-nums' },
       hintDanger: { color: DANGER, fontSize: 11, lineHeight: 1.5 },
       flagRow: { display: 'flex', alignItems: 'center', gap: 8, padding: '4px 0' },
       flagLabel: { fontSize: 12, lineHeight: 1.5 },
@@ -452,12 +453,50 @@ window.__ModuleLoader__.load({
     }
 
     /** Service state card: state, runtime facts, and the start/stop actions. */
-    function StateCard({ t, facts, onRefresh, onAction, onInstances }) {
+    function StateCard({ t, facts, onRefresh, onAction, onInstances, onSaved }) {
       const status = facts.status
       const state = status?.state ?? 'unknown'
       const runtime = status?.runtime ?? null
       const actions = Array.isArray(status?.actions) ? status.actions : []
       const busy = facts.busy
+      // 服务端口（service_config 表）归属服务本身，所以编辑入口放在状态卡里；
+      // 运行中不可改，改完要重启服务才生效。
+      const serviceConfig = status?.serviceConfig ?? {}
+      const port = typeof serviceConfig.port === 'number' ? serviceConfig.port : null
+      const editable = serviceConfig.editable === true
+      const [draft, setDraft] = React.useState(port === null ? '' : String(port))
+      const [saving, setSaving] = React.useState(false)
+      const [portSaved, setPortSaved] = React.useState(false)
+      const [portProblem, setPortProblem] = React.useState('')
+      React.useEffect(() => {
+        if (port !== null) setDraft(String(port))
+      }, [port])
+      const submitPort = () => {
+        const next = Number(draft)
+        if (!Number.isInteger(next) || next < 1024 || next > 65535) {
+          setPortProblem(t('configPortInvalid'))
+          return
+        }
+        setSaving(true)
+        setPortProblem('')
+        setPortSaved(false)
+        void fetch(new URL('/bizbridge/panel/config', window.location.origin), {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ port: next }),
+        })
+          .then(async res => {
+            const body = await res.json().catch(() => ({}))
+            if (!res.ok || body.ok !== true) {
+              setPortProblem(String(body.message ?? t('configSaveError')))
+              return
+            }
+            setPortSaved(true)
+            onSaved?.()
+          })
+          .catch(err => { setPortProblem(String(err?.message ?? err)) })
+          .finally(() => { setSaving(false) })
+      }
       const runtimeRows = runtime === null
         ? [h('div', { key: 'none', style: style.hint }, t('runtimeNone'))]
         : [
@@ -502,6 +541,31 @@ window.__ModuleLoader__.load({
             ? h('div', { style: style.error }, h(StateDot, { state: 'error' }), facts.error)
             : h('div', { style: style.hint }, reasonTextOf(t, status?.reason))),
         h('div', { style: style.cardBody }, runtimeRows),
+        h('div', { style: style.cardBody },
+          h('div', { style: style.portBlock },
+            h('div', { style: style.portRow },
+              h('span', { style: style.factKey }, t('configPort')),
+              editable
+                ? h('div', { style: style.portControls },
+                    h('span', { style: style.portField },
+                      h(Input, {
+                        value: draft,
+                        disabled: saving,
+                        inputMode: 'numeric',
+                        maxLength: 5,
+                        'aria-label': t('configPort'),
+                        style: style.portInputStyle,
+                        onChange: event => { setDraft(event.target.value); setPortSaved(false); setPortProblem('') },
+                      })),
+                    h(Button, {
+                      variant: 'outline', size: 'sm',
+                      disabled: saving,
+                      onClick: submitPort,
+                    }, saving ? t('actionSaving') : t('actionSaveConfig')))
+                : h('span', { style: style.factValue }, port === null ? '—' : String(port))),
+            h('div', { style: style.hint }, editable ? t('configPortHint') : t('configPortLocked')),
+            portSaved ? h('div', { style: style.hint }, t('configSaveOk')) : null,
+            portProblem !== '' ? h('div', { style: style.hintDanger }, portProblem) : null)),
         hosting !== undefined && hosting.available !== true && typeof hosting.hint === 'string' && hosting.hint !== ''
           ? h('div', { style: style.hint }, hosting.hint)
           : null)
@@ -524,45 +588,61 @@ window.__ModuleLoader__.load({
       const lines = Array.isArray(facts.status?.logTail) ? facts.status.logTail : []
       const logDir = typeof facts.status?.logDir === 'string' ? facts.status.logDir : ''
       const [opening, setOpening] = React.useState(false)
-      const [problem, setProblem] = React.useState(null)
+      // 打开失败的详情：message 给原因，dir 让用户能手动去开（弹框里展示）。
+      const [openError, setOpenError] = React.useState(null)
+      const [opened, setOpened] = React.useState(false)
       // 浏览器打不开本地目录，这一步落到 Host：POST 让它用系统文件管理器 reveal。
       const openFolder = React.useCallback(async () => {
         setOpening(true)
-        setProblem(null)
+        setOpened(false)
+        setOpenError(null)
         try {
           const response = await fetch(new URL('/bizbridge/panel/open-logs', window.location.origin), {
             method: 'POST',
             headers: { accept: 'application/json' },
           })
           const body = await response.json().catch(() => null)
+          const dir = body && typeof body.dir === 'string' ? body.dir : logDir
           if (!response.ok) {
             const detail = body && typeof body.message === 'string' && body.message !== ''
               ? body.message
               : `HTTP ${response.status}`
-            setProblem(detail)
+            setOpenError({ message: detail, dir })
+            return
           }
+          setOpened(true)
         } catch (error) {
-          setProblem(error instanceof Error ? error.message : String(error))
+          setOpenError({ message: error instanceof Error ? error.message : String(error), dir: logDir })
         } finally {
           setOpening(false)
         }
-      }, [])
-      return h('section', { style: style.card },
-        h('div', { style: style.cardHead },
-          h('div', { style: style.cardTitle }, t('logTitle')),
-          h('div', { style: style.cardActions },
-            h(Button, { variant: 'outline', size: 'sm', disabled: opening, onClick: openFolder },
-              opening ? t('actionOpening') : t('actionOpenLogs')))),
-        h('div', { style: style.cardBody },
-          logDir !== ''
-            ? h('div', { style: style.hint }, `${t('logDirLabel')}：${logDir}`)
-            : null,
-          problem !== null
-            ? h('div', { style: style.error }, h(StateDot, { state: 'error' }), `${t('openLogsError')}：${problem}`)
-            : null,
-          lines.length === 0
-            ? h('div', { style: style.hint }, t('logEmpty'))
-            : h('pre', { style: style.logBox }, lines.map(clipLogLine).join('\n'))))
+      }, [logDir])
+      return h(React.Fragment, null,
+        h('section', { style: style.card },
+          h('div', { style: style.cardHead },
+            h('div', { style: style.cardTitle }, t('logTitle')),
+            h('div', { style: style.cardActions },
+              h(Button, { variant: 'outline', size: 'sm', disabled: opening, onClick: openFolder },
+                opening ? t('actionOpening') : t('actionOpenLogs')))),
+          h('div', { style: style.cardBody },
+            logDir !== ''
+              ? h('div', { style: style.hint }, `${t('logDirLabel')}：${logDir}`)
+              : null,
+            opened
+              ? h('div', { style: style.hint }, t('openLogsOk'))
+              : null,
+            lines.length === 0
+              ? h('div', { style: style.hint }, t('logEmpty'))
+              : h('pre', { style: style.logBox }, lines.map(clipLogLine).join('\n')))),
+        h(Modal, {
+          open: openError !== null,
+          title: t('openLogsFailTitle'),
+          onClose: () => { setOpenError(null) },
+          closeLabel: t('close'),
+        },
+          h('div', { style: style.modalBody },
+            h('div', { style: style.error }, h(StateDot, { state: 'error' }), openError?.message ?? ''),
+            openError?.dir ? h('div', { style: style.hint }, `${t('openLogsFailHint')} ${openError.dir}`) : null)))
     }
 
     /** Render an ISO timestamp as a compact local date-time for the log table. */
@@ -652,16 +732,6 @@ window.__ModuleLoader__.load({
           factRow(t, t('hostPlatform'), host.platform)))
     }
 
-    /** Service profile card: what the runtime role would run as. */
-    function ServiceCard({ t, facts }) {
-      const profile = facts.status?.serviceProfile
-      return h('section', { style: style.card },
-        h('div', { style: style.cardHead }, h('div', { style: style.cardTitle }, t('serviceTitle'))),
-        h('div', { style: style.cardBody },
-          factRow(t, t('serviceProfile'), profile),
-          h('div', { style: style.hint }, t('serviceHint'))))
-    }
-
     /**
      * One entry switch. Controlled by the caller; `disabled` while the host has
      * not projected the config schema yet (there is nothing to write to).
@@ -677,7 +747,7 @@ window.__ModuleLoader__.load({
         h('span', { style: style.flagLabel }, props.label))
     }
 
-    /** Configuration card: service port plus the three entry switches. */
+    /** Entry card: which surfaces show the panel entry. Toggles apply live. */
     function ConfigCard(props) {
       const t = props.t
       const form = props.getForm?.()
@@ -689,66 +759,9 @@ window.__ModuleLoader__.load({
         if (target?.mutate === undefined) return
         void target.mutate([{ op: 'set', path: ['ui', key], value: next }])
       }
-      // 服务端口（service_config 表）：运行中不可改，改完要重启才生效。
-      const serviceConfig = props.facts?.status?.serviceConfig ?? {}
-      const port = typeof serviceConfig.port === 'number' ? serviceConfig.port : null
-      const editable = serviceConfig.editable === true
-      const [draft, setDraft] = React.useState(port === null ? '' : String(port))
-      const [phase, setPhase] = React.useState('idle')
-      const [problem, setProblem] = React.useState('')
-      React.useEffect(() => {
-        if (port !== null) setDraft(String(port))
-      }, [port])
-      const submit = () => {
-        const next = Number(draft)
-        if (!Number.isInteger(next) || next < 1024 || next > 65535) {
-          setPhase('error')
-          setProblem(t('configPortInvalid'))
-          return
-        }
-        setPhase('saving')
-        setProblem('')
-        void fetch(new URL('/bizbridge/panel/config', window.location.origin), {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ port: next }),
-        })
-          .then(async res => {
-            const body = await res.json().catch(() => ({}))
-            if (!res.ok || body.ok !== true) {
-              setPhase('error')
-              setProblem(String(body.message ?? t('configSaveError')))
-              return
-            }
-            setPhase('ok')
-            props.onSaved?.()
-          })
-          .catch(err => {
-            setPhase('error')
-            setProblem(String(err?.message ?? err))
-          })
-      }
       return h('section', { style: style.card },
         h('div', { style: style.cardHead }, h('div', { style: style.cardTitle }, t('configTitle'))),
         h('div', { style: style.cardBody },
-          factRow(t, t('configProfile'), serviceConfig.profile ?? props.facts.status?.serviceProfile),
-          h('div', { style: style.portRow },
-            h('span', { style: style.factKey }, t('configPort')),
-            h('div', { style: style.portControls },
-              h('span', { style: style.portInput },
-                h(Input, {
-                  value: draft,
-                  disabled: !editable || phase === 'saving',
-                  onChange: event => { setDraft(event.target.value); setPhase('idle'); setProblem('') },
-                })),
-              h(Button, {
-                variant: 'outline', size: 'sm',
-                disabled: !editable || phase === 'saving',
-                onClick: submit,
-              }, phase === 'saving' ? t('actionSaving') : t('actionSaveConfig')))),
-          editable ? h('div', { style: style.hint }, t('configPortHint')) : h('div', { style: style.hint }, t('configPortLocked')),
-          phase === 'ok' ? h('div', { style: style.hint }, t('configSaveOk')) : null,
-          phase === 'error' ? h('div', { style: style.hintDanger }, problem) : null,
           h(FlagRow, { label: t('configSidebar'), checked: ui.showSidebarEntry !== false, disabled: !ready, onChange: next => save('showSidebarEntry', next) }),
           h(FlagRow, { label: t('configPluginsTab'), checked: ui.showPluginsTab === true, disabled: !ready, onChange: next => save('showPluginsTab', next) }),
           h(FlagRow, { label: t('configSettingsTab'), checked: ui.showSettingsTab === true, disabled: !ready, onChange: next => save('showSettingsTab', next) }),
@@ -785,19 +798,19 @@ window.__ModuleLoader__.load({
         document.addEventListener('visibilitychange', start)
         return () => { stop(); document.removeEventListener('visibilitychange', start) }
       }, [load])
-      // 版式（与宿主插件详情页一致）：先三张事实卡（宿主机 / 服务 Profile / 配置），
-      // 再「服务状态」操作卡，最后是「服务日志」。
+      // 版式（与宿主插件详情页一致）：先两张事实卡（宿主机 / 入口显示），
+      // 再「服务状态」操作卡（含服务端口编辑），最后是「服务日志」。
       return h('div', { style: style.page },
         h('div', { style: style.toolbar }, h('span', { style: style.muted }, t('description'))),
         h('div', { style: style.grid },
           h(HostCard, { t, facts }),
-          h(ServiceCard, { t, facts }),
-          h(ConfigCard, { t, facts, getForm: props.getForm, onSaved: () => { load(true) } })),
+          h(ConfigCard, { t, facts, getForm: props.getForm })),
         h(StateCard, {
           t, facts,
           onRefresh: refresh,
           onAction: act,
           onInstances: () => { setInstancesOpen(true) },
+          onSaved: () => { load(true) },
         }),
         h(LogCard, { t, facts }),
         h(InstancesModal, {

@@ -38,7 +38,7 @@
   "license": "MIT",
   "engines": {
     "node": ">=22",
-    "dsh": "^0.2.1-rc.3"
+    "dsh": "^0.2.2-rc.5"
   },
   "dsh": {
     "bundle": {
@@ -56,15 +56,15 @@
     }
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "^4.0.5",
-    "@deepseek-ai/schemastery": "^3.18.5",
-    "@deepseek-ai/dsh-agent": "^0.2.1-rc.3",
-    "@deepseek-ai/dsh-session": "^0.2.1-rc.3",
-    "@deepseek-ai/dsh-llm": "^0.2.1-rc.3",
-    "@deepseek-ai/dsh-session-persistence": "^0.2.1-rc.3",
-    "@deepseek-ai/dsh-host-webserver": "^0.2.1-rc.3",
-    "@deepseek-ai/dsh-attachment": "^0.2.1-rc.3",
-    "@deepseek-ai/dsh-app-boot": "^0.2.1-rc.3"
+    "@deepseek-ai/cordis": "^4.1.0",
+    "@deepseek-ai/schemastery": "^3.19.0",
+    "@deepseek-ai/dsh-agent": "^0.2.2-rc.5",
+    "@deepseek-ai/dsh-session": "^0.2.2-rc.5",
+    "@deepseek-ai/dsh-llm": "^0.2.2-rc.5",
+    "@deepseek-ai/dsh-session-persistence": "^0.2.2-rc.5",
+    "@deepseek-ai/dsh-host-webserver": "^0.2.2-rc.5",
+    "@deepseek-ai/dsh-attachment": "^0.2.2-rc.5",
+    "@deepseek-ai/dsh-app-boot": "^0.2.2-rc.5"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/cordis": {

@@ -6,8 +6,8 @@
  * - ctx.sessions（内存 store 活跃查询，路径 a）
  * - ctx.sessionPersistence（持久化探测 stat，路径 b）
  * - ctx.agents（create / resume，返回 AgentHandle）
- * - 会话级模型选择（§5.2.2）：经 `installModelSelection` 装在 agent 自己的作用域上，
- *   每步请求重新解析 —— 这是"同一会话内换模型"能生效的唯一通道（实例级 `AgentOptions` 不够）
+ * - 会话级模型选择（§5.2.2）：DSH 0.2.2 起选择是 agent 自己的 durable state
+ *   （`agent.model.select()`）；`installModelSelection` 只负责“模型已切换”的通告注入
  * - 消息构造用 @deepseek-ai/dsh-llm 的 createUserMessage（§5.3）
  *
  * 事件解码（session/event → 归一化 TurnEvent）在 ./decode.ts：零 DSH 依赖、
@@ -19,7 +19,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import { installModelSelection } from '@deepseek-ai/dsh-agent'
-import type { AgentHandle, ModelSelectionRef } from '@deepseek-ai/dsh-agent'
+import type { AgentHandle } from '@deepseek-ai/dsh-agent'
 import { ReasoningEffortId, createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
@@ -117,10 +117,10 @@ export function createSessionGateway(
 
   /**
    * sessionId → 会话级模型选择（跨请求保持）。
-   * 与 DSH `ModelSelectionRef` 同形：桥接只写 `current`（调用方显式指定的模型），
-   * `assembled` 由 DSH 在每步提示词组装时快照，不归桥接管。
+   * DSH 0.2.2 起选择归属 Agent 的 durable state（`agent.model.select()`），
+   * 不再有 `ModelSelectionRef`；桥接只记住调用方显式指定的选择，每轮写回当前 agent。
    */
-  const modelSelections = new Map<string, ModelSelectionRef>()
+  const modelSelections = new Map<string, SessionModelSelection>()
   /** 已装过选择的真实 agent（幂等键见 `RAW_AGENT`）。 */
   const selectionInstalled = new WeakSet<object>()
 
@@ -136,11 +136,7 @@ export function createSessionGateway(
     if (raw === undefined) {
       throw new Error('dsh-biz-bridge: agent was not built by this gateway; cannot apply model selection')
     }
-    let ref = modelSelections.get(sessionId)
-    if (ref === undefined) {
-      ref = { current: undefined, assembled: undefined }
-      modelSelections.set(sessionId, ref)
-    }
+    let current = modelSelections.get(sessionId)
     // 只有成对给出才更新：单给一个 DSH 会报 `agent has no provider/model`（形状校验见 ops.ts），
     // 不成对时**保持上次的选择**而不是清掉 —— 会话级选择本来就该跨请求延续。
     if (selection?.provider !== undefined && selection.model !== undefined) {
@@ -151,23 +147,30 @@ export function createSessionGateway(
       }
       // **变了才记**（判定与文案见 core/model-selection.ts）：这行是"换了模型到底有没有生效"
       // 的第一手证据；每轮请求都写一条，真正的切换就淹在噪声里了。
-      const switched = modelSwitchLog(sessionId, ref.current, next)
+      const switched = modelSwitchLog(sessionId, current, next)
       if (switched !== undefined) log?.(switched)
-      ref.current = {
-        provider: next.provider,
-        model: next.model,
-        ...next.reasoningEffort === undefined
+      current = next
+      modelSelections.set(sessionId, current)
+    }
+    // DSH 0.2.2：选择归属 Agent 的 durable state，每轮请求显式写回当前 agent
+    //（旧的 `ModelSelectionRef` 活引用已移除）。省略 effort 才交给适配器默认值。
+    if (current !== undefined) {
+      raw.model.select({
+        provider: current.provider,
+        model: current.model,
+        ...current.reasoningEffort === undefined
           ? {}
-          : { reasoningEffort: ReasoningEffortId(next.reasoningEffort) },
-      }
+          : { reasoningEffort: ReasoningEffortId(current.reasoningEffort) },
+      })
     }
     if (selectionInstalled.has(raw)) return
     selectionInstalled.add(raw)
     // listener 挂在 agent 自己的作用域上，agent 销毁时随之释放；桥接不持有 disposer。
-    installModelSelection(raw.ctx, ref)
+    // 0.2.2 起它只负责“模型已切换”的通告注入，真正的选路由上面的 model.select() 完成。
+    installModelSelection(raw.ctx)
     // 装载本身也记一条：它区分"选择刚建立"和"选择在既有会话上生效"，
     // 排查"换了模型没反应"时第一眼看的就是它有没有出现。
-    log?.(modelSelectionInstallLog(sessionId, ref.current))
+    log?.(modelSelectionInstallLog(sessionId, current))
   }
 
   return {

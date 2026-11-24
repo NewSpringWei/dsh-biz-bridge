@@ -56,7 +56,7 @@ const VALID_STATUSES: readonly TaskStatus[] = [
 const VALID_CALLBACK_STATUSES: readonly CallbackStatus[] = ['pending', 'retrying', 'succeeded', 'exhausted']
 
 /** 数据库句柄：封装 schema、事务与全部任务/日志原语。 */
-export class BridgeDb {
+export class BridgeDb implements DbConnection {
   private readonly conn: DbConnection
 
   constructor(options: BridgeDbOptions) {
@@ -79,6 +79,19 @@ export class BridgeDb {
   close(): void {
     const closer = this.conn as unknown as { close(): void }
     closer.close()
+  }
+
+  /**
+   * 底层连接面（`DbConnection`）：`biz_*` 各 store 与迁移模块直接拿 `BridgeDb`
+   * 当连接用，避免再往外传一次私有 `conn`。
+   */
+  exec(sql: string): void {
+    this.conn.exec(sql)
+  }
+
+  /** 底层连接面（`DbConnection.prepare`）；返回 `node:sqlite` 的语句对象。 */
+  prepare(sql: string): ReturnType<DbConnection['prepare']> {
+    return this.conn.prepare(sql)
   }
 
   /**

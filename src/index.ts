@@ -23,7 +23,8 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { NonceCache, SignatureVerifier } from './core/auth.ts'
-import { fingerprint, loadClients, seedFromComposition } from './core/clients-store.ts'
+import { fingerprint, loadClients } from './core/clients-store.ts'
+import { ClientRegistry } from './biz/client-registry.ts'
 import { loadStaticFiles } from './http/admin-page.ts'
 import {
   clientWorkspaceDir, normalizeConfig, resolveRuntimeLayout, type RawConfig, type ResolvedConfig,
@@ -200,15 +201,23 @@ export function apply(ctx: Context, rawConfig: Config): void {
   const messageFactory = createUserMessageFactory()
 
   // 4. 认证（§6.2）
-  //    client 公钥表以 <runtime>/clients/ 为**权威**且热重载（见 core/clients-store.ts）；
-  //    composition 配置里的 auth.clients 只在目录尚不存在时作为一次性迁移来源。
-  if (seedFromComposition(layout.clientsDir, config.auth.clients)) {
-    logger.info(`migrated ${config.auth.clients.length} client(s) from composition config to ${layout.clientsDir}`)
+  //    P4 起 client 权威源是 biz_client 表（exec-capability-core.md D1）。`auth.clients`
+  //    配置与 <runtime>/clients/ 目录只作**首启种子**：DB 为空时导入，已有 client 一律
+  //    不覆盖（运维在 DB 里改过的公钥不能被配置回退冲掉）。管理面改完即时生效，不重启。
+  const clientRegistry = new ClientRegistry(db, {
+    log: (message) => fileLogger.info('client-registry', message),
+  })
+  if (clientRegistry.count() === 0) {
+    const legacy = loadClients(layout.clientsDir)
+    for (const problem of legacy.problems) logger.warn(`clients: ${problem}`)
+    const fromDir = clientRegistry.importClients(legacy.clients)
+    const fromConfig = clientRegistry.importClients(config.auth.clients)
+    if (fromDir.inserted + fromConfig.inserted > 0) {
+      say(`clients seeded: ${fromDir.inserted} from ${layout.clientsDir}, ${fromConfig.inserted} from config`)
+    }
   }
-  const initialClients = loadClients(layout.clientsDir)
-  for (const problem of initialClients.problems) logger.warn(`clients: ${problem}`)
-  logger.info(`clients: ${initialClients.clients.length} active from ${layout.clientsDir}`)
-  const verifier = new SignatureVerifier(initialClients.clients, config.auth.timestampWindow)
+  say(`clients: ${clientRegistry.count()} active from biz_client`)
+  const verifier = new SignatureVerifier([], config.auth.timestampWindow, clientRegistry.asLookup())
   const nonceSeen = new NonceCache(config.auth.nonceCacheSize, config.auth.timestampWindow)
 
   // 5. 跨 profile 模型同步（models.syncFromProfile）：启动时必须检查一次。
@@ -396,12 +405,11 @@ export function apply(ctx: Context, rawConfig: Config): void {
     return () => clearInterval(timer)
   }, 'dsh-biz-bridge: scheduler pump')
 
-  // 8b. client 公钥表热重载：目录内容一变即为一个生效周期，直接重建 verifier——不重启。
-  //     用轮询而非 fs.watch：Windows 上编辑器多为"写临时文件再改名"，watch 会丢事件；
-  //     目录里只有个小 JSON 与若干 .pem，两秒一次的 stat 成本可忽略。
-  //     解析失败时**保留上一份可用集合**——一个笔误不该把所有人锁在门外。
+  // 8b. 兼容老部署：<runtime>/clients/ 目录变化时把**新增** client 补录进 DB。
+  //     P4 起 biz_client 是权威源，已存在的 client 不覆盖（要改公钥请走管理面）；
+  //     用轮询而非 fs.watch：Windows 上编辑器多为"写临时文件再改名"，watch 会丢事件。
   ctx.effect(() => {
-    const CLIENTS_RELOAD_INTERVAL_MS = 2000
+    const CLIENTS_SEED_INTERVAL_MS = 2000
     let last = fingerprint(layout.clientsDir)
     const timer = setInterval(() => {
       const current = fingerprint(layout.clientsDir)
@@ -409,16 +417,13 @@ export function apply(ctx: Context, rawConfig: Config): void {
       last = current
       const result = loadClients(layout.clientsDir)
       for (const problem of result.problems) logger.warn(`clients: ${problem}`)
-      if (!result.parsed) {
-        logger.warn('clients: reload skipped (keeping the previous set)')
-        return
-      }
-      verifier.reload(result.clients)
-      say(`clients reloaded: ${result.clients.length} active`)
-    }, CLIENTS_RELOAD_INTERVAL_MS)
+      if (!result.parsed) return
+      const imported = clientRegistry.importClients(result.clients)
+      if (imported.inserted > 0) say(`clients seeded from directory: ${imported.inserted} new`)
+    }, CLIENTS_SEED_INTERVAL_MS)
     timer.unref?.()
     return () => clearInterval(timer)
-  }, 'dsh-biz-bridge: clients hot reload')
+  }, 'dsh-biz-bridge: clients directory seed')
 
   // 9. 卸载清理：取消活动 turn → 关闭数据库
   ctx.effect(() => {

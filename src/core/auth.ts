@@ -23,17 +23,31 @@ export interface Caller {
   scope: AuthScope[]
 }
 
+/**
+ * client 查询接口（P4 起由 `biz_client` 表提供，见 `src/biz/client-registry.ts`）。
+ * `status !== 'active'` 的 client 一律拒绝，与"未知 client"同口径（401）。
+ */
+export interface ClientLookup {
+  get(clientId: string): { publicKey: string; scope: AuthScope[]; status: string } | null
+  /** 供 /stats 展示的清单；可不实现。 */
+  list?(): Array<{ clientId: string; scope: AuthScope[] }>
+}
+
 /** 非对称验签器：从 client 白名单解析调用者并校验签名。 */
 export class SignatureVerifier {
   /** clientId → { publicKey, scope }（normalizeConfig 已保证非空）。 */
   private readonly clients = new Map<string, { publicKey: string; scope: AuthScope[] }>()
   private readonly timestampWindowSeconds: number
+  /** DB 权威源（P4）；提供了它就不再用内存表。 */
+  private readonly lookup?: ClientLookup
 
   constructor(
     clients: ReadonlyArray<{ clientId: string; publicKey: string; scope: AuthScope[] }>,
     timestampWindowSeconds: number,
+    lookup?: ClientLookup,
   ) {
     this.timestampWindowSeconds = timestampWindowSeconds
+    this.lookup = lookup
     for (const client of clients) this.clients.set(client.clientId, client)
   }
 
@@ -48,6 +62,7 @@ export class SignatureVerifier {
 
   /** 当前生效的 client 清单（只有 clientId/scope，**不含公钥**，供日志与 /stats 展示）。 */
   describeClients(): Array<{ clientId: string; scope: AuthScope[] }> {
+    if (this.lookup?.list !== undefined) return this.lookup.list()
     return [...this.clients.entries()].map(([clientId, entry]) => ({ clientId, scope: entry.scope }))
   }
 
@@ -71,9 +86,14 @@ export class SignatureVerifier {
     const nonce = headerOf(headers, 'x-nonce')
     const signature = headerOf(headers, 'x-signature')
 
-    // 步骤 1：查找公钥
-    const client = this.clients.get(clientId)
-    if (client === undefined) throw new UnauthorizedError(`unknown client "${clientId}"`)
+    // 步骤 1：查找公钥（P4 起查 biz_client；禁用态与未知 client 同口径拒绝）
+    const client = this.lookup !== undefined
+      ? this.lookup.get(clientId)
+      : this.clients.get(clientId) ?? null
+    if (client === null) throw new UnauthorizedError(`unknown client "${clientId}"`)
+    if (client.status !== undefined && client.status !== 'active') {
+      throw new UnauthorizedError(`client "${clientId}" is disabled`)
+    }
     // 步骤 2：时间戳容差
     const nowSeconds = Math.floor(Date.now() / 1000)
     if (!/^\d{1,13}$/.test(timestamp)) {

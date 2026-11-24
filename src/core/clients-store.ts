@@ -50,7 +50,7 @@ export interface ClientsLoadResult {
 }
 
 /** clientId 白名单字符：它会被拼进内部 session id 与 workspace 目录名，必须收敛。 */
-const CLIENT_ID_RE = /^[A-Za-z0-9_-]{1,64}$/
+export const CLIENT_ID_RE = /^[A-Za-z0-9_-]{1,64}$/
 
 const META_FILE = 'clients.json'
 

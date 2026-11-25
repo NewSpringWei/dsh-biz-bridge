@@ -7,6 +7,7 @@ import {
   FileSearchOutlined,
   LogoutOutlined,
   TeamOutlined,
+  ThunderboltOutlined,
 } from '@ant-design/icons'
 import { logout, probeSession, setSessionExpiredHandler } from './api'
 import LoginView from './views/LoginView'
@@ -14,6 +15,7 @@ import Overview from './views/Overview'
 import Clients from './views/Clients'
 import Capabilities from './views/Capabilities'
 import Audit from './views/Audit'
+import Runtime from './views/Runtime'
 import Quota from './views/Quota'
 
 const { Header, Content } = Layout
@@ -71,6 +73,7 @@ export default function App() {
 
   const items = [
     { key: 'overview', label: <span><DashboardOutlined /> 概览</span>, children: <Overview /> },
+    { key: 'runtime', label: <span><ThunderboltOutlined /> 运行</span>, children: <Runtime /> },
     { key: 'clients', label: <span><TeamOutlined /> 客户端</span>, children: <Clients /> },
     { key: 'capabilities', label: <span><ApiOutlined /> 能力</span>, children: <Capabilities /> },
     { key: 'audit', label: <span><FileSearchOutlined /> 审计</span>, children: <Audit /> },

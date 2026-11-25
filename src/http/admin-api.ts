@@ -17,6 +17,11 @@ import { CAPABILITY_ROUTE_RE, CAPABILITY_SLUG_RE } from '../biz/capability-store
 import type { BridgeRuntime } from '../shared/runtime.ts'
 import type { AuthScope } from '../shared/types.ts'
 import type { UpsertClientInput } from '../biz/client-registry.ts'
+import {
+  handleSessionMessagesAction,
+  handleStatsAction,
+  handleTaskAction,
+} from './task-actions.ts'
 
 /** 管理面路由前缀（cookie 会话只在这个前缀内生效）。 */
 export const ADMIN_PREFIX = '/bizbridge/api/v1/admin/'
@@ -202,15 +207,29 @@ export async function handleArtifactUpload(
 }
 
 /** 管理面 JSON 路由（入口层已完成认证，caller 一定是 admin 或 RSA admin）。 */
-export function handleAdminDispatch(
+export async function handleAdminDispatch(
   runtime: BridgeRuntime,
   caller: { clientId: string; scope: ReadonlyArray<string> },
   pathname: string,
   body: Record<string, unknown>,
   res: ServerResponse,
-): void {
+): Promise<void> {
   requireAdmin(caller)
   const actor = caller.clientId
+
+  // 运行区：任务 / 统计 / 会话消息（复用 ops 的 admin 分支，不新增 SQL）
+  if (pathname === '/bizbridge/api/v1/admin/tasks') {
+    writeJson(res, 200, handleTaskAction(runtime, body))
+    return
+  }
+  if (pathname === '/bizbridge/api/v1/admin/stats') {
+    writeJson(res, 200, handleStatsAction(runtime))
+    return
+  }
+  if (pathname === '/bizbridge/api/v1/admin/session-msgs') {
+    writeJson(res, 200, await handleSessionMessagesAction(runtime, body))
+    return
+  }
 
   if (pathname === '/bizbridge/api/v1/admin/capabilities') {
     const action = body.action ?? 'list'
@@ -401,5 +420,5 @@ export async function handleAdminJson(
   res: ServerResponse,
 ): Promise<void> {
   const raw = await readBody(req)
-  handleAdminDispatch(runtime, caller, pathname, parseJsonBody(raw), res)
+  await handleAdminDispatch(runtime, caller, pathname, parseJsonBody(raw), res)
 }

@@ -91,6 +91,7 @@ function makeHarness(password = 'correct horse'): Harness {
   const adminAuth = new AdminAuth(db, { passwordHash: hashAdminPassword(password) })
   const clientRegistry = new ClientRegistry(db)
   const runtime = {
+    db,
     config: { biz: { artifactMaxBytes: 1024 * 1024, sessionTtlMs: 60_000 } },
     adminAuth,
     clientRegistry,
@@ -100,6 +101,8 @@ function makeHarness(password = 'correct horse'): Harness {
     quotaMeter: new QuotaMeter(db),
     auditLog,
     fileLogger: { info: () => {}, warn: () => {}, error: () => {} },
+    logger: { info: () => {}, warn: () => {}, error: () => {} },
+    hub: { cancel: () => false, reserve: () => true, release: () => {}, runTurn: async () => {} },
   } as unknown as BridgeRuntime
   return { db, runtime, rootDir }
 }
@@ -109,14 +112,14 @@ function cleanup(harness: Harness): void {
   rmSync(harness.rootDir, { recursive: true, force: true })
 }
 
-test('cookie 解析：命中、缺失、空值', () => {
+test('cookie 解析：命中、缺失、空值', async () => {
   assert.equal(adminTokenFromCookie(undefined), null)
   assert.equal(adminTokenFromCookie('a=b; bizbridge_admin=deadbeef; c=d'), 'deadbeef')
   assert.equal(adminTokenFromCookie('bizbridge_admin='), null)
   assert.equal(adminTokenFromCookie('other=1'), null)
 })
 
-test('登录成功下发 cookie，DB 只存哈希；错误密码抛 AdminUnauthorizedError', () => {
+test('登录成功下发 cookie，DB 只存哈希；错误密码抛 AdminUnauthorizedError', async () => {
   const h = makeHarness()
   try {
     const res = fakeResponse()
@@ -141,7 +144,7 @@ test('登录成功下发 cookie，DB 只存哈希；错误密码抛 AdminUnautho
   }
 })
 
-test('cookie 会话识别 + 登出使 token 失效', () => {
+test('cookie 会话识别 + 登出使 token 失效', async () => {
   const h = makeHarness()
   try {
     const loginRes = fakeResponse()
@@ -161,11 +164,11 @@ test('cookie 会话识别 + 登出使 token 失效', () => {
   }
 })
 
-test('能力 CRUD：create → list → update → publish → disable，审计四动作', () => {
+test('能力 CRUD：create → list → update → publish → disable，审计四动作', async () => {
   const h = makeHarness()
   try {
     const res = fakeResponse()
-    handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities', {
+    await handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities', {
       action: 'create', clientId: 'acme', slug: 'hello',
     }, res as never)
     const created = res.json() as { capability: { id: number; route: string; auth_mode: string; enabled: boolean } }
@@ -174,7 +177,7 @@ test('能力 CRUD：create → list → update → publish → disable，审计�
     assert.equal(created.capability.auth_mode, 'authorize')
 
     const listRes = fakeResponse()
-    handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities', {
+    await handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities', {
       action: 'list', clientId: 'acme', pageSize: 10,
     }, listRes as never)
     const page = listRes.json() as { total: number; items: Array<{ slug: string }> }
@@ -182,19 +185,19 @@ test('能力 CRUD：create → list → update → publish → disable，审计�
     assert.equal(page.items[0]?.slug, 'hello')
 
     const updateRes = fakeResponse()
-    handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities', {
+    await handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities', {
       action: 'update', id: created.capability.id, authMode: 'rsa',
     }, updateRes as never)
     assert.equal((updateRes.json() as { capability: { auth_mode: string } }).capability.auth_mode, 'rsa')
 
     const publishRes = fakeResponse()
-    handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities', {
+    await handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities', {
       action: 'publish', id: created.capability.id, version: '1.0.0',
     }, publishRes as never)
     assert.equal((publishRes.json() as { capability: { current_version: string } }).capability.current_version, '1.0.0')
 
     const disableRes = fakeResponse()
-    handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities', {
+    await handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities', {
       action: 'disable', id: created.capability.id,
     }, disableRes as never)
     assert.equal((disableRes.json() as { capability: { enabled: boolean } }).capability.enabled, false)
@@ -207,11 +210,11 @@ test('能力 CRUD：create → list → update → publish → disable，审计�
   }
 })
 
-test('非 admin caller 调管理路由 → ForbiddenError', () => {
+test('非 admin caller 调管理路由 → ForbiddenError', async () => {
   const h = makeHarness()
   try {
-    assert.throws(
-      () => handleAdminDispatch(h.runtime, CUSTOMER, '/bizbridge/api/v1/admin/capabilities', { action: 'list' }, fakeResponse() as never),
+    await assert.rejects(
+      async () => handleAdminDispatch(h.runtime, CUSTOMER, '/bizbridge/api/v1/admin/capabilities', { action: 'list' }, fakeResponse() as never),
       (error: unknown) => error instanceof ForbiddenError,
     )
   } finally {
@@ -222,7 +225,7 @@ test('非 admin caller 调管理路由 → ForbiddenError', () => {
 test('制品上传：raw body 落盘 + sha256 + 版本发布', async () => {
   const h = makeHarness()
   try {
-    handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities', {
+    await handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities', {
       action: 'create', clientId: 'acme', slug: 'hello',
     }, fakeResponse() as never)
     const body = Buffer.from('window.__biz = 1\n')
@@ -250,16 +253,16 @@ test('制品上传：raw body 落盘 + sha256 + 版本发布', async () => {
   }
 })
 
-test('clients 列表与启停', () => {
+test('clients 列表与启停', async () => {
   const h = makeHarness()
   try {
     h.runtime.clientRegistry.upsert({ clientId: 'acme', publicKey: 'pk', scope: ['stream'] })
     const listRes = fakeResponse()
-    handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/clients', { action: 'list' }, listRes as never)
+    await handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/clients', { action: 'list' }, listRes as never)
     assert.equal((listRes.json() as { items: unknown[] }).items.length, 1)
 
     const disableRes = fakeResponse()
-    handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/clients', {
+    await handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/clients', {
       action: 'setStatus', clientId: 'acme', status: 'disabled',
     }, disableRes as never)
     assert.equal((disableRes.json() as { client: { status: string } }).client.status, 'disabled')
@@ -268,21 +271,21 @@ test('clients 列表与启停', () => {
   }
 })
 
-test('审计尾部与用量查询；未知管理路由 404 且留痕', () => {
+test('审计尾部与用量查询；未知管理路由 404 且留痕', async () => {
   const h = makeHarness()
   try {
     h.runtime.auditLog.write({ actor: 'admin', action: 'test.op', result: 'ok' })
     const auditRes = fakeResponse()
-    handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/audit', { limit: 5 }, auditRes as never)
+    await handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/audit', { limit: 5 }, auditRes as never)
     assert.equal((auditRes.json() as { items: Array<{ action: string }> }).items[0]?.action, 'test.op')
 
     h.runtime.quotaMeter.record('acme', 1, { calls: 2 })
     const quotaRes = fakeResponse()
-    handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/quota', { clientId: 'acme' }, quotaRes as never)
+    await handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/quota', { clientId: 'acme' }, quotaRes as never)
     assert.equal((quotaRes.json() as { items: Array<{ calls: number }> }).items[0]?.calls, 2)
 
     const unknownRes = fakeResponse()
-    handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/nope', {}, unknownRes as never)
+    await handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/nope', {}, unknownRes as never)
     assert.equal(unknownRes.status, 404)
     assert.equal(h.runtime.auditLog.tail(1)[0]?.action, 'admin.unknown')
     assert.equal(h.runtime.auditLog.tail(1)[0]?.result, 'deny')
@@ -291,14 +294,14 @@ test('审计尾部与用量查询；未知管理路由 404 且留痕', () => {
   }
 })
 
-test('client.create：PEM 落库、scope 与公钥格式校验、审计留痕', () => {
+test('client.create：PEM 落库、scope 与公钥格式校验、审计留痕', async () => {
   const h = makeHarness()
   try {
     const { publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
     const pem = publicKey.export({ type: 'spki', format: 'pem' }).toString()
 
     const res = fakeResponse()
-    handleAdminDispatch(
+    await handleAdminDispatch(
       h.runtime,
       ADMIN,
       '/bizbridge/api/v1/admin/clients',
@@ -317,7 +320,7 @@ test('client.create：PEM 落库、scope 与公钥格式校验、审计留痕', 
 
     // update 走同一动作，审计记 client.update。
     const updated = fakeResponse()
-    handleAdminDispatch(
+    await handleAdminDispatch(
       h.runtime,
       ADMIN,
       '/bizbridge/api/v1/admin/clients',
@@ -329,9 +332,9 @@ test('client.create：PEM 落库、scope 与公钥格式校验、审计留痕', 
     assert.equal(h.runtime.auditLog.tail(10).some((row) => row.action === 'client.update'), true)
 
     // 非法 PEM 与非 RSA 公钥都要拒绝。
-    assert.throws(
-      () =>
-        handleAdminDispatch(
+    await assert.rejects(
+      async () =>
+        await handleAdminDispatch(
           h.runtime,
           ADMIN,
           '/bizbridge/api/v1/admin/clients',
@@ -341,9 +344,9 @@ test('client.create：PEM 落库、scope 与公钥格式校验、审计留痕', 
       /not a valid PEM/,
     )
     const ed = generateKeyPairSync('ed25519').publicKey.export({ type: 'spki', format: 'pem' }).toString()
-    assert.throws(
-      () =>
-        handleAdminDispatch(
+    await assert.rejects(
+      async () =>
+        await handleAdminDispatch(
           h.runtime,
           ADMIN,
           '/bizbridge/api/v1/admin/clients',
@@ -354,9 +357,9 @@ test('client.create：PEM 落库、scope 与公钥格式校验、审计留痕', 
     )
 
     // 未知 scope 拒绝（逗号串形式也支持）。
-    assert.throws(
-      () =>
-        handleAdminDispatch(
+    await assert.rejects(
+      async () =>
+        await handleAdminDispatch(
           h.runtime,
           ADMIN,
           '/bizbridge/api/v1/admin/clients',
@@ -367,7 +370,7 @@ test('client.create：PEM 落库、scope 与公钥格式校验、审计留痕', 
     )
 
     const comma = fakeResponse()
-    handleAdminDispatch(
+    await handleAdminDispatch(
       h.runtime,
       ADMIN,
       '/bizbridge/api/v1/admin/clients',
@@ -375,6 +378,37 @@ test('client.create：PEM 落库、scope 与公钥格式校验、审计留痕', 
       comma as never,
     )
     assert.deepEqual((comma.json().client as Record<string, unknown>).scope, ['stream', 'callback'])
+  } finally {
+    cleanup(h)
+  }
+})
+
+test('运行区路由：任务列表 / 统计 / 会话消息（无 sessionQuery 时报错）/ 未知动作', async () => {
+  const h = makeHarness()
+  try {
+    const listRes = fakeResponse()
+    await handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/tasks', { action: 'list' }, listRes as never)
+    assert.equal(listRes.status, 200)
+    const listBody = listRes.json() as { total: number; tasks: unknown[] }
+    assert.equal(listBody.total, 0)
+    assert.deepEqual(listBody.tasks, [])
+
+    const statsRes = fakeResponse()
+    await handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/stats', {}, statsRes as never)
+    assert.equal(statsRes.status, 200)
+    const statsBody = statsRes.json() as { tasks: { stream: unknown }; queue: { queued: unknown } }
+    assert.ok(statsBody.tasks.stream !== undefined)
+    assert.equal(typeof statsBody.queue.queued, 'number')
+
+    await assert.rejects(
+      handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/session-msgs', { session_id: 'x' }, fakeResponse() as never),
+      /sessionQuery service is not available/,
+    )
+
+    await assert.rejects(
+      handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/tasks', { action: 'nope' }, fakeResponse() as never),
+      /unknown task action "nope"/,
+    )
   } finally {
     cleanup(h)
   }

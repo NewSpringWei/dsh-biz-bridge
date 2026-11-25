@@ -32,7 +32,7 @@ import type { Caller } from '../core/auth.ts'
 import { internalSessionId } from '../shared/session-id.ts'
 import { parseJsonBody, readBody, sendError, writeJson } from './http-util.ts'
 import {
-  cancelOp, detailOp, listOp, logsOp, priorityOp, redeliverOp, replayOp, requireAttachmentOwned,
+  detailOp, listOp, logsOp, priorityOp, redeliverOp, replayOp, requireAttachmentOwned,
   requireTaskOwned, statsOp, sessionMessagesOp,
 } from '../core/ops.ts'
 import { discardInbound, downloadInbound, readAttachmentBytes, recordInbound } from '../core/attachment-flow.ts'
@@ -54,6 +54,7 @@ import {
   handleAdminLogout,
   handleArtifactUpload,
 } from './admin-api.ts'
+import { cancelTask } from './task-actions.ts'
 import {
   handleCapabilityChat,
   handleCapabilitySdk,
@@ -312,7 +313,7 @@ async function dispatch(
 ): Promise<void> {
   const { db, fileLogger } = runtime
   if (pathname.startsWith(ADMIN_PREFIX)) {
-    handleAdminDispatch(runtime, caller, pathname, body, res)
+    await handleAdminDispatch(runtime, caller, pathname, body, res)
     return
   }
   if (pathname === '/bizbridge/api/v1/stream') {
@@ -413,23 +414,14 @@ async function dispatch(
       return
     }
     if (action === 'cancel') {
-      // 需先读任务以取得 session（agent 取消用），再执行取消（业务级/管理级均可取消处理中任务）
+      // 取消实现与「运行区」共用（`task-actions.ts`），避免两处逻辑漂移
       const task = db.getTask(taskId)
       if (task === undefined) throw new NotFoundError(`task "${taskId}" not found`)
       if (task.client_id !== caller.clientId && !caller.scope.includes('admin')) {
         throw new ForbiddenError(`task "${taskId}" belongs to another client`)
       }
       fileLogger.info('cancel', `task ${taskId} by ${caller.clientId}`, { sessionId: task.session_id, status: task.status })
-      const result = cancelOp(db, taskId, caller)
-      if (result.needAgentCancel) {
-        const cancelled = runtime.hub.cancel(task.session_id, `caller cancelled task ${taskId}`)
-        runtime.db.addLog(taskId, 'cancelled', `调用方取消：中止 live agent（${cancelled ? '已通知' : '无活动 turn'}）`, {}, nowIso())
-        if (!cancelled) {
-          // 处理中但 run 尚未注册（认领窗口）——由调度器执行前的状态复核兜底
-          runtime.logger.warn(`cancel task ${taskId}: no active turn found; scheduler re-check guards execution`)
-        }
-      }
-      writeJson(res, 200, result)
+      writeJson(res, 200, cancelTask(runtime, taskId, caller))
       return
     }
     if (action === 'redeliver') {

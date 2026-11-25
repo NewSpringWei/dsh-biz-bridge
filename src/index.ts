@@ -534,7 +534,7 @@ export function apply(ctx: Context, rawConfig: Config): void {
       : `http://${host}:${ctx.webServer.port}`
     const base = `${origin}/bizbridge`
     say(`HTTP API: ${base}`)
-    say(`参考/调试页: ${base}/static/`)
+    say(`参考实现: ${base}/static/client.html（接入）/ ${base}/static/utils.html（工具）`)
   } catch {
     // webServer 尚未就绪时跳过入口打印，不影响插件功能
   }

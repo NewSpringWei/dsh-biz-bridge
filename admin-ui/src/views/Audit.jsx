@@ -1,4 +1,4 @@
-import { formatTime } from '../format'
+import { formatDetail, formatTime } from '../format'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Button, Card, Input, Segmented, Select, Space, Table, Tag, Typography } from 'antd'
 import { ReloadOutlined } from '@ant-design/icons'
@@ -100,7 +100,7 @@ export default function Audit() {
             title: '明细',
             dataIndex: 'detail',
             ellipsis: true,
-            render: (v) => <span className="biz-mono" style={{ fontSize: 12 }}>{v ?? '—'}</span>,
+            render: (v) => <span className="biz-mono" style={{ fontSize: 12 }}>{formatDetail(v)}</span>,
           },
         ]}
       />

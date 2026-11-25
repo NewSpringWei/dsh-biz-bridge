@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>dsh-biz-bridge · 接入测试</title>
+<title>dsh-biz-bridge · 接入实现参考</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body data-page="client">
@@ -12,12 +12,6 @@
 </div>
 <header class="site">
   <span class="brand">dsh-biz-bridge</span>
-  <nav class="main">
-    <a href="index.html">首页</a>
-    <a href="admin.html">管理运维</a>
-    <a href="client.html">接入测试</a>
-    <a href="utils.html">工具</a>
-  </nav>
   <span class="tag">需业务级 scope 验签</span>
 </header>
 
@@ -243,7 +237,7 @@
    */
   function fillSampleAttachments(prefix) {
     var a = B.auth()
-    addAttRow(prefix, { type: 'file', uri: a.baseUrl + '/static/index.html', name: 'index.html' })
+    addAttRow(prefix, { type: 'file', uri: a.baseUrl + '/static/style.css', name: 'style.css' })
   }
 
   $('btnSAddAtt').onclick = function () { addAttRow('s') }

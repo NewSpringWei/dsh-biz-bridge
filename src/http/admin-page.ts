@@ -20,13 +20,7 @@ import { fileURLToPath } from 'node:url'
 /** 静态资源名 → 文件内容。 */
 export type StaticFiles = Record<string, string>
 
-export const STATIC_NAMES = [
-  'index.html',
-  'client.html',
-  'utils.html',
-  'common.js',
-  'style.css',
-] as const
+export const STATIC_NAMES = ['client.html', 'utils.html', 'common.js', 'style.css'] as const
 
 /** 向上查找包根（含 package.json 的最近祖先目录）。 */
 function packageRoot(start: string): string {

@@ -17,7 +17,7 @@ import { buildSignString, verifySignature } from '../src/core/auth.ts'
 
 const STATIC_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'public', 'static')
 const read = (name: string): string => readFileSync(join(STATIC_DIR, name), 'utf8')
-const PAGES = ['index.html', 'client.html', 'utils.html']
+const PAGES = ['client.html', 'utils.html']
 const BASE = 'http://127.0.0.1:42731'
 const COMMON = read('common.js')
 

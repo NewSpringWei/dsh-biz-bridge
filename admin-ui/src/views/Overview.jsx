@@ -1,6 +1,6 @@
 import { formatTime } from '../format'
 import { useEffect, useState } from 'react'
-import { Card, Col, Row, Statistic, Table, Tag, Typography } from 'antd'
+import { Card, Col, Descriptions, Row, Statistic, Table, Tag, Typography } from 'antd'
 import { api } from '../api'
 
 const { Text } = Typography
@@ -43,28 +43,27 @@ export default function Overview() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <Row gutter={16}>
-        <Col span={6}>
-          <Card size="small">
-            <Statistic title="客户端" value={state.clients} />
-          </Card>
-        </Col>
-        <Col span={6}>
-          <Card size="small">
-            <Statistic title="能力" value={state.capabilities} />
-          </Card>
-        </Col>
-        <Col span={6}>
-          <Card size="small">
-            <Statistic title="累计调用（用量表）" value={state.usage} />
-          </Card>
-        </Col>
-        <Col span={6}>
-          <Card size="small">
-            <Statistic title="审计记录（最近）" value={state.audit.length} suffix="条" />
-          </Card>
-        </Col>
-      </Row>
+      <Card size="small" styles={{ body: { padding: '16px 0' } }}>
+        <Row>
+          {[
+            { title: '客户端', value: state.clients },
+            { title: '能力', value: state.capabilities },
+            { title: '累计调用', value: state.usage },
+            { title: '最近审计', value: state.audit.length, suffix: '条' },
+          ].map((item, index) => (
+            <Col
+              span={6}
+              key={item.title}
+              style={{
+                padding: '0 24px',
+                borderRight: index < 3 ? '1px solid rgba(0, 0, 0, 0.06)' : undefined,
+              }}
+            >
+              <Statistic title={item.title} value={item.value} suffix={item.suffix} loading={state.loading} />
+            </Col>
+          ))}
+        </Row>
+      </Card>
 
       <Card
         size="small"
@@ -79,26 +78,43 @@ export default function Overview() {
           dataSource={state.audit}
           columns={[
             { title: '时间', dataIndex: 'at', width: 180, render: (v) => <span className="biz-mono">{formatTime(v)}</span> },
-            { title: '动作', dataIndex: 'action', width: 180 },
-            { title: '对象', dataIndex: 'target', width: 200, render: (v) => v ?? '—' },
+            { title: '动作', dataIndex: 'action', width: 160 },
+            { title: '对象', dataIndex: 'target', width: 320, render: (v) => v ?? '—' },
             { title: '发起者', dataIndex: 'actor', width: 120 },
-            { title: '结果', dataIndex: 'result', width: 90, render: resultTag },
+            { title: '结果', dataIndex: 'result', render: resultTag },
           ]}
         />
       </Card>
 
-      <Card size="small" title="SDK 与接口">
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13 }}>
-          <Text>
-            SDK：<span className="biz-mono">/bizbridge/cap/&lt;client&gt;/&lt;capability&gt;/sdk.js?fp=&lt;sha256:…&gt;</span>
-          </Text>
-          <Text>
-            BFF：<span className="biz-mono">POST /bizbridge/cap/&lt;client&gt;/&lt;capability&gt;/chat</span>（body 外层 bff/req/1）
-          </Text>
-          <Text type="secondary" style={{ fontSize: 12 }}>
-            同域反向代理接入；不开放跨域。浏览器请求需携带 SDK 指纹，服务端先比对发布制品、再调用业务系统的阻断式确认地址。
-          </Text>
-        </div>
+      <Card size="small" title="接入地址">
+        <Descriptions
+          size="small"
+          column={1}
+          items={[
+            {
+              key: 'sdk',
+              label: 'SDK',
+              children: (
+                <span className="biz-mono">
+                  /bizbridge/cap/&lt;client&gt;/&lt;capability&gt;/sdk.js?fp=&lt;sha256:…&gt;
+                </span>
+              ),
+            },
+            {
+              key: 'bff',
+              label: 'BFF',
+              children: (
+                <>
+                  <span className="biz-mono">POST /bizbridge/cap/&lt;client&gt;/&lt;capability&gt;/chat</span>
+                  <Text type="secondary" style={{ marginLeft: 8 }}>外层 bff/req/1</Text>
+                </>
+              ),
+            },
+          ]}
+        />
+        <Text type="secondary" style={{ fontSize: 12 }}>
+          同域反向代理接入，不开放跨域。浏览器请求需携带 SDK 指纹，服务端先比对已发布制品，再调用业务系统的阻断式确认地址。
+        </Text>
       </Card>
     </div>
   )

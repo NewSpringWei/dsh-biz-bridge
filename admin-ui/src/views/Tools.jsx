@@ -13,6 +13,7 @@ import {
 } from 'antd'
 import { KeyOutlined, SyncOutlined } from '@ant-design/icons'
 import { api } from '../api.js'
+import { Section } from '../section'
 
 const { Text, Paragraph } = Typography
 
@@ -114,7 +115,7 @@ export default function Tools() {
       key: 'keys',
       label: 'RSA 密钥对',
       children: (
-        <Space direction="vertical" size={12} style={{ width: '100%' }}>
+        <Space direction="vertical" size={16} style={{ width: '100%' }}>
           <Space>
             <Button type="primary" icon={<KeyOutlined />} loading={generating} onClick={generateKeyPair}>
               生成 RSA-2048 密钥对
@@ -138,7 +139,7 @@ export default function Tools() {
       key: 'sync',
       label: '模型同步',
       children: (
-        <Space direction="vertical" size={12} style={{ width: '100%' }}>
+        <Space direction="vertical" size={16} style={{ width: '100%' }}>
           <Space>
             <Button type="primary" icon={<SyncOutlined />} loading={syncing} onClick={runSync}>
               同步模型配置
@@ -153,7 +154,7 @@ export default function Tools() {
       key: 'time',
       label: '时间转换',
       children: (
-        <Space direction="vertical" size={12} style={{ width: '100%' }}>
+        <Space direction="vertical" size={16} style={{ width: '100%' }}>
           <Form form={convertForm} layout="inline" onFinish={convertTime}>
             <Form.Item name="value" label="时间" rules={[{ required: true }]}>
               <Input style={{ width: 320 }} placeholder="epoch 秒，或 2026-11-25T03:17:09Z" />
@@ -192,18 +193,18 @@ export default function Tools() {
               />
               {(group.notes ?? []).length > 0 && (
                 <Alert
-                  style={{ marginTop: 12 }}
+                  style={{ marginTop: 16 }}
                   type="info"
                   showIcon
                   title={<ul style={{ margin: 0, paddingInlineStart: 18 }}>{group.notes.map(item => <li key={item}>{item}</li>)}</ul>}
                 />
               )}
               {(group.samples ?? []).length > 0 && (
-                <Space direction="vertical" size={8} style={{ width: '100%', marginTop: 12 }}>
+                <Space direction="vertical" size={16} style={{ width: '100%', marginTop: 16 }}>
                   {group.samples.map(sample => (
-                    <Card key={sample.title} size="small" title={sample.title}>
+                    <Section key={sample.title} title={sample.title}>
                       <pre className="biz-stream" style={{ maxHeight: 220 }}>{sample.body}</pre>
-                    </Card>
+                    </Section>
                   ))}
                 </Space>
               )}

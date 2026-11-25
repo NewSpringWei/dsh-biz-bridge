@@ -1,6 +1,6 @@
 import { formatDetail, formatTime } from '../format'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Button, Card, Input, Segmented, Select, Space, Table, Tag, Typography } from 'antd'
+import { Button, Card, Flex, Input, Segmented, Select, Space, Table, Tag, Typography } from 'antd'
 import { ReloadOutlined } from '@ant-design/icons'
 import { api } from '../api'
 
@@ -44,10 +44,8 @@ export default function Audit() {
   }
 
   return (
-    <Card
-      size="small"
-      title="审计"
-      extra={
+    <Card size="small" styles={{ body: { padding: '12px 12px 0' } }}>
+      <Flex justify="flex-end" gap={8} style={{ marginBottom: 12 }}>
         <Space>
           <Input
             placeholder="按动作过滤，如 client."
@@ -77,8 +75,7 @@ export default function Audit() {
             刷新
           </Button>
         </Space>
-      }
-    >
+      </Flex>
       <Table
         size="small"
         rowKey="id"
@@ -87,7 +84,7 @@ export default function Audit() {
         pagination={{ pageSize: 50, showSizeChanger: false }}
         footer={() => (
           <Text type="secondary" style={{ fontSize: 12 }}>
-            只追加不修改；detail 里的密码/令牌/公钥与内部会话 ID 在写入时已脱敏。共 {filtered.length} 条。
+            共 {filtered.length} 条
           </Text>
         )}
         columns={[

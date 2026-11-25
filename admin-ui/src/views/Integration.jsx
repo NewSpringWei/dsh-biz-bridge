@@ -216,7 +216,7 @@ export default function Integration() {
                 prompt: '用三句话介绍你自己。',
               }}
             >
-              <Row gutter={12}>
+              <Row gutter={16}>
                 <Col span={12}>
                   <Form.Item name="sessionId" label="session_id" rules={[{ required: true }]}>
                     <Input />
@@ -231,7 +231,7 @@ export default function Integration() {
               <Form.Item name="prompt" label="prompt" rules={[{ required: true }]}>
                 <Input.TextArea autoSize={{ minRows: 3, maxRows: 8 }} />
               </Form.Item>
-              <Row gutter={12}>
+              <Row gutter={16}>
                 <Col span={8}>
                   <Form.Item name="provider" label="provider">
                     <Select
@@ -303,7 +303,7 @@ export default function Integration() {
                 <Form.Item name="prompt" label="prompt" rules={[{ required: true }]}>
                   <Input.TextArea autoSize={{ minRows: 2, maxRows: 6 }} />
                 </Form.Item>
-                <Row gutter={12}>
+                <Row gutter={16}>
                   <Col span={12}>
                     <Form.Item name="sessionId" label="session_id" rules={[{ required: true }]}>
                       <Input />

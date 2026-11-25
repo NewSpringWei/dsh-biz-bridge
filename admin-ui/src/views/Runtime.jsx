@@ -20,6 +20,7 @@ import {
 import { ReloadOutlined } from '@ant-design/icons'
 import { PagedTable } from '../table'
 import { api } from '../api'
+import { Section } from '../section'
 import { formatDetail, formatTime } from '../format'
 
 const { RangePicker } = DatePicker
@@ -49,15 +50,15 @@ const STATUS_COLOR = {
 
 const pct = value => (typeof value === 'number' ? `${(value * 100).toFixed(0)}%` : '—')
 
-function Stat({ title, value, suffix }) {
+function StatCell({ title, value, suffix }) {
   return (
-    <Card size="small" styles={{ body: { padding: '12px 16px' } }}>
+    <div>
       <div className="biz-muted" style={{ fontSize: 12 }}>{title}</div>
       <div style={{ fontSize: 22, fontWeight: 600, marginTop: 4 }}>
         {value}
         {suffix ? <span className="biz-muted" style={{ fontSize: 12, marginLeft: 4 }}>{suffix}</span> : null}
       </div>
-    </Card>
+    </div>
   )
 }
 
@@ -195,13 +196,25 @@ export default function Runtime() {
   ]
 
   return (
-    <Space direction="vertical" size={12} style={{ width: '100%' }}>
-      <Row gutter={12}>
-        <Col span={6}><Stat title="stream 任务" value={stats?.tasks?.stream?.total ?? '—'} suffix={stats ? `成功率 ${pct(stats.tasks.stream.success_rate)}` : ''} /></Col>
-        <Col span={6}><Stat title="callback 任务" value={stats?.tasks?.callback?.total ?? '—'} suffix={stats ? `成功率 ${pct(stats.tasks.callback.success_rate)}` : ''} /></Col>
-        <Col span={6}><Stat title="排队 / 处理中" value={stats ? `${stats.queue.queued} / ${stats.queue.processing}` : '—'} suffix={stats ? `回调失败 ${stats.callback.callback_failed}` : ''} /></Col>
-        <Col span={6}><Stat title="回调失败" value={stats?.callback?.callback_failed ?? '—'} suffix={stats ? `平均重试 ${stats.callback.avg_retry_count}` : ''} /></Col>
-      </Row>
+    <Space direction="vertical" size={16} style={{ width: '100%' }}>
+      <Card size="small" styles={{ body: { padding: '16px 0' } }}>
+        <Row>
+          {[
+            { title: 'stream 任务', value: stats?.tasks?.stream?.total ?? '—', suffix: stats ? `成功率 ${pct(stats.tasks.stream.success_rate)}` : '' },
+            { title: 'callback 任务', value: stats?.tasks?.callback?.total ?? '—', suffix: stats ? `成功率 ${pct(stats.tasks.callback.success_rate)}` : '' },
+            { title: '排队 / 处理中', value: stats ? `${stats.queue.queued} / ${stats.queue.processing}` : '—', suffix: stats ? `回调失败 ${stats.callback.callback_failed}` : '' },
+            { title: '回调失败', value: stats?.callback?.callback_failed ?? '—', suffix: stats ? `平均重试 ${stats.callback.avg_retry_count}` : '' },
+          ].map((item, index) => (
+            <Col
+              span={6}
+              key={item.title}
+              style={{ padding: '0 24px', borderRight: index < 3 ? '1px solid rgba(0, 0, 0, 0.06)' : undefined }}
+            >
+              <StatCell {...item} />
+            </Col>
+          ))}
+        </Row>
+      </Card>
 
       <PagedTable
         ref={tableRef}
@@ -276,7 +289,7 @@ export default function Runtime() {
         destroyOnHidden
       >
         {detail ? (
-          <Space direction="vertical" size={12} style={{ width: '100%' }}>
+          <Space direction="vertical" size={24} style={{ width: '100%' }}>
             <Descriptions
               size="small"
               column={2}
@@ -299,19 +312,18 @@ export default function Runtime() {
               ]}
             />
 
-            <Card size="small" title="入参 / 结果">
+            <Section title="入参 / 结果">
               <div className="biz-muted" style={{ fontSize: 12, marginBottom: 4 }}>params</div>
-              <pre className="biz-mono" style={{ fontSize: 12, whiteSpace: 'pre-wrap', margin: 0 }}>{formatDetail(detail.params)}</pre>
-              <div className="biz-muted" style={{ fontSize: 12, margin: '8px 0 4px' }}>result</div>
-              <pre className="biz-mono" style={{ fontSize: 12, whiteSpace: 'pre-wrap', margin: 0 }}>{formatDetail(detail.result)}</pre>
-            </Card>
+              <pre className="biz-stream" style={{ minHeight: 0, maxHeight: 200 }}>{formatDetail(detail.params)}</pre>
+              <div className="biz-muted" style={{ fontSize: 12, margin: '12px 0 4px' }}>result</div>
+              <pre className="biz-stream" style={{ minHeight: 0, maxHeight: 200 }}>{formatDetail(detail.result)}</pre>
+            </Section>
 
-            <Card size="small" title="提示词">
-              <pre className="biz-mono" style={{ fontSize: 12, whiteSpace: 'pre-wrap', margin: 0 }}>{detail.prompt ?? '—'}</pre>
-            </Card>
+            <Section title="提示词">
+              <pre className="biz-stream" style={{ minHeight: 0, maxHeight: 200 }}>{detail.prompt || '—'}</pre>
+            </Section>
 
-            <Card
-              size="small"
+            <Section
               title="任务日志"
               extra={detail.status === 'queued' ? (
                 <Space>
@@ -321,7 +333,7 @@ export default function Runtime() {
               ) : null}
             >
               <LogTable taskId={detail.task_id} />
-            </Card>
+            </Section>
           </Space>
         ) : null}
       </Drawer>

@@ -2,7 +2,6 @@ import { formatTime } from '../format'
 import { useCallback, useEffect, useState } from 'react'
 import {
   Button,
-  Card,
   Empty,
   Input,
   Popconfirm,
@@ -15,6 +14,7 @@ import {
 } from 'antd'
 import { InboxOutlined } from '@ant-design/icons'
 import { api, uploadArtifact } from '../api'
+import { Section } from '../section'
 
 const { Text } = Typography
 
@@ -143,17 +143,9 @@ export default function CapabilityDetail({ capability, onChanged }) {
   return (
     <>
       {holder}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-        <Card
-          size="small"
-          title="SDK 制品"
-          extra={
-            <Text type="secondary" style={{ fontSize: 12 }}>
-              sha256 由服务端计算，发布后 SDK 指纹随之变化
-            </Text>
-          }
-        >
-          <Space direction="vertical" style={{ width: '100%' }} size={12}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+        <Section title="SDK 制品" hint="sha256 由服务端计算，发布后 SDK 指纹随之变化">
+          <Space direction="vertical" style={{ width: '100%' }} size={16}>
             <Space wrap>
               <Input
                 placeholder="版本号，如 1.0.0"
@@ -231,18 +223,10 @@ export default function CapabilityDetail({ capability, onChanged }) {
               ]}
             />
           </Space>
-        </Card>
+        </Section>
 
-        <Card
-          size="small"
-          title="提示词模板"
-          extra={
-            <Text type="secondary" style={{ fontSize: 12 }}>
-              模板变量用 {'{{name}}'} 形式；发布后新请求立即生效
-            </Text>
-          }
-        >
-          <Space direction="vertical" style={{ width: '100%' }} size={12}>
+        <Section title="提示词模板" hint="模板变量用 {{name}} 形式；发布后新请求立即生效">
+          <Space direction="vertical" style={{ width: '100%' }} size={16}>
             <Input.TextArea
               rows={3}
               placeholder="系统策略（system_policy）"
@@ -296,7 +280,7 @@ export default function CapabilityDetail({ capability, onChanged }) {
               ]}
             />
           </Space>
-        </Card>
+        </Section>
       </div>
     </>
   )

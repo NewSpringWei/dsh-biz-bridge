@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Button, Card, DatePicker, Input, Select, Space, Table, Typography } from 'antd'
+import { Button, Card, DatePicker, Flex, Input, Select, Space, Table, Typography } from 'antd'
 import { ReloadOutlined } from '@ant-design/icons'
 import dayjs from 'dayjs'
 import { api } from '../api'
@@ -44,10 +44,8 @@ export default function Quota() {
   const dayValue = day === '' ? null : dayjs(day)
 
   return (
-    <Card
-      size="small"
-      title="用量"
-      extra={
+    <Card size="small" styles={{ body: { padding: '12px 12px 0' } }}>
+      <Flex justify="flex-end" gap={8} style={{ marginBottom: 12 }}>
         <Space>
           <Select
             allowClear
@@ -67,12 +65,8 @@ export default function Quota() {
             刷新
           </Button>
         </Space>
-      }
-    >
+      </Flex>
       <Space direction="vertical" style={{ width: '100%' }} size={8}>
-        <Text type="secondary" style={{ fontSize: 12 }}>
-          只记录不拦截：BFF 每轮调用记 1 次 calls，token 用量由宿主回传后累加；按 UTC 天分桶。
-        </Text>
         <Table
           size="small"
           rowKey={(row) => `${row.client_id}:${row.capability_id}:${row.day}`}

@@ -117,3 +117,15 @@ li { margin: 3px 0; }
   .layout .auth-right { width: 100%; position: static; max-height: none; padding: 0 22px 18px; }
   .layout .auth-right .auth-card { background: #fff7e8; }
 }
+
+
+.reference-banner {
+  margin: 0 0 16px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid rgba(65, 118, 230, 0.35);
+  background: rgba(65, 118, 230, 0.08);
+  color: #0f1115;
+  font-size: 13px;
+  line-height: 1.6;
+}

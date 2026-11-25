@@ -7,9 +7,8 @@
  *
  * 资源清单：
  *   index.html   入口导航
- *   admin.html   管理运维（管理级验签）
- *   client.html  接入测试（业务级验签）
- *   utils.html   工具（免验签）
+ *   client.html  接入测试参考（业务级验签）——管理功能已吸收到管理台
+ *   utils.html   工具参考（免验签）——同步/时间/说明已吸收到管理台
  *   common.js    共享逻辑（验签 / 请求 / UI 辅助）
  *   style.css    共享样式
  */
@@ -23,7 +22,6 @@ export type StaticFiles = Record<string, string>
 
 export const STATIC_NAMES = [
   'index.html',
-  'admin.html',
   'client.html',
   'utils.html',
   'common.js',

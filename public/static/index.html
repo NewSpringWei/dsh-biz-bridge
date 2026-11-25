@@ -10,7 +10,6 @@
   <span class="brand">dsh-biz-bridge</span>
   <nav class="main">
     <a href="index.html">首页</a>
-    <a href="admin.html">管理运维</a>
     <a href="client.html">接入测试</a>
     <a href="utils.html">工具</a>
   </nav>
@@ -22,17 +21,17 @@
     <p>这是 <b>dsh-biz-bridge</b> 插件的对接参考，同时可作为开发/联调工具。
     按使用对象分为三个页面，覆盖插件的两类接口与一组免鉴权小工具：</p>
     <ul class="tight">
-      <li><b>管理运维</b>：以管理级 client 调用管理接口（统计 / 任务列表 / 详情日志 / 取消 / 重播 / 再次回调 / 优先级 / 会话消息）。</li>
-      <li><b>接入测试</b>：以业务级 client 调用通信接口（stream / callback）与业务级自有任务接口（查询 / 取消 / 重播 / 再次回调）。</li>
+      <li><b>管理运维</b>：已迁出到独立管理台 <code>/bizbridge/admin/</code>（统计 / 任务 / 客户端 / 能力 / 制品 / 模板 / 审计 / 用量 / 接入测试）。</li>
+      <li><b>接入测试</b>：以业务级 client 调用通信接口（stream / callback）与业务级自有任务接口——与下面这页同为<b>实现参考</b>，日常联调推荐用管理台的「接入测试」（进程内代调用，浏览器不留私钥）。</li>
       <li><b>工具</b>：浏览器本地生成 RSA 密钥对、API 接口说明等免鉴权参考。</li>
     </ul>
   </section>
 
   <div class="cards">
-    <a class="tool-card" href="admin.html">
-      <span class="badge signed">需验签 · 管理级</span>
-      <h3>管理运维</h3>
-      <p>运行统计、任务列表/详情/日志、取消、重播、再次回调、优先级调整。</p>
+    <a class="tool-card" href="../admin/">
+      <span class="badge free">管理台</span>
+      <h3>管理运维（独立管理台）</h3>
+      <p>已迁到 <code>/bizbridge/admin/</code>：统计、任务、客户端、能力、制品、模板、审计、用量、接入测试。</p>
     </a>
     <a class="tool-card" href="client.html">
       <span class="badge signed">需验签 · 业务级</span>

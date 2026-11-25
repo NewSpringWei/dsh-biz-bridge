@@ -28,6 +28,12 @@ export type BizErrorCode =
   | 'E_ADMIN_NOT_CONFIGURED'
   | 'E_ADMIN_UNAUTHORIZED'
   | 'E_ADMIN_LOCKED'
+  // P4 浏览器能力路由错误码（S5）：指纹 / 认证模式 / 业务后端阻断。
+  | 'E_SDK_FINGERPRINT_INVALID'
+  | 'E_SDK_FINGERPRINT_MISMATCH'
+  | 'E_AUTH_MODE_MISMATCH'
+  | 'E_AUTHORIZE_DENIED'
+  | 'E_BFF_BODY_INVALID'
 
 /** 错误码 → HTTP 状态（§6.3.1）。 */
 export const ERROR_HTTP_STATUS: Record<BizErrorCode, number> = {
@@ -52,6 +58,11 @@ export const ERROR_HTTP_STATUS: Record<BizErrorCode, number> = {
   E_ADMIN_NOT_CONFIGURED: 500,
   E_ADMIN_UNAUTHORIZED: 401,
   E_ADMIN_LOCKED: 429,
+  E_SDK_FINGERPRINT_INVALID: 403,
+  E_SDK_FINGERPRINT_MISMATCH: 403,
+  E_AUTH_MODE_MISMATCH: 403,
+  E_AUTHORIZE_DENIED: 403,
+  E_BFF_BODY_INVALID: 400,
 }
 
 /** 桥接统一错误（业务侧抛出的全部错误都收敛为此类或其子类）。 */
@@ -254,5 +265,49 @@ export class AdminLockedError extends BizError {
   constructor(retryAfterMs: number) {
     super('E_ADMIN_LOCKED', 'too many failed administrator logins; try again later', { retryAfterMs })
     this.name = 'AdminLockedError'
+  }
+}
+
+// ── P4 浏览器能力路由错误（S5）─────────────────────────────────────────────
+
+/** SDK 指纹缺失或格式不合法 → 403（先于 authorize，不触碰业务后端）。 */
+export class SdkFingerprintInvalidError extends BizError {
+  constructor(message: string, details?: Record<string, unknown>) {
+    super('E_SDK_FINGERPRINT_INVALID', message, details)
+    this.name = 'SdkFingerprintInvalidError'
+  }
+}
+
+/** 指纹与当前发布制品不符 → 403（页面缓存的旧 SDK / 冒用）。 */
+export class SdkFingerprintMismatchError extends BizError {
+  constructor(expected: string, actual: string) {
+    super('E_SDK_FINGERPRINT_MISMATCH', 'sdk fingerprint does not match the published artifact', {
+      expected, actual,
+    })
+    this.name = 'SdkFingerprintMismatchError'
+  }
+}
+
+/** 能力的 authMode 不是 authorize（RSA 能力不走浏览器 BFF）→ 403。 */
+export class AuthModeMismatchError extends BizError {
+  constructor(authMode: string) {
+    super('E_AUTH_MODE_MISMATCH', `capability auth mode "${authMode}" does not allow browser access`, { authMode })
+    this.name = 'AuthModeMismatchError'
+  }
+}
+
+/** 业务后端拒绝或确认链路不可用（fail closed）→ 403。 */
+export class AuthorizeDeniedError extends BizError {
+  constructor(reason: string, details?: Record<string, unknown>) {
+    super('E_AUTHORIZE_DENIED', reason, details)
+    this.name = 'AuthorizeDeniedError'
+  }
+}
+
+/** `bff/req/1` 外层字段缺失或非法 → 400。 */
+export class BffBodyInvalidError extends BizError {
+  constructor(message: string, details?: Record<string, unknown>) {
+    super('E_BFF_BODY_INVALID', message, details)
+    this.name = 'BffBodyInvalidError'
   }
 }

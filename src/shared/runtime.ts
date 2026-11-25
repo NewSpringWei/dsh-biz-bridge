@@ -19,6 +19,7 @@ import type { ArtifactStore } from '../biz/artifact-store.ts'
 import type { PromptTemplate } from '../biz/prompt-template.ts'
 import type { QuotaMeter } from '../biz/quota.ts'
 import type { AuditLog } from '../biz/audit.ts'
+import type { Authorizer } from '../biz/authorize.ts'
 
 /** 日志最小面（真实实现 ctx.logger）。 */
 export interface LoggerLike {
@@ -163,6 +164,8 @@ export interface BridgeRuntime {
   quotaMeter: QuotaMeter
   /** 审计日志（P4 S3）。 */
   auditLog: AuditLog
+  /** 业务后端阻断性确认（P4 S5）。 */
+  authorizer: Authorizer
 }
 
 /** 认证产物（http 层验签后传入 handler）。 */

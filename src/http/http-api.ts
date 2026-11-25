@@ -54,6 +54,12 @@ import {
   handleAdminLogout,
   handleArtifactUpload,
 } from './admin-api.ts'
+import {
+  handleCapabilityChat,
+  handleCapabilitySdk,
+  parseCapabilityPath,
+  rejectCapabilityMethod,
+} from './capability-route.ts'
 
 /** 解析 URL pathname。 */
 function pathnameOf(req: IncomingMessage): string {
@@ -169,6 +175,21 @@ export function createBridgeHandler(runtime: BridgeRuntime) {
     try {
       // 第一方参考/调试页面（GET/HEAD，免签名）
       if (serveStatic(runtime, req, res, pathname)) return
+      // 浏览器能力路由（S5）：GET 下发 SDK（免签名，指纹在 handler 内校验）；
+      // POST BFF 走指纹 + 业务后端 authorize，通过后直调 stream（方案 A）。
+      const capabilityTarget = parseCapabilityPath(pathname)
+      if (capabilityTarget !== null) {
+        if (req.method === 'GET' && capabilityTarget.action === 'sdk.js') {
+          handleCapabilitySdk(runtime, req, res, capabilityTarget)
+          return
+        }
+        if (req.method === 'POST' && capabilityTarget.action === 'chat') {
+          await handleCapabilityChat(runtime, req, res, capabilityTarget)
+          return
+        }
+        rejectCapabilityMethod(runtime, res, pathname, req.method)
+        return
+      }
       // 模型配置同步（**免签名**）：第一方工具页 `/static/utils.html` 的按钮触发。
       //   安全设计：请求体不参与任何决策、源由配置固定、内容没变就不落盘——未验签调用者
       //   只能"让服务端按配置重读一次源补丁"，无法注入模型配置或指定路径。

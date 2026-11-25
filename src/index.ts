@@ -31,6 +31,7 @@ import { CapabilityStore } from './biz/capability-store.ts'
 import { ArtifactStore } from './biz/artifact-store.ts'
 import { PromptTemplate } from './biz/prompt-template.ts'
 import { QuotaMeter } from './biz/quota.ts'
+import { Authorizer } from './biz/authorize.ts'
 import { loadStaticFiles } from './http/admin-page.ts'
 import {
   clientWorkspaceDir, normalizeConfig, resolveRuntimeLayout, type RawConfig, type ResolvedConfig,
@@ -263,6 +264,12 @@ export function apply(ctx: Context, rawConfig: Config): void {
     log: (message) => logger.info(`prompt-template: ${message}`),
   })
   const quotaMeter = new QuotaMeter(db)
+  const authorizer = new Authorizer({
+    clients: clientRegistry,
+    timeoutMs: config.biz.authorizeTimeoutMs,
+    audit: auditLog,
+    log: (message) => fileLogger.info('authorize', message),
+  })
   const adminAuth = new AdminAuth(db, {
     passwordHash: config.biz.adminPasswordHash,
     sessionTtlMs: config.biz.sessionTtlMs,
@@ -327,6 +334,7 @@ export function apply(ctx: Context, rawConfig: Config): void {
     promptTemplate,
     quotaMeter,
     auditLog,
+    authorizer,
   }
   // 5b. 附件服务探测（非强依赖）：缺失时只影响带附件的请求，纯文本路径照常。
   if (ctx.get('attachments') === undefined) {

@@ -31,17 +31,86 @@
         <div><dt>能力</dt><dd id="fact-capabilities">—</dd></div>
         <div><dt>最近审计</dt><dd id="fact-audit">—</dd></div>
       </dl>
-      <p class="muted">客户端与能力的增删改在后续版本开放；当前可先确认会话与数据面已连通。</p>
+      <p class="muted">数据面只用 <code>/bizbridge/api/v1/admin/*</code>；白名单来源限本机与内网。</p>
     </section>
 
     <section class="card" data-panel="clients" hidden>
-      <h2>客户端</h2>
-      <p class="muted">下一步开放：注册公钥、启停。</p>
+      <div class="toolbar">
+        <h2>客户端</h2>
+        <span class="spacer"></span>
+        <select id="client-filter">
+          <option value="">全部状态</option>
+          <option value="active">启用</option>
+          <option value="disabled">已禁用</option>
+        </select>
+        <button id="client-refresh" class="btn ghost" type="button">刷新</button>
+        <button id="client-new" class="btn" type="button">注册客户端</button>
+      </div>
+
+      <form id="client-form" class="form" hidden>
+        <div class="grid-2">
+          <label>client_id<input id="client-id" required maxlength="64" pattern="[A-Za-z0-9_\-]{1,64}" placeholder="acme" /></label>
+          <label>展示名<input id="client-name" maxlength="64" placeholder="可空" /></label>
+        </div>
+        <label>公钥（RSA，PEM）<textarea id="client-key" rows="6" required placeholder="-----BEGIN PUBLIC KEY-----"></textarea></label>
+        <fieldset>
+          <legend>scope</legend>
+          <label class="inline"><input type="checkbox" name="client-scope" value="stream" /> stream</label>
+          <label class="inline"><input type="checkbox" name="client-scope" value="callback" /> callback</label>
+          <label class="inline"><input type="checkbox" name="client-scope" value="admin" /> admin</label>
+        </fieldset>
+        <div class="grid-2">
+          <label>确认地址（authorize_url，可空）<input id="client-authorize" placeholder="https://业务系统/authorize" /></label>
+          <label>备注<input id="client-note" maxlength="200" placeholder="可空" /></label>
+        </div>
+        <div class="actions">
+          <button class="btn" type="submit">保存</button>
+          <button id="client-cancel" class="btn ghost" type="button">取消</button>
+        </div>
+      </form>
+
+      <table class="grid" id="client-table">
+        <thead>
+          <tr><th>client_id</th><th>展示名</th><th>scope</th><th>确认地址</th><th>状态</th><th>操作</th></tr>
+        </thead>
+        <tbody></tbody>
+      </table>
     </section>
 
     <section class="card" data-panel="capabilities" hidden>
-      <h2>能力</h2>
-      <p class="muted">下一步开放：新建能力、路由与验证模式、发布。</p>
+      <div class="toolbar">
+        <h2>能力</h2>
+        <span class="spacer"></span>
+        <select id="cap-client"><option value="">全部客户端</option></select>
+        <button id="cap-refresh" class="btn ghost" type="button">刷新</button>
+        <button id="cap-new" class="btn" type="button">新建能力</button>
+      </div>
+
+      <form id="cap-form" class="form" hidden>
+        <div class="grid-2">
+          <label>客户端<select id="cap-form-client" required></select></label>
+          <label>能力标识 slug<input id="cap-slug" required maxlength="64" pattern="[a-z0-9\-]{1,64}" placeholder="form-audit" /></label>
+        </div>
+        <div class="grid-2">
+          <label>路由（可空，默认 /bizbridge/cap/&lt;client&gt;/&lt;slug&gt;/）<input id="cap-route" placeholder="/bizbridge/cap/acme/form-audit/" /></label>
+          <label>验证模式<select id="cap-auth">
+            <option value="authorize">authorize（浏览器确认）</option>
+            <option value="rsa">rsa（服务端签名）</option>
+          </select></label>
+        </div>
+        <div class="actions">
+          <button class="btn" type="submit">保存</button>
+          <button id="cap-cancel" class="btn ghost" type="button">取消</button>
+        </div>
+      </form>
+
+      <table class="grid" id="cap-table">
+        <thead>
+          <tr><th>客户端</th><th>slug</th><th>路由</th><th>验证模式</th><th>状态</th><th>当前版本</th><th>操作</th></tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+      <p class="muted">发布前先上传该版本的制品（下一步开放上传）；发布只改 <code>current_version</code> 与启用态。</p>
     </section>
 
     <section class="card" data-panel="audit" hidden>

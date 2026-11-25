@@ -11,7 +11,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createHash } from 'node:crypto'
+import { createHash, generateKeyPairSync } from 'node:crypto'
 import { openBridgeDb, type BridgeDb } from '../src/core/db.ts'
 import { AuditLog } from '../src/biz/audit.ts'
 import { CapabilityStore } from '../src/biz/capability-store.ts'
@@ -286,6 +286,95 @@ test('审计尾部与用量查询；未知管理路由 404 且留痕', () => {
     assert.equal(unknownRes.status, 404)
     assert.equal(h.runtime.auditLog.tail(1)[0]?.action, 'admin.unknown')
     assert.equal(h.runtime.auditLog.tail(1)[0]?.result, 'deny')
+  } finally {
+    cleanup(h)
+  }
+})
+
+test('client.create：PEM 落库、scope 与公钥格式校验、审计留痕', () => {
+  const h = makeHarness()
+  try {
+    const { publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
+    const pem = publicKey.export({ type: 'spki', format: 'pem' }).toString()
+
+    const res = fakeResponse()
+    handleAdminDispatch(
+      h.runtime,
+      ADMIN,
+      '/bizbridge/api/v1/admin/clients',
+      { action: 'create', clientId: 'acme', publicKey: pem, scope: ['stream', 'callback'], displayName: 'Acme', authorizeUrl: 'https://acme.example/authorize' },
+      res as never,
+    )
+    assert.equal(res.status, 200)
+    const client = res.json().client as Record<string, unknown>
+    assert.equal(client.client_id, 'acme')
+    assert.deepEqual(client.scope, ['stream', 'callback'])
+    assert.equal(client.status, 'active')
+    assert.equal(h.runtime.clientRegistry.get('acme')?.authorize_url, 'https://acme.example/authorize')
+
+    const audit = h.runtime.auditLog.tail(10)
+    assert.equal(audit.some((row) => row.action === 'client.create' && row.target === 'acme'), true)
+
+    // update 走同一动作，审计记 client.update。
+    const updated = fakeResponse()
+    handleAdminDispatch(
+      h.runtime,
+      ADMIN,
+      '/bizbridge/api/v1/admin/clients',
+      { action: 'update', clientId: 'acme', publicKey: pem, scope: ['stream'], note: 'rotated' },
+      updated as never,
+    )
+    assert.equal(updated.status, 200)
+    assert.deepEqual((updated.json().client as Record<string, unknown>).scope, ['stream'])
+    assert.equal(h.runtime.auditLog.tail(10).some((row) => row.action === 'client.update'), true)
+
+    // 非法 PEM 与非 RSA 公钥都要拒绝。
+    assert.throws(
+      () =>
+        handleAdminDispatch(
+          h.runtime,
+          ADMIN,
+          '/bizbridge/api/v1/admin/clients',
+          { action: 'create', clientId: 'bad', publicKey: 'not-a-key', scope: ['stream'] },
+          fakeResponse() as never,
+        ),
+      /not a valid PEM/,
+    )
+    const ed = generateKeyPairSync('ed25519').publicKey.export({ type: 'spki', format: 'pem' }).toString()
+    assert.throws(
+      () =>
+        handleAdminDispatch(
+          h.runtime,
+          ADMIN,
+          '/bizbridge/api/v1/admin/clients',
+          { action: 'create', clientId: 'bad', publicKey: ed, scope: ['stream'] },
+          fakeResponse() as never,
+        ),
+      /must be an RSA key/,
+    )
+
+    // 未知 scope 拒绝（逗号串形式也支持）。
+    assert.throws(
+      () =>
+        handleAdminDispatch(
+          h.runtime,
+          ADMIN,
+          '/bizbridge/api/v1/admin/clients',
+          { action: 'create', clientId: 'bad', publicKey: pem, scope: 'stream,superuser' },
+          fakeResponse() as never,
+        ),
+      /unknown scope "superuser"/,
+    )
+
+    const comma = fakeResponse()
+    handleAdminDispatch(
+      h.runtime,
+      ADMIN,
+      '/bizbridge/api/v1/admin/clients',
+      { action: 'create', clientId: 'comma', publicKey: pem, scope: 'stream,callback' },
+      comma as never,
+    )
+    assert.deepEqual((comma.json().client as Record<string, unknown>).scope, ['stream', 'callback'])
   } finally {
     cleanup(h)
   }

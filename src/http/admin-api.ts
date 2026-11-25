@@ -9,11 +9,14 @@
  */
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { createPublicKey } from 'node:crypto'
 import { ForbiddenError, InvalidRequestError } from '../shared/errors.ts'
 import { parseJsonBody, readBody, writeJson } from './http-util.ts'
 import { ADMIN_COOKIE_NAME } from '../biz/admin-auth.ts'
 import { CAPABILITY_ROUTE_RE, CAPABILITY_SLUG_RE } from '../biz/capability-store.ts'
 import type { BridgeRuntime } from '../shared/runtime.ts'
+import type { AuthScope } from '../shared/types.ts'
+import type { UpsertClientInput } from '../biz/client-registry.ts'
 
 /** 管理面路由前缀（cookie 会话只在这个前缀内生效）。 */
 export const ADMIN_PREFIX = '/bizbridge/api/v1/admin/'
@@ -132,6 +135,36 @@ function optRecord(body: Record<string, unknown>, key: string): Record<string, u
   if (value === undefined || value === null) return undefined
   if (typeof value !== 'object' || Array.isArray(value)) throw new InvalidRequestError(`${key} must be an object`)
   return value as Record<string, unknown>
+}
+
+/** 解析 scope：接受字符串数组或逗号分隔串；未知 scope 直接拒绝。 */
+function parseScopes(body: Record<string, unknown>, key: string): AuthScope[] {
+  const value = body[key]
+  if (value === undefined || value === null) return []
+  const list = Array.isArray(value) ? value : typeof value === 'string' ? value.split(',') : null
+  if (list === null) throw new InvalidRequestError(`${key} must be an array or a comma-separated string`)
+  const scopes: AuthScope[] = []
+  for (const item of list) {
+    if (typeof item !== 'string') throw new InvalidRequestError(`${key} must contain strings`)
+    const scope = item.trim()
+    if (scope === '') continue
+    if (scope !== 'stream' && scope !== 'callback' && scope !== 'admin') {
+      throw new InvalidRequestError(`unknown scope "${scope}"`)
+    }
+    scopes.push(scope)
+  }
+  return scopes
+}
+
+/** 公钥必须是可解析的 RSA PEM（验签只支持 RSA-SHA256）。 */
+function assertPublicKey(publicKey: string): void {
+  let type: string | undefined
+  try {
+    type = createPublicKey(publicKey).asymmetricKeyType
+  } catch {
+    throw new InvalidRequestError('publicKey is not a valid PEM public key')
+  }
+  if (type !== 'rsa') throw new InvalidRequestError(`publicKey must be an RSA key (got ${String(type)})`)
 }
 
 /** 制品上传（raw body + x-file-name；query 带 clientId/slug/version）。 */
@@ -299,6 +332,29 @@ export function handleAdminDispatch(
       }
       runtime.clientRegistry.setStatus(str(body, 'clientId'), status)
       writeJson(res, 200, { client: runtime.clientRegistry.get(str(body, 'clientId')) })
+      return
+    }
+    if (action === 'create' || action === 'update') {
+      const clientId = str(body, 'clientId')
+      const publicKey = str(body, 'publicKey')
+      assertPublicKey(publicKey)
+      const existed = runtime.clientRegistry.get(clientId) !== null
+      const input: UpsertClientInput = { clientId, publicKey, scope: parseScopes(body, 'scope') }
+      const displayName = optStr(body, 'displayName')
+      const authorizeUrl = optStr(body, 'authorizeUrl')
+      const note = optStr(body, 'note')
+      if (displayName !== undefined) input.displayName = displayName
+      if (authorizeUrl !== undefined) input.authorizeUrl = authorizeUrl
+      if (note !== undefined) input.note = note
+      const row = runtime.clientRegistry.upsert(input)
+      runtime.auditLog.write({
+        actor,
+        action: existed ? 'client.update' : 'client.create',
+        target: clientId,
+        detail: { scope: row.scope },
+        result: 'ok',
+      })
+      writeJson(res, 200, { client: row })
       return
     }
     throw new InvalidRequestError(`unknown clients action "${String(action)}"`)

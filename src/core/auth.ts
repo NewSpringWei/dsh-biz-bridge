@@ -36,7 +36,7 @@ export interface ClientLookup {
 /** 非对称验签器：从 client 白名单解析调用者并校验签名。 */
 export class SignatureVerifier {
   /** clientId → { publicKey, scope }（normalizeConfig 已保证非空）。 */
-  private readonly clients = new Map<string, { publicKey: string; scope: AuthScope[] }>()
+  private readonly clients = new Map<string, { publicKey: string; scope: AuthScope[]; status?: string }>()
   private readonly timestampWindowSeconds: number
   /** DB 权威源（P4）；提供了它就不再用内存表。 */
   private readonly lookup?: ClientLookup

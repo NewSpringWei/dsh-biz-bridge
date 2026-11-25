@@ -7,9 +7,9 @@
  * - 接入说明（签名头、签名串、错误体、路由表）
  */
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
-  Alert, Button, Card, Col, Descriptions, Input, Row, Space, Table, Tabs, Tag, Typography, App as AntApp, Form,
+  Alert, Button, Card, Input, Space, Table, Tabs, Tag, Typography, App as AntApp, Form,
 } from 'antd'
 import { KeyOutlined, SyncOutlined } from '@ant-design/icons'
 import { api } from '../api.js'
@@ -34,19 +34,6 @@ function bufferToBase64(buffer) {
   return btoa(binary)
 }
 
-const ROUTES = [
-  { route: 'POST /api/v1/stream', scope: 'stream', note: '流式响应（SSE），事件 start/chunk/reasoning/done/error' },
-  { route: 'POST /api/v1/callback', scope: 'callback', note: '回调响应入队，立即返回 task_id' },
-  { route: 'POST /api/v1/tasks/list', scope: 'stream/callback', note: '任务列表（限本客户端）' },
-  { route: 'POST /api/v1/tasks/{id}', scope: 'stream/callback', note: '任务详情' },
-  { route: 'POST /api/v1/tasks/{id}/logs', scope: 'stream/callback', note: '任务日志' },
-  { route: 'POST /api/v1/tasks/{id}/cancel', scope: 'stream/callback', note: '取消任务' },
-  { route: 'POST /api/v1/stats', scope: 'stream/callback', note: '运行统计' },
-  { route: 'POST /api/v1/models', scope: 'stream/callback', note: '可用模型目录' },
-  { route: 'POST /api/v1/sessions/{id}/messages', scope: 'admin', note: '会话消息投影' },
-  { route: 'POST /api/v1/callback-test/{id}', scope: 'callback', note: '回调追踪（测试接收器状态）' },
-  { route: 'POST /api/v1/sync', scope: '同源免签', note: '模型配置同步（第一方工具）' },
-]
 
 export default function Tools() {
   const { message } = AntApp.useApp()
@@ -57,6 +44,17 @@ export default function Tools() {
 
   const [convertForm] = Form.useForm()
   const [converted, setConverted] = useState('')
+  const [groups, setGroups] = useState([])
+
+  useEffect(() => {
+    let alive = true
+    api('/docs')
+      .then(result => alive && setGroups(result.groups ?? []))
+      .catch(error => message.error(error.message))
+    return () => {
+      alive = false
+    }
+  }, [message])
 
   const generateKeyPair = async () => {
     setGenerating(true)
@@ -171,33 +169,46 @@ export default function Tools() {
       key: 'api',
       label: '接入说明',
       children: (
-        <Space direction="vertical" size={12} style={{ width: '100%' }}>
-          <Descriptions size="small" column={1} bordered>
-            <Descriptions.Item label="统一前缀">/bizbridge</Descriptions.Item>
-            <Descriptions.Item label="签名头">X-Client-Id / X-Timestamp / X-Nonce / X-Signature</Descriptions.Item>
-            <Descriptions.Item label="签名串">METHOD + pathname + timestamp + nonce + SHA256(body)</Descriptions.Item>
-            <Descriptions.Item label="签名算法">RSA-SHA256，Base64 输出</Descriptions.Item>
-            <Descriptions.Item label="错误体">
-              <span className="biz-mono">{'{"error":{"code":"…","message":"…","details":{…}}}'}</span>
-            </Descriptions.Item>
-          </Descriptions>
-          <Table
-            size="small"
-            rowKey="route"
-            pagination={false}
-            dataSource={ROUTES}
-            columns={[
-              { title: '路由', dataIndex: 'route', render: value => <span className="biz-mono">{value}</span> },
-              { title: 'scope', dataIndex: 'scope', width: 150, render: value => <Tag>{value}</Tag> },
-              { title: '说明', dataIndex: 'note' },
-            ]}
-          />
-          <Alert
-            type="info"
-            showIcon
-            message="浏览器端不要嵌入私钥"
-            description="接入测试里的流式/回调试跑由管理台在服务端代调用，业务前端只需携带自己的业务凭证并经业务系统确认；管理台从不接收也不展示任何业务私钥。"
-          />
+        <Space direction="vertical" size={16} style={{ width: '100%' }}>
+          {groups.length === 0 && <Text type="secondary">正在加载接口说明…</Text>}
+          {groups.map(group => (
+            <Card
+              key={group.key}
+              size="small"
+              title={group.title}
+              extra={<Text type="secondary" style={{ fontSize: 12 }}>{group.summary}</Text>}
+            >
+              <Table
+                size="small"
+                rowKey={record => `${record.method} ${record.path}`}
+                pagination={false}
+                dataSource={group.routes}
+                columns={[
+                  { title: '方法', dataIndex: 'method', width: 72, render: value => <Tag color={value === 'GET' ? 'blue' : 'default'}>{value}</Tag> },
+                  { title: '路径', dataIndex: 'path', render: value => <span className="biz-mono" style={{ fontSize: 12 }}>{value}</span> },
+                  { title: '认证', dataIndex: 'auth', width: 150, render: value => <Tag>{value}</Tag> },
+                  { title: '说明', dataIndex: 'note' },
+                ]}
+              />
+              {(group.notes ?? []).length > 0 && (
+                <Alert
+                  style={{ marginTop: 12 }}
+                  type="info"
+                  showIcon
+                  message={<ul style={{ margin: 0, paddingInlineStart: 18 }}>{group.notes.map(item => <li key={item}>{item}</li>)}</ul>}
+                />
+              )}
+              {(group.samples ?? []).length > 0 && (
+                <Space direction="vertical" size={8} style={{ width: '100%', marginTop: 12 }}>
+                  {group.samples.map(sample => (
+                    <Card key={sample.title} size="small" title={sample.title}>
+                      <pre className="biz-stream" style={{ maxHeight: 220 }}>{sample.body}</pre>
+                    </Card>
+                  ))}
+                </Space>
+              )}
+            </Card>
+          ))}
         </Space>
       ),
     },

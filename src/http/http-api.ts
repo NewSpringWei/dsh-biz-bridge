@@ -99,7 +99,7 @@ function contentTypeOf(name: string): string {
 /**
  * 第一方参考/调试页面静态服务（GET/HEAD，免签名）：
  *   /bizbridge/static[/]            → index.html（入口导航）
- *   /bizbridge/static/<name>[.html] → 同名资源（admin/client/utils 及 common.js/style.css）
+ *   /bizbridge/static/<name>[.html] → 同名资源（收敛后只剩 index.html 入口页）
  */
 function serveStatic(runtime: BridgeRuntime, req: IncomingMessage, res: ServerResponse, pathname: string): boolean {
   if (pathname !== STATIC_PREFIX && !pathname.startsWith(`${STATIC_PREFIX}/`)) return false
@@ -154,7 +154,7 @@ function sanitizeBody(body: Record<string, unknown>): Record<string, unknown> {
 /**
  * 免签名端点的同源守卫：带 `Origin` 的跨源请求拒绝，`Sec-Fetch-Site: cross-site` 拒绝。
  *
- * 用途是挡浏览器侧的 CSRF（工具页 `utils.html` 在**同源**下调用 `/api/v1/sync`）。
+ * 用途是挡浏览器侧的 CSRF（管理台的「工具」页在同源下调用 `/api/v1/admin/integration/sync`）。
  * 非浏览器客户端两个头都没有——放行；该端点不接受任何参数，调用者无法注入配置。
  */
 export function assertSameOriginRequest(headers: IncomingMessage['headers'], host: string | undefined): void {
@@ -218,7 +218,7 @@ export function createBridgeHandler(runtime: BridgeRuntime) {
         rejectCapabilityMethod(runtime, res, pathname, req.method)
         return
       }
-      // 模型配置同步（**免签名**）：第一方工具页 `/static/utils.html` 的按钮触发。
+      // 模型配置同步（**免签名**）：历史入口，管理台已改走 /admin/integration/sync。
       //   安全设计：请求体不参与任何决策、源由配置固定、内容没变就不落盘——未验签调用者
       //   只能"让服务端按配置重读一次源补丁"，无法注入模型配置或指定路径。
       if (pathname === '/bizbridge/api/v1/sync' && req.method === 'POST') {

@@ -5,12 +5,11 @@
  * 的包根，再取 public/static/，兼容 dev 源码与打包产物两种深度）。激活时一次性
  * 读入内存；读取失败以最小兜底页/空文件占位，不阻塞插件核心功能。
  *
- * 资源清单：
- *   index.html   入口导航
- *   client.html  接入测试参考（业务级验签）——管理功能已吸收到管理台
- *   utils.html   工具参考（免验签）——同步/时间/说明已吸收到管理台
- *   common.js    共享逻辑（验签 / 请求 / UI 辅助）
- *   style.css    共享样式
+ * 资源清单（2026-11-25 起只剩入口页）：
+ *   index.html   入口提示（指向独立管理台 /bizbridge/admin/）
+ *
+ * 旧的参考实现页（admin.html / client.html / utils.html / common.js / style.css）
+ * 已全部下线：管理、接入测试、工具与接入说明都已在管理台提供。
  */
 
 import { existsSync, readFileSync } from 'node:fs'
@@ -20,13 +19,7 @@ import { fileURLToPath } from 'node:url'
 /** 静态资源名 → 文件内容。 */
 export type StaticFiles = Record<string, string>
 
-export const STATIC_NAMES = [
-  'index.html',
-  'client.html',
-  'utils.html',
-  'common.js',
-  'style.css',
-] as const
+export const STATIC_NAMES = ['index.html'] as const
 
 /** 向上查找包根（含 package.json 的最近祖先目录）。 */
 function packageRoot(start: string): string {

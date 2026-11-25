@@ -143,7 +143,7 @@ export interface BridgeRuntime {
   syncModels: () => Promise<ModelSyncOutcome>
   sessionQuery: SessionQueryLike | undefined
   fileLogger: FileLogger
-  /** 第一方参考/调试页面静态资源（index/admin/client/utils + common.js + style.css）。 */
+  /** 入口提示页静态资源（2026-11-25 起只剩 index.html；管理功能均在管理台）。 */
   staticFiles: StaticFiles
   /**
    * 回调测试接收端点的内部令牌：每次插件激活随机生成，仅进程内共享。

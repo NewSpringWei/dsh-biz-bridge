@@ -9,6 +9,9 @@
  * - 密钥策略：私钥只存于页面内存文本框（id: authPrivateKey），本文件不做任何
  *   持久化 —— F5 刷新即丢（安全特性）。
  * - 所有函数挂到 window.Bridge，页面内联脚本通过 Bridge.* 调用。
+  *
+ * 注意：utils.html（工具参考页）已下线，makeKeyPair / copyText 等工具侧成员
+ * 目前只剩历史参考价值；工具能力在管理台「工具」页。
  */
 (function (window, document) {
   'use strict'

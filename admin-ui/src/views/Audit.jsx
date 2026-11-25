@@ -66,11 +66,7 @@ export default function Audit() {
               { label: 'error', value: 'error' },
             ]}
           />
-          <Segmented
-            options={LIMITS}
-            value={limit}
-            onChange={(value) => setLimit(Number(value))}
-          />
+          <Segmented options={LIMITS} value={limit} onChange={(value) => setLimit(Number(value))} />
           <Button icon={<ReloadOutlined />} onClick={() => void load()}>
             刷新
           </Button>
@@ -88,16 +84,30 @@ export default function Audit() {
           </Text>
         )}
         columns={[
-          { title: '时间', dataIndex: 'at', width: 190, render: (v) => <span className="biz-mono">{formatTime(v)}</span> },
+          {
+            title: '时间',
+            dataIndex: 'at',
+            width: 190,
+            render: (v) => <span className="biz-mono">{formatTime(v)}</span>,
+          },
           { title: '动作', dataIndex: 'action', width: 200 },
-          { title: '对象', dataIndex: 'target', width: 220, render: (v) => v ?? '—' },
+          {
+            title: '对象',
+            dataIndex: 'target',
+            width: 220,
+            render: (v) => v ?? '—',
+          },
           { title: '发起者', dataIndex: 'actor', width: 120 },
           { title: '结果', dataIndex: 'result', width: 90, render: resultTag },
           {
             title: '明细',
             dataIndex: 'detail',
             ellipsis: true,
-            render: (v) => <span className="biz-mono" style={{ fontSize: 12 }}>{formatDetail(v)}</span>,
+            render: (v) => (
+              <span className="biz-mono" style={{ fontSize: 12 }}>
+                {formatDetail(v)}
+              </span>
+            ),
           },
         ]}
       />

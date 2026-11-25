@@ -12,7 +12,13 @@ function resultTag(result) {
 }
 
 export default function Overview() {
-  const [state, setState] = useState({ loading: true, clients: 0, capabilities: 0, audit: [], usage: 0 })
+  const [state, setState] = useState({
+    loading: true,
+    clients: 0,
+    capabilities: 0,
+    audit: [],
+    usage: 0,
+  })
 
   useEffect(() => {
     let alive = true
@@ -68,7 +74,11 @@ export default function Overview() {
       <Card
         size="small"
         title="最近审计"
-        extra={<Text type="secondary" style={{ fontSize: 12 }}>倒序，最多 8 条</Text>}
+        extra={
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            倒序，最多 8 条
+          </Text>
+        }
       >
         <Table
           size="small"
@@ -77,9 +87,19 @@ export default function Overview() {
           loading={state.loading}
           dataSource={state.audit}
           columns={[
-            { title: '时间', dataIndex: 'at', width: 180, render: (v) => <span className="biz-mono">{formatTime(v)}</span> },
+            {
+              title: '时间',
+              dataIndex: 'at',
+              width: 180,
+              render: (v) => <span className="biz-mono">{formatTime(v)}</span>,
+            },
             { title: '动作', dataIndex: 'action', width: 160 },
-            { title: '对象', dataIndex: 'target', width: 320, render: (v) => v ?? '—' },
+            {
+              title: '对象',
+              dataIndex: 'target',
+              width: 320,
+              render: (v) => v ?? '—',
+            },
             { title: '发起者', dataIndex: 'actor', width: 120 },
             { title: '结果', dataIndex: 'result', render: resultTag },
           ]}
@@ -106,14 +126,17 @@ export default function Overview() {
               children: (
                 <>
                   <span className="biz-mono">POST /bizbridge/cap/&lt;client&gt;/&lt;capability&gt;/chat</span>
-                  <Text type="secondary" style={{ marginLeft: 8 }}>外层 bff/req/1</Text>
+                  <Text type="secondary" style={{ marginLeft: 8 }}>
+                    外层 bff/req/1
+                  </Text>
                 </>
               ),
             },
           ]}
         />
         <Text type="secondary" style={{ fontSize: 12 }}>
-          同域反向代理接入，不开放跨域。浏览器请求需携带 SDK 指纹，服务端先比对已发布制品，再调用业务系统的阻断式确认地址。
+          同域反向代理接入，不开放跨域。浏览器请求需携带 SDK
+          指纹，服务端先比对已发布制品，再调用业务系统的阻断式确认地址。
         </Text>
       </Card>
     </div>

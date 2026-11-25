@@ -54,7 +54,10 @@ export default function Quota() {
             style={{ width: 200 }}
             value={clientId === '' ? undefined : clientId}
             onChange={(value) => setClientId(value ?? '')}
-            options={clients.map((client) => ({ label: client.client_id, value: client.client_id }))}
+            options={clients.map((client) => ({
+              label: client.client_id,
+              value: client.client_id,
+            }))}
           />
           <DatePicker
             placeholder="按天过滤（UTC）"
@@ -74,9 +77,24 @@ export default function Quota() {
           dataSource={rows}
           pagination={{ pageSize: 50, showSizeChanger: false }}
           columns={[
-            { title: '客户端', dataIndex: 'client_id', width: 180, render: (v) => <span className="biz-mono">{v}</span> },
-            { title: '能力 ID', dataIndex: 'capability_id', width: 130, render: (v) => <span className="biz-mono">{v}</span> },
-            { title: '日期（UTC）', dataIndex: 'day', width: 140, render: (v) => <span className="biz-mono">{v}</span> },
+            {
+              title: '客户端',
+              dataIndex: 'client_id',
+              width: 180,
+              render: (v) => <span className="biz-mono">{v}</span>,
+            },
+            {
+              title: '能力 ID',
+              dataIndex: 'capability_id',
+              width: 130,
+              render: (v) => <span className="biz-mono">{v}</span>,
+            },
+            {
+              title: '日期（UTC）',
+              dataIndex: 'day',
+              width: 140,
+              render: (v) => <span className="biz-mono">{v}</span>,
+            },
             { title: '调用次数', dataIndex: 'calls', width: 120 },
             { title: 'tokens', dataIndex: 'tokens', width: 120 },
           ]}

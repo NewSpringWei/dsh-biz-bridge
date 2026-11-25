@@ -1,17 +1,6 @@
 import { formatTime } from '../format'
 import { useCallback, useEffect, useState } from 'react'
-import {
-  Button,
-  Empty,
-  Input,
-  Popconfirm,
-  Space,
-  Table,
-  Tag,
-  Typography,
-  Upload,
-  message,
-} from 'antd'
+import { Button, Empty, Input, Popconfirm, Space, Table, Tag, Typography, Upload, message } from 'antd'
 import { InboxOutlined } from '@ant-design/icons'
 import { api, uploadArtifact } from '../api'
 import { Section } from '../section'
@@ -37,7 +26,10 @@ export default function CapabilityDetail({ capability, onChanged }) {
   }, [capability.client_id, capability.slug])
 
   const loadPrompts = useCallback(async () => {
-    const payload = await api('/capabilities/prompt', { action: 'list', capabilityId: capability.id })
+    const payload = await api('/capabilities/prompt', {
+      action: 'list',
+      capabilityId: capability.id,
+    })
     setPrompts(Array.isArray(payload?.items) ? payload.items : [])
   }, [capability.id])
 
@@ -176,7 +168,12 @@ export default function CapabilityDetail({ capability, onChanged }) {
               dataSource={artifacts}
               locale={{ emptyText: <Empty description="还没有制品" /> }}
               columns={[
-                { title: '版本', dataIndex: 'version', width: 110, render: (v) => <span className="biz-mono">{v}</span> },
+                {
+                  title: '版本',
+                  dataIndex: 'version',
+                  width: 110,
+                  render: (v) => <span className="biz-mono">{v}</span>,
+                },
                 { title: '大小', dataIndex: 'size', width: 100 },
                 {
                   title: 'sha256',
@@ -190,7 +187,12 @@ export default function CapabilityDetail({ capability, onChanged }) {
                   width: 90,
                   render: (published) => (published ? <Tag color="green">已发布</Tag> : <Tag>历史</Tag>),
                 },
-                { title: '上传时间', dataIndex: 'uploaded_at', width: 180, render: (v) => <span className="biz-mono">{formatTime(v)}</span> },
+                {
+                  title: '上传时间',
+                  dataIndex: 'uploaded_at',
+                  width: 180,
+                  render: (v) => <span className="biz-mono">{formatTime(v)}</span>,
+                },
                 {
                   title: '操作',
                   key: 'actions',
@@ -251,15 +253,30 @@ export default function CapabilityDetail({ capability, onChanged }) {
               dataSource={prompts}
               locale={{ emptyText: <Empty description="还没有模板" /> }}
               columns={[
-                { title: '版本', dataIndex: 'version', width: 110, render: (v) => <span className="biz-mono">{v}</span> },
+                {
+                  title: '版本',
+                  dataIndex: 'version',
+                  width: 110,
+                  render: (v) => <span className="biz-mono">{v}</span>,
+                },
                 {
                   title: '状态',
                   dataIndex: 'published',
                   width: 90,
                   render: (published) => (published ? <Tag color="green">已发布</Tag> : <Tag>历史</Tag>),
                 },
-                { title: '创建者', dataIndex: 'created_by', width: 110, render: (v) => v ?? '—' },
-                { title: '创建时间', dataIndex: 'created_at', width: 180, render: (v) => <span className="biz-mono">{formatTime(v)}</span> },
+                {
+                  title: '创建者',
+                  dataIndex: 'created_by',
+                  width: 110,
+                  render: (v) => v ?? '—',
+                },
+                {
+                  title: '创建时间',
+                  dataIndex: 'created_at',
+                  width: 180,
+                  render: (v) => <span className="biz-mono">{formatTime(v)}</span>,
+                },
                 {
                   title: '操作',
                   key: 'actions',

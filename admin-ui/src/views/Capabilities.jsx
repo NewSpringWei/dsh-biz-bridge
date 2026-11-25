@@ -1,19 +1,6 @@
 import { formatTime } from '../format'
 import { useState } from 'react'
-import {
-  Button,
-  Drawer,
-  Form,
-  Input,
-  Modal,
-  Popconfirm,
-  Select,
-  Space,
-  Tag,
-  Tooltip,
-  Typography,
-  message,
-} from 'antd'
+import { Button, Drawer, Form, Input, Modal, Popconfirm, Select, Space, Tag, Tooltip, Typography, message } from 'antd'
 import { PlusOutlined, ReloadOutlined } from '@ant-design/icons'
 import { PagedTable } from '../table'
 import { api } from '../api'
@@ -100,8 +87,18 @@ export default function Capabilities() {
   }
 
   const columns = [
-    { title: '客户端', dataIndex: 'client_id', width: 150, render: (v) => <span className="biz-mono">{v}</span> },
-    { title: '能力', dataIndex: 'slug', width: 160, render: (v) => <span className="biz-mono">{v}</span> },
+    {
+      title: '客户端',
+      dataIndex: 'client_id',
+      width: 150,
+      render: (v) => <span className="biz-mono">{v}</span>,
+    },
+    {
+      title: '能力',
+      dataIndex: 'slug',
+      width: 160,
+      render: (v) => <span className="biz-mono">{v}</span>,
+    },
     {
       title: '路由',
       dataIndex: 'route',
@@ -142,7 +139,12 @@ export default function Capabilities() {
               发布
             </Button>
           </Tooltip>
-          <Popconfirm title="停用后 SDK 与 BFF 均不可用" okText="确认" cancelText="取消" onConfirm={() => disable(record)}>
+          <Popconfirm
+            title="停用后 SDK 与 BFF 均不可用"
+            okText="确认"
+            cancelText="取消"
+            onConfirm={() => disable(record)}
+          >
             <Button type="link" size="small" danger>
               停用
             </Button>
@@ -159,7 +161,11 @@ export default function Capabilities() {
         rowKey="id"
         columns={columns}
         fetchPage={async ({ page, pageSize }) => {
-          const payload = await api('/capabilities', { action: 'list', page, pageSize })
+          const payload = await api('/capabilities', {
+            action: 'list',
+            page,
+            pageSize,
+          })
           const items = Array.isArray(payload?.items) ? payload.items : []
           return { rows: items, total: payload?.total ?? items.length }
         }}
@@ -189,7 +195,10 @@ export default function Capabilities() {
           <Form.Item label="客户端" name="clientId" rules={[{ required: true, message: '请选择客户端' }]}>
             <Select
               placeholder="选择客户端"
-              options={clients.map((c) => ({ label: c.client_id, value: c.client_id }))}
+              options={clients.map((c) => ({
+                label: c.client_id,
+                value: c.client_id,
+              }))}
               showSearch
             />
           </Form.Item>
@@ -198,7 +207,10 @@ export default function Capabilities() {
             name="slug"
             rules={[
               { required: true, message: '请输入 slug' },
-              { pattern: /^[a-z0-9-]{1,64}$/, message: '只允许小写字母、数字、连字符（1–64）' },
+              {
+                pattern: /^[a-z0-9-]{1,64}$/,
+                message: '只允许小写字母、数字、连字符（1–64）',
+              },
             ]}
           >
             <Input placeholder="contract-review" />
@@ -206,11 +218,7 @@ export default function Capabilities() {
           <Form.Item label="认证方式" name="authMode" rules={[{ required: true }]}>
             <Select options={AUTH_MODES} />
           </Form.Item>
-          <Form.Item
-            label="路由（可选）"
-            name="route"
-            extra="留空自动生成 /bizbridge/cap/<client>/<slug>/"
-          >
+          <Form.Item label="路由（可选）" name="route" extra="留空自动生成 /bizbridge/cap/<client>/<slug>/">
             <Input placeholder="/bizbridge/cap/acme/contract-review/" />
           </Form.Item>
         </Form>

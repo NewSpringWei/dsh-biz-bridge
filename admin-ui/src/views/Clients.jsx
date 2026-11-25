@@ -1,19 +1,6 @@
 import { formatTime } from '../format'
 import { useState } from 'react'
-import {
-  Button,
-  Checkbox,
-  Col,
-  Drawer,
-  Form,
-  Input,
-  Popconfirm,
-  Row,
-  Space,
-  Tag,
-  Typography,
-  message,
-} from 'antd'
+import { Button, Checkbox, Col, Drawer, Form, Input, Popconfirm, Row, Space, Tag, Typography, message } from 'antd'
 import { PlusOutlined, ReloadOutlined } from '@ant-design/icons'
 import { PagedTable } from '../table'
 import { api } from '../api'
@@ -82,7 +69,11 @@ export default function Clients() {
   const toggle = async (record) => {
     const next = record.status === 'active' ? 'disabled' : 'active'
     try {
-      await api('/clients', { action: 'setStatus', clientId: record.client_id, status: next })
+      await api('/clients', {
+        action: 'setStatus',
+        clientId: record.client_id,
+        status: next,
+      })
       messageApi.success(`${record.client_id} 已${next === 'active' ? '启用' : '停用'}`)
       reload()
     } catch (cause) {
@@ -97,15 +88,22 @@ export default function Clients() {
       width: 180,
       render: (value) => <span className="biz-mono">{value}</span>,
     },
-    { title: '名称', dataIndex: 'display_name', width: 160, render: (value) => value ?? '—' },
+    {
+      title: '名称',
+      dataIndex: 'display_name',
+      width: 160,
+      render: (value) => value ?? '—',
+    },
     {
       title: 'scopes',
       dataIndex: 'scope',
       width: 220,
       render: (value) =>
-        Array.isArray(value) && value.length > 0
-          ? value.map((scope) => <Tag key={scope}>{scope}</Tag>)
-          : <Text type="secondary">—</Text>,
+        Array.isArray(value) && value.length > 0 ? (
+          value.map((scope) => <Tag key={scope}>{scope}</Tag>)
+        ) : (
+          <Text type="secondary">—</Text>
+        ),
     },
     { title: '状态', dataIndex: 'status', width: 90, render: statusTag },
     {
@@ -189,7 +187,10 @@ export default function Clients() {
             name="clientId"
             rules={[
               { required: true, message: '请输入 clientId' },
-              { pattern: /^[A-Za-z0-9_-]{1,64}$/, message: '只允许字母、数字、下划线、连字符（1–64）' },
+              {
+                pattern: /^[A-Za-z0-9_-]{1,64}$/,
+                message: '只允许字母、数字、下划线、连字符（1–64）',
+              },
             ]}
             extra={drawer.mode === 'update' ? 'clientId 不可修改' : '调用方标识，创建后不可修改'}
           >
@@ -209,7 +210,11 @@ export default function Clients() {
           <Form.Item label="scopes" name="scope">
             <Checkbox.Group options={SCOPE_OPTIONS} />
           </Form.Item>
-          <Form.Item label="浏览器确认地址（authorize_url）" name="authorizeUrl" extra="authMode=authorize 的能力会在每轮调用前回调该地址">
+          <Form.Item
+            label="浏览器确认地址（authorize_url）"
+            name="authorizeUrl"
+            extra="authMode=authorize 的能力会在每轮调用前回调该地址"
+          >
             <Input placeholder="https://biz.example.com/bridge/authorize" />
           </Form.Item>
           <Form.Item label="备注" name="note">

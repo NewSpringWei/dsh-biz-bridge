@@ -28,7 +28,10 @@ export default function LoginView({ onSuccess }) {
       onSuccess()
     } catch (cause) {
       const code = cause instanceof AdminApiError ? cause.code : 'UNKNOWN'
-      setError({ code, text: cause instanceof Error ? cause.message : String(cause) })
+      setError({
+        code,
+        text: cause instanceof Error ? cause.message : String(cause),
+      })
     } finally {
       setSubmitting(false)
     }
@@ -52,11 +55,7 @@ export default function LoginView({ onSuccess }) {
           仅限本机或内网访问。会话保存在 HttpOnly cookie 中。
         </Text>
         <Form layout="vertical" onFinish={submit} style={{ marginTop: 20 }} requiredMark={false}>
-          <Form.Item
-            label="管理员密码"
-            name="password"
-            rules={[{ required: true, message: '请输入管理员密码' }]}
-          >
+          <Form.Item label="管理员密码" name="password" rules={[{ required: true, message: '请输入管理员密码' }]}>
             <Input.Password prefix={<LockOutlined />} placeholder="请输入管理员密码" autoFocus />
           </Form.Item>
           {error !== null && (

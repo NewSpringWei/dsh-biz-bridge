@@ -77,7 +77,10 @@ export async function login(password) {
 
 /** 登出。 */
 export async function logout() {
-  await fetch(`${ADMIN_API}/session`, { method: 'DELETE', credentials: 'same-origin' })
+  await fetch(`${ADMIN_API}/session`, {
+    method: 'DELETE',
+    credentials: 'same-origin',
+  })
 }
 
 /** 制品上传（原始字节 + x-file-name）。 */
@@ -85,7 +88,10 @@ export async function uploadArtifact({ clientId, slug, version, file }) {
   const query = new URLSearchParams({ clientId, slug, version })
   const response = await fetch(`${ADMIN_API}/capabilities/artifact?${query.toString()}`, {
     method: 'POST',
-    headers: { 'x-file-name': file.name, 'content-type': 'application/javascript' },
+    headers: {
+      'x-file-name': file.name,
+      'content-type': 'application/javascript',
+    },
     credentials: 'same-origin',
     body: file,
   })
@@ -131,7 +137,10 @@ export async function streamApi(path, body, { signal, onEvent }) {
       payload = null
     }
     if (res.status === 401) sessionExpiredHandler()
-    throw new AdminApiError(payload?.error?.code ?? `HTTP_${res.status}`, payload?.error?.message ?? `请求失败（${res.status}）`)
+    throw new AdminApiError(
+      payload?.error?.code ?? `HTTP_${res.status}`,
+      payload?.error?.message ?? `请求失败（${res.status}）`,
+    )
   }
   const reader = res.body.getReader()
   const decoder = new TextDecoder()
@@ -144,9 +153,9 @@ export async function streamApi(path, body, { signal, onEvent }) {
     while (at >= 0) {
       const block = buffer.slice(0, at)
       buffer = buffer.slice(at + 2)
-      const dataLines = block.split('\n').filter(line => line.startsWith('data:'))
+      const dataLines = block.split('\n').filter((line) => line.startsWith('data:'))
       if (dataLines.length > 0) {
-        const raw = dataLines.map(line => line.slice(5).trim()).join('\n')
+        const raw = dataLines.map((line) => line.slice(5).trim()).join('\n')
         try {
           onEvent(JSON.parse(raw))
         } catch {

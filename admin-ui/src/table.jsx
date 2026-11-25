@@ -21,7 +21,10 @@ export function usePagedTable(fetchPage, { deps = [], pageSize: initialPageSize 
   const load = useCallback(async (nextPage, nextPageSize) => {
     setLoading(true)
     try {
-      const result = await fetchRef.current({ page: nextPage, pageSize: nextPageSize })
+      const result = await fetchRef.current({
+        page: nextPage,
+        pageSize: nextPageSize,
+      })
       if (!aliveRef.current) return
       setRows(Array.isArray(result?.rows) ? result.rows : [])
       setTotal(Number(result?.total) || 0)
@@ -89,24 +92,34 @@ export function usePagedTable(fetchPage, { deps = [], pageSize: initialPageSize 
  * `actions` 可以是节点，也可以是 `(reload) => ReactNode`，方便把「刷新」按钮接进来。
  */
 export const PagedTable = forwardRef(function PagedTable(
-  { title, actions, toolbar, rowKey, columns, fetchPage, deps, pageSize, sizeChanger = false, size = 'small', scroll, expandable },
+  {
+    title,
+    actions,
+    toolbar,
+    rowKey,
+    columns,
+    fetchPage,
+    deps,
+    pageSize,
+    sizeChanger = false,
+    size = 'small',
+    scroll,
+    expandable,
+  },
   ref,
 ) {
-  const { tableProps, reload } = usePagedTable(fetchPage, { deps, pageSize, sizeChanger })
+  const { tableProps, reload } = usePagedTable(fetchPage, {
+    deps,
+    pageSize,
+    sizeChanger,
+  })
   useImperativeHandle(ref, () => ({ reload }), [reload])
   const extra = typeof actions === 'function' ? actions(reload) : actions
 
   return (
     <Card title={title} extra={extra} styles={{ body: { padding: toolbar ? '12px 0 0' : 0 } }}>
       {toolbar ? <div style={{ padding: '0 12px 12px' }}>{toolbar}</div> : null}
-      <Table
-        rowKey={rowKey}
-        columns={columns}
-        scroll={scroll}
-        expandable={expandable}
-        {...tableProps}
-        size={size}
-      />
+      <Table rowKey={rowKey} columns={columns} scroll={scroll} expandable={expandable} {...tableProps} size={size} />
     </Card>
   )
 })

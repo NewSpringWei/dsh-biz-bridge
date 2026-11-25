@@ -8,9 +8,7 @@
  */
 
 import { useEffect, useState } from 'react'
-import {
-  Alert, Button, Card, Input, Space, Table, Tabs, Tag, Typography, App as AntApp, Form,
-} from 'antd'
+import { Alert, Button, Card, Input, Space, Table, Tabs, Tag, Typography, App as AntApp, Form } from 'antd'
 import { KeyOutlined, SyncOutlined } from '@ant-design/icons'
 import { api } from '../api.js'
 import { Section } from '../section'
@@ -35,7 +33,6 @@ function bufferToBase64(buffer) {
   return btoa(binary)
 }
 
-
 export default function Tools() {
   const { message } = AntApp.useApp()
   const [keyPair, setKeyPair] = useState(null)
@@ -50,8 +47,8 @@ export default function Tools() {
   useEffect(() => {
     let alive = true
     api('/docs')
-      .then(result => alive && setGroups(result.groups ?? []))
-      .catch(error => message.error(error.message))
+      .then((result) => alive && setGroups(result.groups ?? []))
+      .catch((error) => message.error(error.message))
     return () => {
       alive = false
     }
@@ -61,7 +58,12 @@ export default function Tools() {
     setGenerating(true)
     try {
       const pair = await crypto.subtle.generateKey(
-        { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
+        {
+          name: 'RSASSA-PKCS1-v1_5',
+          modulusLength: 2048,
+          publicExponent: new Uint8Array([1, 0, 1]),
+          hash: 'SHA-256',
+        },
         true,
         ['sign', 'verify'],
       )
@@ -75,7 +77,7 @@ export default function Tools() {
     }
   }
 
-  const copy = async text => {
+  const copy = async (text) => {
     try {
       await navigator.clipboard.writeText(text)
       message.success('已复制')
@@ -124,10 +126,26 @@ export default function Tools() {
           </Space>
           {keyPair !== null && (
             <>
-              <Card size="small" title="公钥（填到客户端 publicKey）" extra={<Button size="small" onClick={() => copy(keyPair.publicPem)}>复制</Button>}>
+              <Card
+                size="small"
+                title="公钥（填到客户端 publicKey）"
+                extra={
+                  <Button size="small" onClick={() => copy(keyPair.publicPem)}>
+                    复制
+                  </Button>
+                }
+              >
                 <Input.TextArea className="biz-mono" autoSize readOnly value={keyPair.publicPem} />
               </Card>
-              <Card size="small" title="私钥（自行保存，勿外传）" extra={<Button size="small" onClick={() => copy(keyPair.privatePem)}>复制</Button>}>
+              <Card
+                size="small"
+                title="私钥（自行保存，勿外传）"
+                extra={
+                  <Button size="small" onClick={() => copy(keyPair.privatePem)}>
+                    复制
+                  </Button>
+                }
+              >
                 <Input.TextArea className="biz-mono" autoSize readOnly value={keyPair.privatePem} />
               </Card>
             </>
@@ -163,53 +181,6 @@ export default function Tools() {
           </Form>
           <Text type="secondary">输入纯数字按 epoch 秒解析；否则按日期字符串解析并给出 epoch 秒。</Text>
           {converted !== '' && <Input readOnly value={converted} className="biz-mono" />}
-        </Space>
-      ),
-    },
-    {
-      key: 'api',
-      label: '接入说明',
-      children: (
-        <Space direction="vertical" size={16} style={{ width: '100%' }}>
-          {groups.length === 0 && <Text type="secondary">正在加载接口说明…</Text>}
-          {groups.map(group => (
-            <Card
-              key={group.key}
-              size="small"
-              title={group.title}
-              extra={<Text type="secondary" style={{ fontSize: 12 }}>{group.summary}</Text>}
-            >
-              <Table
-                size="small"
-                rowKey={record => `${record.method} ${record.path}`}
-                pagination={false}
-                dataSource={group.routes}
-                columns={[
-                  { title: '方法', dataIndex: 'method', width: 72, render: value => <Tag color={value === 'GET' ? 'blue' : 'default'}>{value}</Tag> },
-                  { title: '路径', dataIndex: 'path', render: value => <span className="biz-mono" style={{ fontSize: 12 }}>{value}</span> },
-                  { title: '认证', dataIndex: 'auth', width: 150, render: value => <Tag>{value}</Tag> },
-                  { title: '说明', dataIndex: 'note' },
-                ]}
-              />
-              {(group.notes ?? []).length > 0 && (
-                <Alert
-                  style={{ marginTop: 16 }}
-                  type="info"
-                  showIcon
-                  title={<ul style={{ margin: 0, paddingInlineStart: 18 }}>{group.notes.map(item => <li key={item}>{item}</li>)}</ul>}
-                />
-              )}
-              {(group.samples ?? []).length > 0 && (
-                <Space direction="vertical" size={16} style={{ width: '100%', marginTop: 16 }}>
-                  {group.samples.map(sample => (
-                    <Section key={sample.title} title={sample.title}>
-                      <pre className="biz-stream" style={{ maxHeight: 220 }}>{sample.body}</pre>
-                    </Section>
-                  ))}
-                </Space>
-              )}
-            </Card>
-          ))}
         </Space>
       ),
     },

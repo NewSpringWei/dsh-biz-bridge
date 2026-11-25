@@ -20,6 +20,7 @@
  */
 
 import type { RunOutcome, UserContentBlock, UserMessageFactory, UserMessageLike } from '../shared/types.ts'
+import { redactSessionIds, redactValue } from '../shared/redact.ts'
 
 export type { UserContentBlock, UserMessageFactory, UserMessageLike }
 
@@ -204,27 +205,10 @@ function errorDetail(reason: TurnEndReasonLike): string {
 }
 
 /**
- * 内部会话 ID 脱敏：内部 ID 形如 `<clientId>:<stream|cb>:<外部会话 id>`，
- * 上游错误信息可能把它原样带出。对外错误里替换为 `<session>`。
+ * 内部会话 ID 与递归脱敏：实现已下沉到 `src/shared/redact.ts`（P4 审计复用）；
+ * 这里保留导出以免既有调用面（tests/security.test.ts）变动。
  */
-const INTERNAL_SESSION_RE = /[A-Za-z0-9_-]{1,128}:(?:stream|cb):[A-Za-z0-9:._%-]{1,256}/g
-
-/** 把文本中的内部会话 ID 替换掉。 */
-export function redactSessionIds(text: string): string {
-  return text.replace(INTERNAL_SESSION_RE, '<session>')
-}
-
-/** 递归脱敏（对象/数组/字符串）。 */
-function redactValue(value: unknown): unknown {
-  if (typeof value === 'string') return redactSessionIds(value)
-  if (Array.isArray(value)) return value.map(redactValue)
-  if (value !== null && typeof value === 'object') {
-    const out: Record<string, unknown> = {}
-    for (const [key, entry] of Object.entries(value)) out[key] = redactValue(entry)
-    return out
-  }
-  return value
-}
+export { redactSessionIds, redactValue }
 
 function safeReason(reason: TurnEndReasonLike): Record<string, unknown> {
   const out: Record<string, unknown> = { kind: reason.kind }

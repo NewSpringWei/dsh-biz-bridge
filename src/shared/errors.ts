@@ -18,6 +18,12 @@ export type BizErrorCode =
   | 'INTERNAL'
   // P4 能力平台专用错误码（exec-capability-core.md §4）：迁移失败即服务不启动。
   | 'E_SCHEMA_MIGRATION'
+  // P4 存储层错误码（S3）：能力注册表与 SDK 制品。
+  | 'E_CAPABILITY_NOT_FOUND'
+  | 'E_CAPABILITY_EXISTS'
+  | 'E_CAPABILITY_ROUTE_CONFLICT'
+  | 'E_ARTIFACT_NOT_FOUND'
+  | 'E_ARTIFACT_TOO_LARGE'
 
 /** 错误码 → HTTP 状态（§6.3.1）。 */
 export const ERROR_HTTP_STATUS: Record<BizErrorCode, number> = {
@@ -34,6 +40,11 @@ export const ERROR_HTTP_STATUS: Record<BizErrorCode, number> = {
   INTERNAL: 500,
   NOT_IMPLEMENTED: 501,
   E_SCHEMA_MIGRATION: 500,
+  E_CAPABILITY_NOT_FOUND: 404,
+  E_CAPABILITY_EXISTS: 409,
+  E_CAPABILITY_ROUTE_CONFLICT: 409,
+  E_ARTIFACT_NOT_FOUND: 404,
+  E_ARTIFACT_TOO_LARGE: 413,
 }
 
 /** 桥接统一错误（业务侧抛出的全部错误都收敛为此类或其子类）。 */
@@ -169,4 +180,46 @@ export class UnknownSessionOwnerError extends SessionBusyError {
 export function isAlreadyExistsError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error)
   return message.includes('already exists') || message.includes('already registered')
+}
+
+// ── P4 存储层错误（S3）──────────────────────────────────────────────────────
+
+/** 能力不存在 → 404。 */
+export class CapabilityNotFoundError extends BizError {
+  constructor(message: string, details?: Record<string, unknown>) {
+    super('E_CAPABILITY_NOT_FOUND', message, details)
+    this.name = 'CapabilityNotFoundError'
+  }
+}
+
+/** 同一 client 下 slug 已存在 → 409。 */
+export class CapabilityExistsError extends BizError {
+  constructor(clientId: string, slug: string) {
+    super('E_CAPABILITY_EXISTS', `capability "${slug}" already exists for client "${clientId}"`, { clientId, slug })
+    this.name = 'CapabilityExistsError'
+  }
+}
+
+/** route 冲突或格式非法 → 409（文档 §4.6 把两者归同一码）。 */
+export class CapabilityRouteConflictError extends BizError {
+  constructor(message: string, details?: Record<string, unknown>) {
+    super('E_CAPABILITY_ROUTE_CONFLICT', message, details)
+    this.name = 'CapabilityRouteConflictError'
+  }
+}
+
+/** 制品版本不存在 → 404。 */
+export class ArtifactNotFoundError extends BizError {
+  constructor(message: string, details?: Record<string, unknown>) {
+    super('E_ARTIFACT_NOT_FOUND', message, details)
+    this.name = 'ArtifactNotFoundError'
+  }
+}
+
+/** 制品超过大小上限 → 413。 */
+export class ArtifactTooLargeError extends BizError {
+  constructor(size: number, maxBytes: number) {
+    super('E_ARTIFACT_TOO_LARGE', `artifact is ${size} bytes, limit is ${maxBytes} bytes`, { size, maxBytes })
+    this.name = 'ArtifactTooLargeError'
+  }
 }

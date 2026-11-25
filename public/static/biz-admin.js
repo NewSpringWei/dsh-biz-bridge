@@ -328,6 +328,12 @@ async function loadCapabilities() {
         onclick: () => openArtifacts(capability),
       }),
       el('button', {
+        class: 'btn tiny ghost',
+        type: 'button',
+        text: '模板',
+        onclick: () => openPrompt(capability),
+      }),
+      el('button', {
         class: 'btn tiny',
         type: 'button',
         text: '发布',
@@ -346,7 +352,7 @@ async function loadCapabilities() {
         cell(capability.slug, 'mono'),
         cell(capability.route, 'mono small'),
         cell(AUTH_MODES[capability.auth_mode] ?? capability.auth_mode),
-        cell(capability.enabled === 1 ? '启用' : '已停用', capability.enabled === 1 ? 'ok' : 'muted'),
+        cell(capability.enabled ? '启用' : '已停用', capability.enabled ? 'ok' : 'muted'),
         cell(capability.current_version === null ? '未发布' : capability.current_version),
         el('td', {}, [el('div', { class: 'row-inline' }, [version, actions])]),
       ]),
@@ -552,6 +558,160 @@ function bindArtifacts() {
   })
 }
 
+/* ------------------------------- 提示与模板 -------------------------------- */
+
+let promptCapability = null
+
+function openPrompt(capability) {
+  promptCapability = capability
+  const panel = formNode('cap-prompt')
+  if (panel === null) return
+  formNode('cap-artifacts').hidden = true
+  panel.hidden = false
+  setText('cap-prompt-title', `提示与模板 · ${capability.client_id}/${capability.slug}`)
+  formNode('prompt-form').reset()
+  loadPrompts().catch(failToast)
+  panel.scrollIntoView({ block: 'nearest' })
+}
+
+async function loadPrompts() {
+  if (promptCapability === null) return
+  const payload = await api('/capabilities/prompt', { action: 'list', capabilityId: promptCapability.id })
+  const items = Array.isArray(payload?.items) ? payload.items : []
+  const tbody = document.querySelector('#prompt-table tbody')
+  if (tbody === null) return
+  clear(tbody)
+  if (items.length === 0) {
+    tbody.append(el('tr', {}, [el('td', { class: 'muted', colspan: '5', text: '还没有模板版本' })]))
+    return
+  }
+  for (const prompt of items) {
+    const actions = el('div', { class: 'row-actions' }, [
+      el('button', {
+        class: 'btn tiny',
+        type: 'button',
+        text: prompt.published ? '已发布' : '发布',
+        onclick: () => publishPrompt(prompt),
+      }),
+    ])
+    tbody.append(
+      el('tr', {}, [
+        cell(prompt.version, 'mono'),
+        cell(prompt.published ? '发布中' : '历史', prompt.published ? 'ok' : 'muted'),
+        cell(prompt.created_by === null ? '—' : prompt.created_by),
+        cell(prompt.created_at),
+        el('td', {}, [actions]),
+      ]),
+    )
+  }
+}
+
+async function savePrompt(event) {
+  event.preventDefault()
+  if (promptCapability === null) return
+  const payload = await api('/capabilities/prompt', {
+    action: 'save',
+    capabilityId: promptCapability.id,
+    systemPolicy: formValue('prompt-system'),
+    userTemplate: formValue('prompt-user'),
+  })
+  showToast(`已保存模板版本 ${payload?.prompt?.version ?? ''}`)
+  formNode('prompt-form').reset()
+  await loadPrompts()
+}
+
+async function publishPrompt(prompt) {
+  if (promptCapability === null) return
+  try {
+    await api('/capabilities/prompt', {
+      action: 'publish',
+      capabilityId: promptCapability.id,
+      version: prompt.version,
+    })
+    showToast(`模板 ${prompt.version} 已发布`)
+    await loadPrompts()
+  } catch (cause) {
+    failToast(cause)
+  }
+}
+
+function bindPrompt() {
+  formNode('cap-prompt-close')?.addEventListener('click', () => {
+    formNode('cap-prompt').hidden = true
+    promptCapability = null
+  })
+  formNode('prompt-form')?.addEventListener('submit', (event) => {
+    savePrompt(event).catch(failToast)
+  })
+}
+
+/* --------------------------------- 审计 ------------------------------------ */
+
+async function loadAudit() {
+  const limit = Number(formValue('audit-limit') || '50')
+  const payload = await api('/audit', { action: 'tail', limit })
+  const items = Array.isArray(payload?.items) ? payload.items : []
+  const tbody = document.querySelector('#audit-table tbody')
+  if (tbody === null) return
+  clear(tbody)
+  if (items.length === 0) {
+    tbody.append(el('tr', {}, [el('td', { class: 'muted', colspan: '6', text: '暂无审计记录' })]))
+    return
+  }
+  for (const row of items) {
+    tbody.append(
+      el('tr', {}, [
+        cell(row.at, 'mono small'),
+        cell(row.actor, 'mono'),
+        cell(row.action, 'mono'),
+        cell(row.target === null ? '—' : row.target, 'small'),
+        cell(row.result, row.result === 'ok' ? 'ok' : 'error'),
+        cell(typeof row.detail === 'string' ? row.detail : JSON.stringify(row.detail ?? {}), 'small mono'),
+      ]),
+    )
+  }
+}
+
+/* --------------------------------- 用量 ------------------------------------ */
+
+async function loadQuota() {
+  const clientId = formValue('quota-client')
+  const day = formValue('quota-day')
+  const payload = await api('/quota', {
+    action: 'list',
+    limit: 200,
+    ...(clientId === '' ? {} : { clientId }),
+    ...(day === '' ? {} : { day }),
+  })
+  const items = Array.isArray(payload?.items) ? payload.items : []
+  const tbody = document.querySelector('#quota-table tbody')
+  if (tbody === null) return
+  clear(tbody)
+  if (items.length === 0) {
+    tbody.append(el('tr', {}, [el('td', { class: 'muted', colspan: '5', text: '暂无用量' })]))
+    return
+  }
+  for (const row of items) {
+    tbody.append(
+      el('tr', {}, [
+        cell(row.client_id, 'mono'),
+        cell(String(row.capability_id)),
+        cell(row.day, 'mono'),
+        cell(String(row.calls)),
+        cell(String(row.tokens)),
+      ]),
+    )
+  }
+}
+
+function bindAuditAndQuota() {
+  formNode('audit-refresh')?.addEventListener('click', () => loadAudit().catch(failToast))
+  formNode('audit-limit')?.addEventListener('change', () => loadAudit().catch(failToast))
+  formNode('quota-refresh')?.addEventListener('click', () => loadQuota().catch(failToast))
+  formNode('quota-client')?.addEventListener('change', () => loadQuota().catch(failToast))
+  formNode('quota-day')?.addEventListener('change', () => loadQuota().catch(failToast))
+}
+
 /* ---------------------------------- 控制台 ---------------------------------- */
 
 async function loadCapabilitiesTab() {
@@ -563,8 +723,8 @@ const TAB_LOADERS = {
   overview: loadOverview,
   clients: loadClients,
   capabilities: loadCapabilitiesTab,
-  audit: null,
-  quota: null,
+  audit: loadAudit,
+  quota: loadQuota,
 }
 
 function setActiveTab(name) {
@@ -629,6 +789,8 @@ function bindConsole() {
   bindClients()
   bindCapabilities()
   bindArtifacts()
+  bindPrompt()
+  bindAuditAndQuota()
   setActiveTab('overview')
 }
 

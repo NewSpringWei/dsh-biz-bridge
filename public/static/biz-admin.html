@@ -133,16 +133,64 @@
           <tbody></tbody>
         </table>
       </section>
+
+      <section class="subcard" id="cap-prompt" hidden>
+        <div class="toolbar">
+          <h3 id="cap-prompt-title">系统提示与模板</h3>
+          <span class="spacer"></span>
+          <button id="cap-prompt-close" class="btn ghost tiny" type="button">收起</button>
+        </div>
+        <form id="prompt-form" class="form">
+          <label>system_policy<textarea id="prompt-system" rows="4" placeholder="可空；写系统级约束"></textarea></label>
+          <label>user_template（支持 {{变量}}，可空）<textarea id="prompt-user" rows="6" placeholder="把用户输入与结构化数据拼成提示词"></textarea></label>
+          <div class="actions">
+            <button class="btn" type="submit">保存新版本</button>
+            <span class="muted small">保存不发布；发布后才能被能力路由使用。</span>
+          </div>
+        </form>
+        <table class="grid" id="prompt-table">
+          <thead>
+            <tr><th>版本</th><th>状态</th><th>创建人</th><th>时间</th><th>操作</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </section>
     </section>
 
     <section class="card" data-panel="audit" hidden>
-      <h2>审计</h2>
-      <p class="muted">下一步开放：倒序审计列表。</p>
+      <div class="toolbar">
+        <h2>审计</h2>
+        <span class="spacer"></span>
+        <select id="audit-limit">
+          <option value="50">最近 50 条</option>
+          <option value="200">最近 200 条</option>
+          <option value="500">最近 500 条</option>
+        </select>
+        <button id="audit-refresh" class="btn ghost" type="button">刷新</button>
+      </div>
+      <table class="grid" id="audit-table">
+        <thead>
+          <tr><th>时间</th><th>操作者</th><th>动作</th><th>目标</th><th>结果</th><th>详情</th></tr>
+        </thead>
+        <tbody></tbody>
+      </table>
     </section>
 
     <section class="card" data-panel="quota" hidden>
-      <h2>用量</h2>
-      <p class="muted">下一步开放：按客户端 / 能力 / 日聚合。</p>
+      <div class="toolbar">
+        <h2>用量</h2>
+        <span class="spacer"></span>
+        <input id="quota-client" placeholder="clientId（可空）" />
+        <input id="quota-day" type="date" />
+        <button id="quota-refresh" class="btn ghost" type="button">刷新</button>
+      </div>
+      <table class="grid" id="quota-table">
+        <thead>
+          <tr><th>client</th><th>能力</th><th>日期</th><th>调用次数</th><th>tokens</th></tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+      <p class="muted">用量按 UTC 自然日聚合，只记不拦。</p>
     </section>
   </main>
 

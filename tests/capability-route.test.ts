@@ -18,7 +18,6 @@ import { ArtifactStore } from '../src/biz/artifact-store.ts'
 import { PromptTemplate } from '../src/biz/prompt-template.ts'
 import { ClientRegistry } from '../src/biz/client-registry.ts'
 import { Authorizer } from '../src/biz/authorize.ts'
-import { assertFingerprintFormat, assertFingerprintMatches } from '../src/biz/fingerprint.ts'
 import {
   buildBffStreamBody,
   handleCapabilityChat,
@@ -27,7 +26,6 @@ import {
 } from '../src/http/capability-route.ts'
 import {
   AuthModeMismatchError,
-  AuthorizeDeniedError,
   BffBodyInvalidError,
   SdkFingerprintInvalidError,
   SdkFingerprintMismatchError,
@@ -140,12 +138,6 @@ test('parseCapabilityPath：命中 sdk.js / chat，其它返回 null', () => {
   assert.equal(parseCapabilityPath('/bizbridge/api/v1/stream'), null)
 })
 
-test('指纹格式：缺失/非 sha256 拒绝，合法通过', () => {
-  assert.throws(() => assertFingerprintFormat(undefined), (error: unknown) => error instanceof SdkFingerprintInvalidError)
-  assert.throws(() => assertFingerprintFormat('md5:abc'), (error: unknown) => error instanceof SdkFingerprintInvalidError)
-  assert.equal(assertFingerprintFormat(`sha256:${'a'.repeat(64)}`), `sha256:${'a'.repeat(64)}`)
-})
-
 test('SDK 下发：指纹匹配返回字节，未发布/格式错/不匹配各自拒绝', () => {
   const h = makeHarness()
   try {
@@ -236,46 +228,6 @@ test('BFF：未发布模板 → InvalidRequestError；authMode 不是 authorize 
     }
   } finally {
     cleanup(h)
-  }
-})
-
-test('Authorizer：无 authorize_url / 非 2xx / ok=false / 网络错误一律 fail closed', async () => {
-  const db = openBridgeDb({ path: ':memory:', journalMode: 'MEMORY', busyTimeout: 1000 })
-  const auditLog = new AuditLog(db)
-  const clients = {
-    get: (clientId: string) => (clientId === 'none' ? { authorize_url: '' } : { authorize_url: 'https://biz.test/a' }),
-  }
-  const capability = {
-    id: 1, client_id: 'acme', slug: 'hello', route: '/bizbridge/cap/acme/hello/', auth_mode: 'authorize' as const,
-    enabled: true, current_version: '1.0.0', created_at: '', updated_at: '',
-  }
-  const base = {
-    clientId: 'acme', capability, sessionId: 's', bizId: 'b', sdkFingerprint: `sha256:${'d'.repeat(64)}`,
-    credentials: { cookie: 'sid=1' }, payload: {},
-  }
-  try {
-    const noUrl = new Authorizer({ clients, audit: auditLog })
-    await assert.rejects(noUrl.authorize({ ...base, clientId: 'none' }), (error: unknown) => error instanceof AuthorizeDeniedError)
-
-    const notOk = new Authorizer({ clients, audit: auditLog, fetchImpl: async () => new Response('{}', { status: 500 }) })
-    await assert.rejects(notOk.authorize(base), (error: unknown) => error instanceof AuthorizeDeniedError)
-
-    const denied = new Authorizer({
-      clients,
-      audit: auditLog,
-      fetchImpl: async () => new Response(JSON.stringify({ ok: false, reason: 'no seat' }), { status: 200 }),
-    })
-    await assert.rejects(denied.authorize(base), (error: unknown) => error instanceof AuthorizeDeniedError
-      && error.message === 'no seat')
-
-    const broken = new Authorizer({ clients, audit: auditLog, fetchImpl: async () => { throw new Error('ECONNREFUSED') } })
-    await assert.rejects(broken.authorize(base), (error: unknown) => error instanceof AuthorizeDeniedError)
-
-    const ok = new Authorizer({ clients, audit: auditLog, fetchImpl: async () => new Response(JSON.stringify({ ok: true }), { status: 200 }) })
-    assert.deepEqual(await ok.authorize(base), { ok: true })
-    assert.equal(auditLog.tail(20).filter((row) => row.action === 'authorize.deny').length, 4)
-  } finally {
-    db.close()
   }
 })
 

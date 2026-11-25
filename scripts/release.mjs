@@ -40,6 +40,10 @@ function requireFile(rel, hint) {
 
 requireFile(join('lib', 'index.mjs'), '请先执行构建（pnpm build），runtime 入口缺失')
 requireFile(join('lib', 'panel.mjs'), '请先执行构建（pnpm build），panel 入口缺失')
+requireFile(
+  join('public', 'static', 'admin', 'index.html'),
+  '管理台前端产物缺失，请先执行 node scripts/build-admin-ui.mjs（或 pnpm build）',
+)
 requireFile('client.js', '浏览器半边（手写文件）缺失')
 requireFile(join('locale', 'zh.json'), '中文文案缺失')
 requireFile(join('locale', 'en.json'), '英文文案缺失')

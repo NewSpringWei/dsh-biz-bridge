@@ -19,3 +19,8 @@ release-pending/
 
 # finding-ledger / hook 状态（工具产物，非源码）
 .mimosa/
+
+# 管理台前端构建产物（admin-ui 构建生成，随发布包分发）
+public/static/admin/
+# esbuild 临时目录（Windows 下需要包内可写 TEMP）
+.tmp-esbuild/

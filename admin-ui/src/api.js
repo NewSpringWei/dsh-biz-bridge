@@ -111,3 +111,49 @@ export async function probeSession() {
     throw cause
   }
 }
+
+/**
+ * SSE 请求：POST 后逐事件回调（接入测试的流式试跑专用）。
+ * 后端事件体是 `data: {"event":"chunk","content":"..."}` 形式。
+ */
+export async function streamApi(path, body, { signal, onEvent }) {
+  const res = await fetch(`${ADMIN_API}${path}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+    signal,
+  })
+  if (!res.ok) {
+    let payload = null
+    try {
+      payload = await res.json()
+    } catch {
+      payload = null
+    }
+    if (res.status === 401) sessionExpiredHandler()
+    throw new AdminApiError(payload?.error?.code ?? `HTTP_${res.status}`, payload?.error?.message ?? `请求失败（${res.status}）`)
+  }
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    let at = buffer.indexOf('\n\n')
+    while (at >= 0) {
+      const block = buffer.slice(0, at)
+      buffer = buffer.slice(at + 2)
+      const dataLines = block.split('\n').filter(line => line.startsWith('data:'))
+      if (dataLines.length > 0) {
+        const raw = dataLines.map(line => line.slice(5).trim()).join('\n')
+        try {
+          onEvent(JSON.parse(raw))
+        } catch {
+          onEvent({ event: 'raw', content: raw })
+        }
+      }
+      at = buffer.indexOf('\n\n')
+    }
+  }
+}

@@ -8,6 +8,8 @@ import {
   LogoutOutlined,
   TeamOutlined,
   ThunderboltOutlined,
+  LinkOutlined,
+  ToolOutlined,
 } from '@ant-design/icons'
 import { logout, probeSession, setSessionExpiredHandler } from './api'
 import LoginView from './views/LoginView'
@@ -16,6 +18,8 @@ import Clients from './views/Clients'
 import Capabilities from './views/Capabilities'
 import Audit from './views/Audit'
 import Runtime from './views/Runtime'
+import Integration from './views/Integration'
+import Tools from './views/Tools'
 import Quota from './views/Quota'
 
 const { Header, Content } = Layout
@@ -74,10 +78,12 @@ export default function App() {
   const items = [
     { key: 'overview', label: <span><DashboardOutlined /> 概览</span>, children: <Overview /> },
     { key: 'runtime', label: <span><ThunderboltOutlined /> 运行</span>, children: <Runtime /> },
+    { key: 'integration', label: <span><LinkOutlined /> 接入测试</span>, children: <Integration /> },
     { key: 'clients', label: <span><TeamOutlined /> 客户端</span>, children: <Clients /> },
     { key: 'capabilities', label: <span><ApiOutlined /> 能力</span>, children: <Capabilities /> },
     { key: 'audit', label: <span><FileSearchOutlined /> 审计</span>, children: <Audit /> },
     { key: 'quota', label: <span><BarChartOutlined /> 用量</span>, children: <Quota /> },
+    { key: 'tools', label: <span><ToolOutlined /> 工具</span>, children: <Tools /> },
   ]
 
   return (
@@ -88,7 +94,7 @@ export default function App() {
           alignItems: 'center',
           justifyContent: 'space-between',
           paddingInline: 20,
-          borderBottom: '1px solid rgba(255,255,255,0.08)',
+          borderBottom: '1px solid rgba(0,0,0,0.06)',
         }}
       >
         <Space size={10}>

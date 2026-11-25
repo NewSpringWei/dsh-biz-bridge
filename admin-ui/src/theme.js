@@ -64,4 +64,20 @@ export const globalCss = `
   ::-webkit-scrollbar-track { background: transparent; }
   .biz-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
   .biz-muted { color: rgb(129, 133, 140); }
+
+.biz-stream {
+  margin: 0;
+  padding: 12px;
+  min-height: 120px;
+  max-height: 320px;
+  overflow: auto;
+  border-radius: 8px;
+  background: rgb(245, 246, 247);
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
 `

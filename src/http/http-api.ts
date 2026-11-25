@@ -55,6 +55,9 @@ import {
   handleArtifactUpload,
 } from './admin-api.ts'
 import { cancelTask } from './task-actions.ts'
+import { enqueueCallback } from './callback-submit.ts'
+import { INTEGRATION_STREAM_PATH, handleIntegrationStream } from './integration.ts'
+import { handleCallbackTestReceive, handleCallbackTestStatus } from './callback-test-server.ts'
 import {
   handleCapabilityChat,
   handleCapabilitySdk,
@@ -270,6 +273,9 @@ export function createBridgeHandler(runtime: BridgeRuntime) {
         runtime.fileLogger.info('http', `<<< ${req.method} ${pathname} OK (admin session)`, { clientId: 'admin' })
         if (pathname === ADMIN_ARTIFACT_PATH) {
           await handleArtifactUpload(runtime, adminSessionCaller, req, pathname, res)
+        } else if (pathname === INTEGRATION_STREAM_PATH) {
+          // 接入测试的流式试跑：与业务 SSE 同一条链路，直接持有响应
+          await handleIntegrationStream(runtime, parseJsonBody(await readBody(req)), res)
         } else {
           await handleAdminJson(runtime, adminSessionCaller, req, pathname, res)
         }
@@ -448,69 +454,6 @@ function requireAdmin(caller: { clientId: string; scope: readonly string[] }, wh
 }
 
 /**
- * 回调响应入队（§3.2 / §6.4.2）：立即返回 task_id + queued。
- *
- * 入站附件在入队前完成拉取落盘（§6.4.4）：业务方给的 URI 常为预签名地址，
- * 拖到调度器执行时可能已过期；此处失败则任务不入库，调用方拿到同步错误。
- */
-async function enqueueCallback(
-  runtime: BridgeRuntime,
-  caller: { clientId: string; scope: Array<'stream' | 'callback' | 'admin'> },
-  body: Record<string, unknown>,
-  res: ServerResponse,
-): Promise<void> {
-  const input = validateSubmitInput(caller, 'callback', body, {
-    enabled: runtime.config.attachments.enabled,
-    maxItems: runtime.config.attachments.maxItems,
-    allowedHosts: runtime.config.attachments.allowedHosts,
-    denyInternalHosts: runtime.config.attachments.denyInternalHosts,
-    allowInternalCallbackHosts: runtime.config.attachments.allowInternalCallbackHosts,
-  })
-  const sid = internalSessionId(input.clientId, input.sessionId, 'cb')
-  const now = nowIso()
-  const taskId = randomUUID()
-  const prepared = await downloadInbound(runtime, {
-    clientId: input.clientId,
-    taskId,
-    requests: input.attachmentRequests,
-  })
-  runtime.db.createTask({
-    id: taskId,
-    clientId: input.clientId,
-    bizId: input.bizId,
-    replaySeq: 0,
-    sessionId: sid,
-    prompt: input.prompt,
-    type: 'callback',
-    params: input.params,
-    callbackUrl: input.callbackUrl,
-    priority: input.priority ?? 0,
-    scheduledAt: now,
-    now,
-  })
-  let inbound: TaskAttachmentRow[]
-  try {
-    inbound = recordInbound(runtime, { clientId: input.clientId, taskId, prepared })
-  } catch (error: unknown) {
-    // 登记失败：账本无记录 → 已落盘文件不会被清理，就地回收避免孤儿文件（F9）
-    await discardInbound(runtime, { clientId: input.clientId, taskId })
-    throw error
-  }
-  if (inbound.length > 0) {
-    runtime.db.addLog(taskId, 'attachments', `入站附件 ${inbound.length} 个已就绪`, {
-      attachments: inbound.map(toAttachmentEntry),
-    }, now)
-  }
-  runtime.db.addLog(taskId, 'received', '回调任务已入队', { biz_id: input.bizId, session_id: sid }, now)
-  writeJson(res, 200, {
-    task_id: taskId,
-    status: 'queued',
-    message: '任务已入队，等待处理',
-    ext: { attachments: inbound.map(toAttachmentEntry) },
-  })
-}
-
-/**
  * 解析会话消息路径里的 `id`：接受字面量冒号，也接受百分号编码（`:` → `%3A`）。
  * 解码后按 1-128 位 `[A-Za-z0-9:._-]` 重新校验；非法返回 undefined（调用方落到 404）。
  */
@@ -622,80 +565,3 @@ async function sendAttachmentBytes(
   res.end(Buffer.from(data))
 }
 
-// ─── 回调测试接收器（内存存储，仅用于调试页面端到端测试） ───
-
-interface CallbackTestEntry {
-  task_id: string
-  biz_id: string
-  status: string
-  result: unknown
-  received_at: string
-  raw_body: unknown
-}
-
-const callbackTestStore = new Map<string, CallbackTestEntry>()
-const CALLBACK_TEST_TTL_MS = 30 * 60 * 1000 // 30 分钟自动清理
-
-/**
- * 回调测试接收端点：**仅本插件的调度器可写**。
- *
- * 该端点曾经免签名——任何能连到端口的人都能注入伪造的“回调已到达”，
- * 页面会把它当成真实投递展示（复审 F2）。现在要求携带每次激活随机生成的
- * 内部令牌；令牌从不暴露给客户端，故外部无法写入，而页面“回调追踪”照常工作
- * （投递始终由调度器完成，见 scheduler.postJson）。
- */
-function handleCallbackTestReceive(
-  runtime: BridgeRuntime,
-  headers: IncomingMessage['headers'],
-  body: unknown,
-  res: ServerResponse,
-): void {
-  const token = headers[CALLBACK_TEST_TOKEN_HEADER]
-  if (typeof token !== 'string' || token !== runtime.callbackTestToken) {
-    runtime.fileLogger.warn('callback-test', 'rejected write to callback test receiver: missing/invalid internal token')
-    writeJson(res, 403, {
-      error: {
-        code: 'FORBIDDEN',
-        message: 'callback test receiver only accepts deliveries from the bridge scheduler',
-        details: {},
-      },
-    })
-    return
-  }
-  const entry = body as Record<string, unknown>
-  const taskId = typeof entry.task_id === 'string' ? entry.task_id : 'unknown'
-  const now = new Date().toISOString()
-  callbackTestStore.set(taskId, {
-    task_id: taskId,
-    biz_id: typeof entry.biz_id === 'string' ? entry.biz_id : '',
-    status: typeof entry.status === 'string' ? entry.status : 'unknown',
-    result: entry.result ?? null,
-    received_at: now,
-    raw_body: body,
-  })
-  // 清理过期条目
-  const cutoff = Date.now() - CALLBACK_TEST_TTL_MS
-  for (const [id, e] of callbackTestStore) {
-    if (new Date(e.received_at).getTime() < cutoff) callbackTestStore.delete(id)
-  }
-  writeJson(res, 200, { ok: true, task_id: taskId, received_at: now })
-}
-
-/**
- * 回调测试状态查询：需签名，且仅 `admin` 或**该任务所属 client** 可查（复审 F1）。
- * 归属判定复用 `requireTaskOwned`：admin 放行、非属主 403、任务不存在 404 —— 杜绝跨 client 读取。
- */
-function handleCallbackTestStatus(
-  runtime: BridgeRuntime,
-  taskId: string,
-  caller: Caller,
-  res: ServerResponse,
-): void {
-  requireTaskOwned(runtime.db, taskId, caller)
-  const entry = callbackTestStore.get(taskId)
-  if (entry === undefined) {
-    writeJson(res, 200, { task_id: taskId, received: false })
-    return
-  }
-  writeJson(res, 200, { task_id: taskId, received: true, ...entry })
-}

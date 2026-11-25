@@ -12,6 +12,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createPublicKey } from 'node:crypto'
 import { ForbiddenError, InvalidRequestError } from '../shared/errors.ts'
 import { parseJsonBody, readBody, writeJson } from './http-util.ts'
+import { INTEGRATION_PREFIX, INTEGRATION_STREAM_PATH, handleIntegrationDispatch } from './integration.ts'
 import { ADMIN_COOKIE_NAME } from '../biz/admin-auth.ts'
 import { CAPABILITY_ROUTE_RE, CAPABILITY_SLUG_RE } from '../biz/capability-store.ts'
 import type { BridgeRuntime } from '../shared/runtime.ts'
@@ -216,6 +217,11 @@ export async function handleAdminDispatch(
 ): Promise<void> {
   requireAdmin(caller)
   const actor = caller.clientId
+
+  // 接入测试：流式试跑由入口单独处理（SSE），其余在此分发
+  if (pathname.startsWith(INTEGRATION_PREFIX) && pathname !== INTEGRATION_STREAM_PATH) {
+    if (await handleIntegrationDispatch(runtime, pathname, body, res)) return
+  }
 
   // 运行区：任务 / 统计 / 会话消息（复用 ops 的 admin 分支，不新增 SQL）
   if (pathname === '/bizbridge/api/v1/admin/tasks') {

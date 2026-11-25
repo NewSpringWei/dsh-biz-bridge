@@ -58,6 +58,7 @@ export function describeApiSurface(): ApiDocGroup[] {
         '签名头：X-Client-Id / X-Timestamp / X-Nonce / X-Signature',
         '签名串：METHOD + pathname + timestamp + nonce + SHA256(body)，RSA-SHA256 后 Base64',
         '错误体统一为 {"error":{"code","message","details"}}，code 见各接口说明',
+        '实现参考：/bizbridge/static/client.html（纯前端单文件，签名构造与流式/回调的完整 JS 实现）',
       ],
     },
     {

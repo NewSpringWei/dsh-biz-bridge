@@ -60,6 +60,13 @@ import {
   parseCapabilityPath,
   rejectCapabilityMethod,
 } from './capability-route.ts'
+import {
+  handleBizAdminRequest,
+  isPrivateAddress,
+  loadBizAdminAssets,
+  ownsBizAdminPath,
+  type BizAdminAssets,
+} from './biz-admin-page.ts'
 
 /** 解析 URL pathname。 */
 function pathnameOf(req: IncomingMessage): string {
@@ -165,8 +172,16 @@ export function assertSameOriginRequest(headers: IncomingMessage['headers'], hos
   }
 }
 
+/** 管理面（页面与接口）只服务本机/内网来源。 */
+function requirePrivateAdminSource(req: IncomingMessage): void {
+  if (!isPrivateAddress(req.socket.remoteAddress)) {
+    throw new ForbiddenError('管理面只允许本机或内网访问')
+  }
+}
+
 /** 完整处理器（注册为 /bizbridge 前缀路由）。 */
 export function createBridgeHandler(runtime: BridgeRuntime) {
+  const bizAdminAssets: BizAdminAssets = loadBizAdminAssets()
   return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const pathname = pathnameOf(req)
     const clientId = (req.headers['x-client-id'] as string) ?? '-'
@@ -175,6 +190,15 @@ export function createBridgeHandler(runtime: BridgeRuntime) {
     try {
       // 第一方参考/调试页面（GET/HEAD，免签名）
       if (serveStatic(runtime, req, res, pathname)) return
+      // 能力平台管理台（P5）：页面 + 资产，只允许本机/内网；接口在下方 admin 分支。
+      if (ownsBizAdminPath(pathname)) {
+        handleBizAdminRequest(
+          runtime,
+          { req, res, pathname, method: req.method ?? 'GET' },
+          bizAdminAssets,
+        )
+        return
+      }
       // 浏览器能力路由（S5）：GET 下发 SDK（免签名，指纹在 handler 内校验）；
       // POST BFF 走指纹 + 业务后端 authorize，通过后直调 stream（方案 A）。
       const capabilityTarget = parseCapabilityPath(pathname)
@@ -209,11 +233,15 @@ export function createBridgeHandler(runtime: BridgeRuntime) {
       }
       // 管理面会话端点（D5）：登录免签名（密码即凭据）、登出只认 cookie。
       if (pathname === ADMIN_SESSION_PATH && req.method === 'POST') {
+        requirePrivateAdminSource(req)
+        assertSameOriginRequest(req.headers, req.headers.host)
         const rawBody = await readBody(req)
         handleAdminLogin(runtime, req, parseJsonBody(rawBody), res)
         return
       }
       if (pathname === ADMIN_SESSION_PATH && req.method === 'DELETE') {
+        requirePrivateAdminSource(req)
+        assertSameOriginRequest(req.headers, req.headers.host)
         handleAdminLogout(runtime, req, res)
         return
       }
@@ -236,6 +264,8 @@ export function createBridgeHandler(runtime: BridgeRuntime) {
       // 管理面 cookie 会话（D5 入口认证二选一）：命中即免 RSA 进管理路由。
       const adminSessionCaller = pathname.startsWith(ADMIN_PREFIX) ? adminCallerFromRequest(runtime, req) : null
       if (adminSessionCaller !== null && req.method === 'POST') {
+        requirePrivateAdminSource(req)
+        assertSameOriginRequest(req.headers, req.headers.host)
         runtime.fileLogger.info('http', `<<< ${req.method} ${pathname} OK (admin session)`, { clientId: 'admin' })
         if (pathname === ADMIN_ARTIFACT_PATH) {
           await handleArtifactUpload(runtime, adminSessionCaller, req, pathname, res)

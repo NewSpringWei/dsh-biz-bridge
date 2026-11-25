@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>业务桥接 · 管理台登录</title>
+  <link rel="stylesheet" href="/bizbridge/admin/assets/biz-admin.css" />
+</head>
+<body class="login-body">
+  <form id="login" class="card login-card" autocomplete="off">
+    <h1>业务桥接 · 管理台</h1>
+    <p class="muted">输入管理员密码。密码只用于本次登录，不会保存到浏览器。</p>
+    <label class="field">
+      <span>管理员密码</span>
+      <input id="password" type="password" name="password" required autofocus />
+    </label>
+    <button class="btn primary" type="submit">登录</button>
+    <p id="login-error" class="error" hidden></p>
+  </form>
+  <script src="/bizbridge/admin/assets/biz-admin.js"></script>
+</body>
+</html>

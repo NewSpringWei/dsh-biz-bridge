@@ -1,3 +1,4 @@
+import { formatTime } from '../format'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Button, Card, Input, Segmented, Select, Space, Table, Tag, Typography } from 'antd'
 import { ReloadOutlined } from '@ant-design/icons'
@@ -90,7 +91,7 @@ export default function Audit() {
           </Text>
         )}
         columns={[
-          { title: '时间', dataIndex: 'at', width: 190, render: (v) => <span className="biz-mono">{v}</span> },
+          { title: '时间', dataIndex: 'at', width: 190, render: (v) => <span className="biz-mono">{formatTime(v)}</span> },
           { title: '动作', dataIndex: 'action', width: 200 },
           { title: '对象', dataIndex: 'target', width: 220, render: (v) => v ?? '—' },
           { title: '发起者', dataIndex: 'actor', width: 120 },

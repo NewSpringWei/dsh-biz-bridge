@@ -1,3 +1,4 @@
+import { formatTime } from '../format'
 import { useEffect, useState } from 'react'
 import { Card, Col, Row, Statistic, Table, Tag, Typography } from 'antd'
 import { api } from '../api'
@@ -77,7 +78,7 @@ export default function Overview() {
           loading={state.loading}
           dataSource={state.audit}
           columns={[
-            { title: '时间', dataIndex: 'at', width: 180, render: (v) => <span className="biz-mono">{v}</span> },
+            { title: '时间', dataIndex: 'at', width: 180, render: (v) => <span className="biz-mono">{formatTime(v)}</span> },
             { title: '动作', dataIndex: 'action', width: 180 },
             { title: '对象', dataIndex: 'target', width: 200, render: (v) => v ?? '—' },
             { title: '发起者', dataIndex: 'actor', width: 120 },

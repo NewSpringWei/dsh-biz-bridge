@@ -1,3 +1,4 @@
+import { formatTime } from '../format'
 import { useCallback, useEffect, useState } from 'react'
 import {
   Button,
@@ -197,7 +198,7 @@ export default function CapabilityDetail({ capability, onChanged }) {
                   width: 90,
                   render: (published) => (published ? <Tag color="green">已发布</Tag> : <Tag>历史</Tag>),
                 },
-                { title: '上传时间', dataIndex: 'uploaded_at', width: 180, render: (v) => <span className="biz-mono">{v}</span> },
+                { title: '上传时间', dataIndex: 'uploaded_at', width: 180, render: (v) => <span className="biz-mono">{formatTime(v)}</span> },
                 {
                   title: '操作',
                   key: 'actions',
@@ -274,7 +275,7 @@ export default function CapabilityDetail({ capability, onChanged }) {
                   render: (published) => (published ? <Tag color="green">已发布</Tag> : <Tag>历史</Tag>),
                 },
                 { title: '创建者', dataIndex: 'created_by', width: 110, render: (v) => v ?? '—' },
-                { title: '创建时间', dataIndex: 'created_at', width: 180, render: (v) => <span className="biz-mono">{v}</span> },
+                { title: '创建时间', dataIndex: 'created_at', width: 180, render: (v) => <span className="biz-mono">{formatTime(v)}</span> },
                 {
                   title: '操作',
                   key: 'actions',

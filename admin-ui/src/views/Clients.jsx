@@ -1,3 +1,4 @@
+import { formatTime } from '../format'
 import { useRef, useState } from 'react'
 import {
   Button,
@@ -120,7 +121,7 @@ export default function Clients() {
       title: '更新时间',
       dataIndex: 'updated_at',
       width: 180,
-      render: (value) => <span className="biz-mono">{value}</span>,
+      render: (value) => <span className="biz-mono">{formatTime(value)}</span>,
     },
     {
       title: '操作',

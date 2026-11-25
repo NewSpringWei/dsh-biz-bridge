@@ -181,7 +181,7 @@ export default function Integration() {
             type="info"
             showIcon
             style={{ flex: 1, minWidth: 260 }}
-            message="后台代调用：请求在进程内直达既有处理链，浏览器里不留任何私钥。只会模拟该客户端已登记的 scope。"
+            title="后台代调用：请求在进程内直达既有处理链，浏览器里不留任何私钥。只会模拟该客户端已登记的 scope。"
           />
         </Space>
       </Card>
@@ -325,7 +325,7 @@ export default function Integration() {
                 <Alert
                   type="success"
                   showIcon
-                  message={`已入队：${enqueued.task_id}`}
+                  title={`已入队：${enqueued.task_id}`}
                   description={enqueued.message}
                 />
               )}

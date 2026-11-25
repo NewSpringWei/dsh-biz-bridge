@@ -1,5 +1,5 @@
 import { formatTime } from '../format'
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import {
   Button,
   Drawer,
@@ -15,7 +15,7 @@ import {
   message,
 } from 'antd'
 import { PlusOutlined, ReloadOutlined } from '@ant-design/icons'
-import { ProTable } from '@ant-design/pro-components'
+import { PagedTable } from '../table'
 import { api } from '../api'
 import CapabilityDetail from './CapabilityDetail'
 
@@ -32,14 +32,11 @@ function authTag(mode) {
 
 export default function Capabilities() {
   const [messageApi, holder] = message.useMessage()
-  const tableRef = useRef(null)
   const [form] = Form.useForm()
   const [createOpen, setCreateOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   const [detail, setDetail] = useState(null)
   const [clients, setClients] = useState([])
-
-  const reload = () => tableRef.current?.reload()
 
   const loadClients = async () => {
     if (clients.length > 0) return clients
@@ -158,27 +155,24 @@ export default function Capabilities() {
   return (
     <>
       {holder}
-      <ProTable
-        actionRef={tableRef}
+      <PagedTable
         rowKey="id"
-        size="small"
-        search={false}
-        options={false}
         columns={columns}
-        request={async () => {
-          const payload = await api('/capabilities', { action: 'list', page: 1, pageSize: 100 })
+        fetchPage={async ({ page, pageSize }) => {
+          const payload = await api('/capabilities', { action: 'list', page, pageSize })
           const items = Array.isArray(payload?.items) ? payload.items : []
-          return { data: items, total: payload?.total ?? items.length, success: true }
+          return { rows: items, total: payload?.total ?? items.length }
         }}
-        pagination={{ pageSize: 20, showSizeChanger: false }}
-        toolBarRender={() => [
-          <Button key="reload" icon={<ReloadOutlined />} onClick={reload}>
-            刷新
-          </Button>,
-          <Button key="new" type="primary" icon={<PlusOutlined />} onClick={openCreate}>
-            新建能力
-          </Button>,
-        ]}
+        actions={(reload) => (
+          <Space>
+            <Button icon={<ReloadOutlined />} onClick={reload}>
+              刷新
+            </Button>
+            <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
+              新建能力
+            </Button>
+          </Space>
+        )}
       />
 
       <Modal
@@ -189,7 +183,7 @@ export default function Capabilities() {
         okText="创建"
         cancelText="取消"
         confirmLoading={saving}
-        destroyOnClose
+        destroyOnHidden
       >
         <Form form={form} layout="vertical" requiredMark={false} style={{ marginTop: 12 }}>
           <Form.Item label="客户端" name="clientId" rules={[{ required: true, message: '请选择客户端' }]}>
@@ -224,10 +218,10 @@ export default function Capabilities() {
 
       <Drawer
         title={detail === null ? '能力详情' : `${detail.client_id} / ${detail.slug}`}
-        width={860}
+        size={860}
         open={detail !== null}
         onClose={() => setDetail(null)}
-        destroyOnClose
+        destroyOnHidden
       >
         {detail !== null && (
           <CapabilityDetail

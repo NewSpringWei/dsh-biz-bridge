@@ -1,5 +1,5 @@
 import { formatTime } from '../format'
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import {
   Button,
   Checkbox,
@@ -15,7 +15,7 @@ import {
   message,
 } from 'antd'
 import { PlusOutlined, ReloadOutlined } from '@ant-design/icons'
-import { ProTable } from '@ant-design/pro-components'
+import { PagedTable } from '../table'
 import { api } from '../api'
 
 const { Text } = Typography
@@ -33,12 +33,9 @@ function statusTag(status) {
 
 export default function Clients() {
   const [messageApi, holder] = message.useMessage()
-  const tableRef = useRef(null)
   const [form] = Form.useForm()
   const [drawer, setDrawer] = useState({ open: false, mode: 'create' })
   const [saving, setSaving] = useState(false)
-
-  const reload = () => tableRef.current?.reload()
 
   const openForm = (record) => {
     if (record === null) {
@@ -151,35 +148,32 @@ export default function Clients() {
   return (
     <>
       {holder}
-      <ProTable
-        actionRef={tableRef}
+      <PagedTable
         rowKey="client_id"
-        size="small"
-        search={false}
-        options={false}
         columns={columns}
-        request={async () => {
+        fetchPage={async () => {
           const payload = await api('/clients', { action: 'list' })
           const items = Array.isArray(payload?.items) ? payload.items : []
-          return { data: items, total: items.length, success: true }
+          return { rows: items, total: items.length }
         }}
-        pagination={{ pageSize: 20, showSizeChanger: false }}
-        toolBarRender={() => [
-          <Button key="reload" icon={<ReloadOutlined />} onClick={reload}>
-            刷新
-          </Button>,
-          <Button key="new" type="primary" icon={<PlusOutlined />} onClick={() => openForm(null)}>
-            新建客户端
-          </Button>,
-        ]}
+        actions={(reload) => (
+          <Space>
+            <Button icon={<ReloadOutlined />} onClick={reload}>
+              刷新
+            </Button>
+            <Button type="primary" icon={<PlusOutlined />} onClick={() => openForm(null)}>
+              新建客户端
+            </Button>
+          </Space>
+        )}
       />
 
       <Drawer
         title={drawer.mode === 'create' ? '新建客户端' : '编辑客户端'}
-        width={560}
+        size={560}
         open={drawer.open}
         onClose={() => setDrawer({ open: false, mode: drawer.mode })}
-        destroyOnClose
+        destroyOnHidden
         extra={
           <Space>
             <Button onClick={() => setDrawer({ open: false, mode: drawer.mode })}>取消</Button>

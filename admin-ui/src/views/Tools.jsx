@@ -195,7 +195,7 @@ export default function Tools() {
                   style={{ marginTop: 12 }}
                   type="info"
                   showIcon
-                  message={<ul style={{ margin: 0, paddingInlineStart: 18 }}>{group.notes.map(item => <li key={item}>{item}</li>)}</ul>}
+                  title={<ul style={{ margin: 0, paddingInlineStart: 18 }}>{group.notes.map(item => <li key={item}>{item}</li>)}</ul>}
                 />
               )}
               {(group.samples ?? []).length > 0 && (

@@ -17,8 +17,8 @@ import {
   Table,
   Tag,
 } from 'antd'
-import { ProTable } from '@ant-design/pro-components'
 import { ReloadOutlined } from '@ant-design/icons'
+import { PagedTable } from '../table'
 import { api } from '../api'
 import { formatDetail, formatTime } from '../format'
 
@@ -155,7 +155,6 @@ export default function Runtime() {
     {
       title: '任务',
       dataIndex: 'task_id',
-      copyable: true,
       ellipsis: true,
       width: 190,
       render: (_, row) => <span className="biz-mono" style={{ fontSize: 12 }}>{row.task_id}</span>,
@@ -174,12 +173,12 @@ export default function Runtime() {
     { title: '更新时间', dataIndex: 'updated_at', width: 150, render: (_, row) => formatTime(row.updated_at) },
     {
       title: '操作',
-      valueType: 'option',
       width: 210,
       render: (_, row) => {
         const busy = row.status === 'received' || row.status === 'queued' || row.status === 'processing'
         const isCallback = row.type === 'callback'
-        return [
+        return <Space size={4}>{
+          [
           <a key="detail" onClick={() => void openDetail(row)}>详情</a>,
           busy ? (
             <Popconfirm key="cancel" title={`取消任务 ${row.task_id}？`} description="处理中任务会中止 live agent。" onConfirm={() => runAction('cancel', row)}>
@@ -189,7 +188,8 @@ export default function Runtime() {
           isCallback && !busy ? <a key="replay" onClick={() => void runAction('replay', row)}>重放</a> : null,
           isCallback && !busy ? <a key="redeliver" onClick={() => void runAction('redeliver', row)}>重投</a> : null,
           <a key="session" onClick={() => void openSessions(row)}>会话</a>,
-        ].filter(Boolean)
+          ].filter(Boolean)
+        }</Space>
       },
     },
   ]
@@ -203,14 +203,13 @@ export default function Runtime() {
         <Col span={6}><Stat title="回调失败" value={stats?.callback?.callback_failed ?? '—'} suffix={stats ? `平均重试 ${stats.callback.avg_retry_count}` : ''} /></Col>
       </Row>
 
-      <ProTable
-        actionRef={tableRef}
+      <PagedTable
+        ref={tableRef}
         rowKey="task_id"
         columns={columns}
-        search={false}
-        options={{ reload: () => void loadStats(), density: false, setting: false }}
-        toolBarRender={() => [
-          <Space key="filters" wrap>
+        deps={[searchParams]}
+        toolbar={(
+          <Space wrap>
             <Select
               allowClear
               placeholder="客户端"
@@ -247,29 +246,30 @@ export default function Runtime() {
               value={filters.range}
               onChange={range => setFilters(prev => ({ ...prev, range }))}
             />
-            <Button icon={<ReloadOutlined />} onClick={() => tableRef.current?.reload()}>刷新</Button>
-          </Space>,
-        ]}
-        params={searchParams}
-        request={async params => {
+            <Button icon={<ReloadOutlined />} onClick={() => { void tableRef.current?.reload(); void loadStats() }}>
+              刷新
+            </Button>
+          </Space>
+        )}
+        sizeChanger
+        fetchPage={async ({ page, pageSize }) => {
           try {
             const result = await api('/tasks', {
               ...searchParams,
-              page: params.current ?? 1,
-              page_size: params.pageSize ?? 20,
+              page,
+              page_size: pageSize,
             })
-            return { data: result.tasks ?? [], total: result.total ?? 0, success: true }
+            return { rows: result.tasks ?? [], total: result.total ?? 0 }
           } catch (err) {
             message.error(`任务列表加载失败：${err.message}`)
-            return { data: [], total: 0, success: false }
+            return { rows: [], total: 0 }
           }
         }}
-        pagination={{ defaultPageSize: 20, showSizeChanger: true, pageSizeOptions: [20, 50, 100] }}
       />
 
       <Drawer
         title={detail ? `任务详情 · ${detail.task_id}` : '任务详情'}
-        width={860}
+        size={860}
         open={detailOpen}
         onClose={() => setDetailOpen(false)}
         loading={detailLoading}
@@ -277,24 +277,27 @@ export default function Runtime() {
       >
         {detail ? (
           <Space direction="vertical" size={12} style={{ width: '100%' }}>
-            <Descriptions size="small" column={2} bordered>
-              <Descriptions.Item label="客户端">{detail.client_id}</Descriptions.Item>
-              <Descriptions.Item label="biz_id">{detail.biz_id ?? '—'}</Descriptions.Item>
-              <Descriptions.Item label="类型">{detail.type}</Descriptions.Item>
-              <Descriptions.Item label="状态"><Tag color={STATUS_COLOR[detail.status] ?? 'default'}>{detail.status}</Tag></Descriptions.Item>
-              <Descriptions.Item label="业务会话 ID"><span className="biz-mono" style={{ fontSize: 12 }}>{detail.session_id}</span></Descriptions.Item>
-              <Descriptions.Item label="重放序号">{detail.replay_seq ?? '—'}</Descriptions.Item>
-              <Descriptions.Item label="优先级">{detail.priority}</Descriptions.Item>
-              <Descriptions.Item label="重试次数">{detail.retry_count ?? '—'}</Descriptions.Item>
-              <Descriptions.Item label="创建">{formatTime(detail.created_at)}</Descriptions.Item>
-              <Descriptions.Item label="更新">{formatTime(detail.updated_at)}</Descriptions.Item>
-              <Descriptions.Item label="完成">{formatTime(detail.completed_at)}</Descriptions.Item>
-              <Descriptions.Item label="回调地址" span={2}>
-                <span className="biz-mono" style={{ fontSize: 12 }}>{detail.callback_url ?? '—'}</span>
-              </Descriptions.Item>
-              <Descriptions.Item label="用量" span={2}><span className="biz-mono" style={{ fontSize: 12 }}>{formatDetail(detail.usage)}</span></Descriptions.Item>
-              <Descriptions.Item label="错误" span={2}>{detail.error_message ?? '—'}</Descriptions.Item>
-            </Descriptions>
+            <Descriptions
+              size="small"
+              column={2}
+              bordered
+              items={[
+                { key: 'client', label: '客户端', children: detail.client_id },
+                { key: 'biz', label: 'biz_id', children: detail.biz_id ?? '—' },
+                { key: 'type', label: '类型', children: detail.type },
+                { key: 'status', label: '状态', children: <Tag color={STATUS_COLOR[detail.status] ?? 'default'}>{detail.status}</Tag> },
+                { key: 'session', label: '业务会话 ID', children: <span className="biz-mono" style={{ fontSize: 12 }}>{detail.session_id}</span> },
+                { key: 'replay', label: '重放序号', children: detail.replay_seq ?? '—' },
+                { key: 'priority', label: '优先级', children: detail.priority },
+                { key: 'retry', label: '重试次数', children: detail.retry_count ?? '—' },
+                { key: 'created', label: '创建', children: formatTime(detail.created_at) },
+                { key: 'updated', label: '更新', children: formatTime(detail.updated_at) },
+                { key: 'completed', label: '完成', children: formatTime(detail.completed_at) },
+                { key: 'callback', label: '回调地址', span: 2, children: <span className="biz-mono" style={{ fontSize: 12 }}>{detail.callback_url ?? '—'}</span> },
+                { key: 'usage', label: '用量', span: 2, children: <span className="biz-mono" style={{ fontSize: 12 }}>{formatDetail(detail.usage)}</span> },
+                { key: 'error', label: '错误', span: 2, children: detail.error_message ?? '—' },
+              ]}
+            />
 
             <Card size="small" title="入参 / 结果">
               <div className="biz-muted" style={{ fontSize: 12, marginBottom: 4 }}>params</div>
@@ -328,7 +331,7 @@ export default function Runtime() {
         open={sessionOpen}
         onCancel={() => setSessionOpen(false)}
         footer={null}
-        width={860}
+        size={860}
         loading={sessionLoading}
         destroyOnHidden
       >

@@ -44,7 +44,7 @@ export default function LoginView({ onSuccess }) {
         padding: 24,
       }}
     >
-      <Card style={{ width: 400 }} bordered>
+      <Card style={{ width: 400 }} variant="outlined">
         <Title level={4} style={{ marginTop: 0, marginBottom: 4 }}>
           业务桥接 · 管理台
         </Title>
@@ -64,7 +64,7 @@ export default function LoginView({ onSuccess }) {
               type="error"
               showIcon
               style={{ marginBottom: 16 }}
-              message={error.text}
+              title={error.text}
               description={loginHint(error.code) || undefined}
             />
           )}

@@ -113,7 +113,7 @@ export default function App() {
         </Space>
       </Header>
       <Content style={{ padding: '16px 20px 28px' }}>
-        <Tabs items={items} destroyInactiveTabPane={false} />
+        <Tabs items={items} destroyOnHidden={false} />
       </Content>
     </Layout>
   )

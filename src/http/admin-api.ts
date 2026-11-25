@@ -13,6 +13,7 @@ import { createPublicKey } from 'node:crypto'
 import { ForbiddenError, InvalidRequestError } from '../shared/errors.ts'
 import { parseJsonBody, readBody, writeJson } from './http-util.ts'
 import { INTEGRATION_PREFIX, INTEGRATION_STREAM_PATH, handleIntegrationDispatch } from './integration.ts'
+import { describeApiSurface } from './api-docs.ts'
 import { ADMIN_COOKIE_NAME } from '../biz/admin-auth.ts'
 import { CAPABILITY_ROUTE_RE, CAPABILITY_SLUG_RE } from '../biz/capability-store.ts'
 import type { BridgeRuntime } from '../shared/runtime.ts'
@@ -226,6 +227,10 @@ export async function handleAdminDispatch(
   // 运行区：任务 / 统计 / 会话消息（复用 ops 的 admin 分支，不新增 SQL）
   if (pathname === '/bizbridge/api/v1/admin/tasks') {
     writeJson(res, 200, handleTaskAction(runtime, body))
+    return
+  }
+  if (pathname === '/bizbridge/api/v1/admin/docs') {
+    writeJson(res, 200, { groups: describeApiSurface() })
     return
   }
   if (pathname === '/bizbridge/api/v1/admin/stats') {

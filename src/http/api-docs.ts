@@ -1,0 +1,143 @@
+/**
+ * 接入说明的数据源（P5.x R8）。
+ *
+ * 管理台「工具 → 接入说明」从这里渲染，而不是手写死 HTML：
+ * 分组固定为「平台 API / 能力接入 / 管理面」三类，路径与常量在此集中维护，
+ * 前端只负责展示，避免页面与后端路由各自漂移。
+ */
+
+export interface ApiDocRoute {
+  method: string
+  path: string
+  auth: string
+  note: string
+}
+
+export interface ApiDocSample {
+  title: string
+  body: string
+}
+
+export interface ApiDocGroup {
+  key: string
+  title: string
+  summary: string
+  routes: ApiDocRoute[]
+  samples?: ApiDocSample[]
+  notes?: string[]
+}
+
+const API_PREFIX = '/bizbridge/api/v1'
+const CAP_PREFIX = '/bizbridge/cap'
+const ADMIN_PREFIX = `${API_PREFIX}/admin`
+
+/** 三类接入说明：固定业务 API / 能力接入 / 管理面。 */
+export function describeApiSurface(): ApiDocGroup[] {
+  return [
+    {
+      key: 'platform',
+      title: '平台 API（固定）',
+      summary: '业务系统按客户端私钥签名调用，scope 决定可用的能力组。',
+      routes: [
+        { method: 'POST', path: `${API_PREFIX}/stream`, auth: 'RSA · stream', note: '流式响应（SSE），事件 start/chunk/reasoning/done/error' },
+        { method: 'POST', path: `${API_PREFIX}/callback`, auth: 'RSA · callback', note: '回调响应入队，立即返回 task_id' },
+        { method: 'POST', path: `${API_PREFIX}/tasks/list`, auth: 'RSA', note: '任务列表（限本客户端），可按状态/类型/时间筛选' },
+        { method: 'POST', path: `${API_PREFIX}/tasks/{id}`, auth: 'RSA', note: '任务详情（含入参、结果、附件）' },
+        { method: 'POST', path: `${API_PREFIX}/tasks/{id}/logs`, auth: 'RSA', note: '任务日志分页' },
+        { method: 'POST', path: `${API_PREFIX}/tasks/{id}/cancel`, auth: 'RSA', note: '取消任务（运行中会同时中断 agent）' },
+        { method: 'POST', path: `${API_PREFIX}/tasks/{id}/replay`, auth: 'RSA · callback', note: '重放回调任务' },
+        { method: 'POST', path: `${API_PREFIX}/tasks/{id}/redeliver`, auth: 'RSA · callback', note: '重新投递回调（不重跑模型）' },
+        { method: 'POST', path: `${API_PREFIX}/tasks/{id}/priority`, auth: 'RSA', note: '调整排队优先级（仅 queued）' },
+        { method: 'POST', path: `${API_PREFIX}/stats`, auth: 'RSA', note: '运行统计（任务量/成功率/队列/回调）' },
+        { method: 'POST', path: `${API_PREFIX}/models`, auth: 'RSA', note: '可用模型目录（provider 级失败如实上报）' },
+        { method: 'POST', path: `${API_PREFIX}/sessions/{id}/messages`, auth: 'RSA · admin', note: '会话消息投影' },
+        { method: 'POST', path: `${API_PREFIX}/callback-test/{id}`, auth: 'RSA', note: '回调追踪：测试接收器里该任务的投递记录' },
+        { method: 'POST', path: `${API_PREFIX}/sync`, auth: '同源免签', note: '模型配置同步（第一方工具入口，不接受参数）' },
+      ],
+      notes: [
+        '签名头：X-Client-Id / X-Timestamp / X-Nonce / X-Signature',
+        '签名串：METHOD + pathname + timestamp + nonce + SHA256(body)，RSA-SHA256 后 Base64',
+        '错误体统一为 {"error":{"code","message","details"}}，code 见各接口说明',
+      ],
+    },
+    {
+      key: 'capability',
+      title: '能力接入',
+      summary: '业务前端通过同域反代加载某个客户端能力，浏览器直连，不再内置任何私钥。',
+      routes: [
+        { method: 'GET', path: `${CAP_PREFIX}/{client}/{capability}/sdk.js?fp=sha256:...`, auth: '免签', note: '下发当前已发布制品（application/javascript），fp 必须与制品 sha256 一致' },
+        { method: 'POST', path: `${CAP_PREFIX}/{client}/{capability}/chat`, auth: '指纹 + 业务确认', note: 'BFF 入口：校验指纹 → 调业务系统 authorize → 渲染模板 → 直调流式链路' },
+      ],
+      samples: [
+        {
+          title: 'BFF 请求外层（bff/req/1）',
+          body: JSON.stringify(
+            {
+              version: 'bff/req/1',
+              sessionId: '业务侧会话 id',
+              bizId: '业务单据 id',
+              sdkFingerprint: 'sha256:与 sdk.js 一致的十六进制',
+              payload: { 任意业务数据: '原样交给能力制品' },
+              options: { provider: '可选', model: '可选', reasoningEffort: '可选' },
+            },
+            null,
+            2,
+          ),
+        },
+        {
+          title: '业务系统 authorize 回调（桥接系统 → 你的 authorize_url）',
+          body: JSON.stringify(
+            {
+              clientId: 'acme',
+              capability: { clientId: 'acme', slug: 'demo' },
+              sessionId: '业务侧会话 id',
+              bizId: '业务单据 id',
+              sdkFingerprint: 'sha256:...',
+              credentials: { 浏览器带来的凭证: '原样透传' },
+              payload: { 业务数据: '原样透传' },
+            },
+            null,
+            2,
+          ),
+        },
+        { title: 'authorize 放行响应', body: JSON.stringify({ ok: true }, null, 2) },
+      ],
+      notes: [
+        '指纹规则：^sha256:[0-9a-f]{64}$；与已发布制品不一致直接 403，不触达业务系统',
+        'authorize 超时 2 秒，网络错误 / 非 2xx / ok!==true 一律 fail closed（403）',
+        '同一会话复用同一条 agent 会话，会话名为 client:cap:slug:bizId，不会与业务 stream 串台',
+        '前端接入：<script src="/bizbridge/cap/acme/demo/sdk.js?fp=sha256:...">，同域反代，不开放跨域',
+      ],
+    },
+    {
+      key: 'admin',
+      title: '管理面',
+      summary: '仅本机/内网可达，cookie 会话认证；用于注册客户端与能力、上传制品、发布模板。',
+      routes: [
+        { method: 'POST', path: `${ADMIN_PREFIX}/session`, auth: '密码', note: '管理员登录，写入 HttpOnly cookie（DELETE 登出）' },
+        { method: 'POST', path: `${ADMIN_PREFIX}/clients`, auth: 'cookie', note: 'list / create / update / setStatus（publicKey 支持粘贴 PEM）' },
+        { method: 'POST', path: `${ADMIN_PREFIX}/capabilities`, auth: 'cookie', note: 'list / create / get / update / publish / disable' },
+        { method: 'POST', path: `${ADMIN_PREFIX}/capabilities/artifact`, auth: 'cookie', note: '上传制品（原始字节 + x-file-name，服务端算 sha256）' },
+        { method: 'POST', path: `${ADMIN_PREFIX}/capabilities/artifact/publish`, auth: 'cookie', note: 'publish / rollback（切换 current_version）' },
+        { method: 'POST', path: `${ADMIN_PREFIX}/capabilities/artifact/list`, auth: 'cookie', note: '某能力的制品版本列表' },
+        { method: 'POST', path: `${ADMIN_PREFIX}/capabilities/prompt`, auth: 'cookie', note: 'list / save / publish / resolve（提示词模板）' },
+        { method: 'POST', path: `${ADMIN_PREFIX}/audit`, auth: 'cookie', note: 'tail 审计（只追加，detail 已脱敏）' },
+        { method: 'POST', path: `${ADMIN_PREFIX}/quota`, auth: 'cookie', note: 'snapshot / list 用量' },
+        { method: 'POST', path: `${ADMIN_PREFIX}/tasks`, auth: 'cookie', note: '运行区：list / detail / logs / cancel / replay / redeliver / priority' },
+        { method: 'POST', path: `${ADMIN_PREFIX}/stats`, auth: 'cookie', note: '运行统计' },
+        { method: 'POST', path: `${ADMIN_PREFIX}/session-msgs`, auth: 'cookie', note: '按 task_id（推荐）或内部 session_id 查会话消息' },
+        { method: 'POST', path: `${ADMIN_PREFIX}/integration/stream`, auth: 'cookie', note: '接入测试：进程内代调用流式链路（SSE）' },
+        { method: 'POST', path: `${ADMIN_PREFIX}/integration/callback`, auth: 'cookie', note: '接入测试：代调用回调入队' },
+        { method: 'POST', path: `${ADMIN_PREFIX}/integration/callback-trace`, auth: 'cookie', note: '接入测试：回调追踪' },
+        { method: 'POST', path: `${ADMIN_PREFIX}/integration/models`, auth: 'cookie', note: '接入测试：模型目录' },
+        { method: 'POST', path: `${ADMIN_PREFIX}/integration/sync`, auth: 'cookie', note: '接入测试：模型配置同步' },
+        { method: 'GET', path: '/bizbridge/admin/', auth: 'cookie', note: '管理台页面（SPA，非 API）' },
+      ],
+      notes: [
+        '管理面全部 POST + JSON，动作由 body.action 区分',
+        'token 永不落库：管理员会话只存 sha256(token)，登录节流 5 次/5 分钟',
+        '接入测试的代调用身份只能模拟该 client 已登记的 scope，管理员身份不放宽业务权限',
+      ],
+    },
+  ]
+}

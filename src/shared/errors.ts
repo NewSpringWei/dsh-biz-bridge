@@ -24,6 +24,10 @@ export type BizErrorCode =
   | 'E_CAPABILITY_ROUTE_CONFLICT'
   | 'E_ARTIFACT_NOT_FOUND'
   | 'E_ARTIFACT_TOO_LARGE'
+  // P4 管理面错误码（S4）：登录/会话/节流。
+  | 'E_ADMIN_NOT_CONFIGURED'
+  | 'E_ADMIN_UNAUTHORIZED'
+  | 'E_ADMIN_LOCKED'
 
 /** 错误码 → HTTP 状态（§6.3.1）。 */
 export const ERROR_HTTP_STATUS: Record<BizErrorCode, number> = {
@@ -45,6 +49,9 @@ export const ERROR_HTTP_STATUS: Record<BizErrorCode, number> = {
   E_CAPABILITY_ROUTE_CONFLICT: 409,
   E_ARTIFACT_NOT_FOUND: 404,
   E_ARTIFACT_TOO_LARGE: 413,
+  E_ADMIN_NOT_CONFIGURED: 500,
+  E_ADMIN_UNAUTHORIZED: 401,
+  E_ADMIN_LOCKED: 429,
 }
 
 /** 桥接统一错误（业务侧抛出的全部错误都收敛为此类或其子类）。 */
@@ -221,5 +228,31 @@ export class ArtifactTooLargeError extends BizError {
   constructor(size: number, maxBytes: number) {
     super('E_ARTIFACT_TOO_LARGE', `artifact is ${size} bytes, limit is ${maxBytes} bytes`, { size, maxBytes })
     this.name = 'ArtifactTooLargeError'
+  }
+}
+
+// ── P4 管理面错误（S4）──────────────────────────────────────────────────────
+
+/** 未配置 `biz.adminPasswordHash`：密码登录不开放 → 500（部署配置问题，非调用方错误）。 */
+export class AdminNotConfiguredError extends BizError {
+  constructor() {
+    super('E_ADMIN_NOT_CONFIGURED', 'administrator password login is not configured (biz.adminPasswordHash is empty)')
+    this.name = 'AdminNotConfiguredError'
+  }
+}
+
+/** 未登录 / 会话过期 / 密码错误 → 401。 */
+export class AdminUnauthorizedError extends BizError {
+  constructor(message: string) {
+    super('E_ADMIN_UNAUTHORIZED', message)
+    this.name = 'AdminUnauthorizedError'
+  }
+}
+
+/** 登录失败节流中 → 429（带 retryAfterMs 提示）。 */
+export class AdminLockedError extends BizError {
+  constructor(retryAfterMs: number) {
+    super('E_ADMIN_LOCKED', 'too many failed administrator logins; try again later', { retryAfterMs })
+    this.name = 'AdminLockedError'
   }
 }

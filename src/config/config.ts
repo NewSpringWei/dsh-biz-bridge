@@ -128,6 +128,27 @@ export interface ResolvedConfig {
       sensitivePatterns: string[]
     }
   }
+  /**
+   * 业务能力平台（P4，exec-capability-core.md §7）。
+   *
+   * 只有"与根级服务相关"的项留在配置里（密码哈希、目录、上限、超时）；
+   * client / 能力 / 制品 / 模板 / 用量 / 审计一律落 SQLite（D1）。
+   */
+  biz: {
+    /** 制品落盘根；空 = `<runtime>/capabilities`（resolveRuntimeLayout 派生）。 */
+    capabilitiesDir: string
+    /** 单个 SDK 制品字节上限（默认 2 MiB）。 */
+    artifactMaxBytes: number
+    /** 业务系统阻断性 authorize 回调的超时（毫秒）。 */
+    authorizeTimeoutMs: number
+    /**
+     * 管理员密码哈希，格式 `scrypt$<salt_hex>$<hash_hex>`（D3）。
+     * 空 = 管理面只认 RSA 签名的 admin client，不开放密码登录。
+     */
+    adminPasswordHash: string
+    /** 管理面 session 有效期（毫秒，默认 8h）。 */
+    sessionTtlMs: number
+  }
 }
 
 /** 全部缺省值（设计 §8.3）。 */
@@ -167,10 +188,23 @@ export const DEFAULTS = {
       sensitivePatterns: ['.env*', '*.pem', '*.key', '*.p12', '*.pfx', '*.jks', '*.keystore', '*.shadow'],
     },
   },
+  biz: {
+    capabilitiesDir: '',
+    artifactMaxBytes: 2 * 1024 * 1024,
+    authorizeTimeoutMs: 2000,
+    adminPasswordHash: '',
+    sessionTtlMs: 8 * 60 * 60 * 1000,
+  },
 } as const
 
 /** 合法 scope 集合。 */
 export const ALL_SCOPES: readonly AuthScope[] = ['stream', 'callback', 'admin']
+
+/**
+ * 管理员密码哈希格式（D3）：`scrypt$<salt_hex>$<hash_hex>`。
+ * salt 16 字节（32 hex）、scrypt 输出 32 字节（64 hex），scrypt 参数沿用 Node 缺省。
+ */
+export const ADMIN_PASSWORD_HASH_RE = /^scrypt\$[0-9a-f]{32}\$[0-9a-f]{64}$/
 
 export type RawConfig = Partial<{
   runtime: Partial<ResolvedConfig['runtime']>
@@ -187,6 +221,7 @@ export type RawConfig = Partial<{
   attachments: Partial<Omit<ResolvedConfig['attachments'], 'outbound'> & {
     outbound: Partial<ResolvedConfig['attachments']['outbound']>
   } & { denyInternalHosts?: boolean; maxRedirects?: number }>
+  biz: Partial<ResolvedConfig['biz']>
 }>
 
 /** 由 runtime 根派生的磁盘布局（全部绝对路径）。 */
@@ -198,6 +233,8 @@ export interface RuntimeLayout {
   workspaceDir: string
   /** client 公钥表目录：clients.json + <clientId>.pem，运行期热重载（见 core/clients-store.ts）。 */
   clientsDir: string
+  /** SDK 制品落盘根（P4）：<runtime>/capabilities/<client>/<capability>/<version>/sdk.js。 */
+  capabilitiesDir: string
   /** SQLite 文件（位于 dataDir 下）。 */
   dbFile: string
 }
@@ -212,8 +249,9 @@ export function resolveRuntimeLayout(path: string): RuntimeLayout {
   const logsDir = join(root, 'logs')
   const workspaceDir = join(root, 'workspace')
   const clientsDir = join(root, 'clients')
+  const capabilitiesDir = join(root, 'capabilities')
   return {
-    root, dataDir, logsDir, workspaceDir, clientsDir, dbFile: join(dataDir, 'dsh-biz-bridge.db'),
+    root, dataDir, logsDir, workspaceDir, clientsDir, capabilitiesDir, dbFile: join(dataDir, 'dsh-biz-bridge.db'),
   }
 }
 
@@ -370,6 +408,29 @@ export function normalizeConfig(raw: RawConfig | undefined): ResolvedConfig {
     throw new Error('dsh-biz-bridge: config attachments.outbound.exclude must be an array of non-empty strings')
   }
 
+  const bizRaw = input.biz ?? {}
+  const capabilitiesDirRaw = bizRaw.capabilitiesDir ?? DEFAULTS.biz.capabilitiesDir
+  if (typeof capabilitiesDirRaw !== 'string') {
+    throw new Error('dsh-biz-bridge: config biz.capabilitiesDir must be a string (empty = <runtime>/capabilities)')
+  }
+  const biz = {
+    capabilitiesDir: capabilitiesDirRaw.trim() === ''
+      ? resolveRuntimeLayout(runtime.path).capabilitiesDir
+      : (isAbsolute(capabilitiesDirRaw) ? capabilitiesDirRaw : resolve(process.cwd(), capabilitiesDirRaw)),
+    artifactMaxBytes: bizRaw.artifactMaxBytes ?? DEFAULTS.biz.artifactMaxBytes,
+    authorizeTimeoutMs: bizRaw.authorizeTimeoutMs ?? DEFAULTS.biz.authorizeTimeoutMs,
+    adminPasswordHash: (bizRaw.adminPasswordHash ?? DEFAULTS.biz.adminPasswordHash).trim(),
+    sessionTtlMs: bizRaw.sessionTtlMs ?? DEFAULTS.biz.sessionTtlMs,
+  }
+  for (const key of ['artifactMaxBytes', 'authorizeTimeoutMs', 'sessionTtlMs'] as const) {
+    if (!Number.isSafeInteger(biz[key]) || biz[key] < 1) {
+      throw new Error(`dsh-biz-bridge: config biz.${key} must be a positive safe integer`)
+    }
+  }
+  if (biz.adminPasswordHash !== '' && !ADMIN_PASSWORD_HASH_RE.test(biz.adminPasswordHash)) {
+    throw new Error('dsh-biz-bridge: config biz.adminPasswordHash must be "scrypt$<salt_hex>$<hash_hex>" or empty')
+  }
+
   return {
     runtime,
     database,
@@ -379,5 +440,6 @@ export function normalizeConfig(raw: RawConfig | undefined): ResolvedConfig {
     models,
     security,
     attachments,
+    biz,
   }
 }

@@ -43,6 +43,17 @@ import type { TaskAttachmentRow } from '../shared/types.ts'
 import { validateSubmitInput } from '../core/submission.ts'
 import { handleStreamSubmit } from './stream.ts'
 import { nowIso } from '../core/db.ts'
+import {
+  ADMIN_ARTIFACT_PATH,
+  ADMIN_PREFIX,
+  ADMIN_SESSION_PATH,
+  adminCallerFromRequest,
+  handleAdminDispatch,
+  handleAdminJson,
+  handleAdminLogin,
+  handleAdminLogout,
+  handleArtifactUpload,
+} from './admin-api.ts'
 
 /** 解析 URL pathname。 */
 function pathnameOf(req: IncomingMessage): string {
@@ -175,6 +186,16 @@ export function createBridgeHandler(runtime: BridgeRuntime) {
         handleCallbackTestReceive(runtime, req.headers, body, res)
         return
       }
+      // 管理面会话端点（D5）：登录免签名（密码即凭据）、登出只认 cookie。
+      if (pathname === ADMIN_SESSION_PATH && req.method === 'POST') {
+        const rawBody = await readBody(req)
+        handleAdminLogin(runtime, req, parseJsonBody(rawBody), res)
+        return
+      }
+      if (pathname === ADMIN_SESSION_PATH && req.method === 'DELETE') {
+        handleAdminLogout(runtime, req, res)
+        return
+      }
       // 附件下载（GET + 签名）：签名串里的方法为 GET、请求体为空串哈希（§6.2.2/§6.4.6）
       if (req.method === 'GET' && pathname.startsWith(`${ATTACHMENT_GET_PREFIX}/`)) {
         const caller = runtime.verifier.verify(req.headers, 'GET', pathname, Buffer.alloc(0), runtime.nonceSeen)
@@ -191,14 +212,34 @@ export function createBridgeHandler(runtime: BridgeRuntime) {
         await handleAttachmentDownloadPost(runtime, caller, body, res)
         return
       }
+      // 管理面 cookie 会话（D5 入口认证二选一）：命中即免 RSA 进管理路由。
+      const adminSessionCaller = pathname.startsWith(ADMIN_PREFIX) ? adminCallerFromRequest(runtime, req) : null
+      if (adminSessionCaller !== null && req.method === 'POST') {
+        runtime.fileLogger.info('http', `<<< ${req.method} ${pathname} OK (admin session)`, { clientId: 'admin' })
+        if (pathname === ADMIN_ARTIFACT_PATH) {
+          await handleArtifactUpload(runtime, adminSessionCaller, req, pathname, res)
+        } else {
+          await handleAdminJson(runtime, adminSessionCaller, req, pathname, res)
+        }
+        return
+      }
       // 其余全部 POST + 签名
       if (req.method !== 'POST') {
         runtime.fileLogger.warn('http', `method not allowed: ${req.method}`, { pathname })
         writeJson(res, 404, { error: { code: 'NOT_FOUND', message: `route not found: ${req.method} ${pathname}`, details: {} } })
         return
       }
-      const rawBody = await readBody(req)
+      const isArtifactUpload = pathname === ADMIN_ARTIFACT_PATH
+      const rawBody = await readBody(
+        req,
+        isArtifactUpload ? runtime.config.biz.artifactMaxBytes + 1024 : undefined,
+      )
       const caller = runtime.verifier.verify(req.headers, 'POST', pathname, rawBody, runtime.nonceSeen)
+      if (isArtifactUpload) {
+        runtime.fileLogger.info('http', `<<< POST ${pathname} OK`, { clientId: caller.clientId, scope: caller.scope })
+        await handleArtifactUpload(runtime, caller, req, pathname, res, rawBody)
+        return
+      }
       const body = parseJsonBody(rawBody)
       runtime.fileLogger.info('http', `<<< ${req.method} ${pathname} OK`, { clientId: caller.clientId, scope: caller.scope })
       await dispatch(runtime, caller, pathname, body, res)
@@ -219,6 +260,10 @@ async function dispatch(
   res: ServerResponse,
 ): Promise<void> {
   const { db, fileLogger } = runtime
+  if (pathname.startsWith(ADMIN_PREFIX)) {
+    handleAdminDispatch(runtime, caller, pathname, body, res)
+    return
+  }
   if (pathname === '/bizbridge/api/v1/stream') {
     fileLogger.info('stream', `submit by ${caller.clientId}`, { sessionId: body.session_id, bizId: body.biz_id })
     await handleStreamSubmit(runtime, caller, body, res)

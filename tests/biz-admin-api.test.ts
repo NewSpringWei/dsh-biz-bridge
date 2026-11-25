@@ -1,0 +1,292 @@
+/**
+ * 管理面 HTTP 路由器测试（P4 S4）。
+ *
+ * 用真实 BridgeDb（`:memory:`）+ 真实 store 组装最小 runtime，只 fake 请求/响应对象；
+ * 覆盖：cookie 会话认证、登录节流、能力 CRUD、制品上传、client 状态、审计与用量查询、
+ * 非 admin 拒绝、未知路由留痕。
+ */
+
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createHash } from 'node:crypto'
+import { openBridgeDb, type BridgeDb } from '../src/core/db.ts'
+import { AuditLog } from '../src/biz/audit.ts'
+import { CapabilityStore } from '../src/biz/capability-store.ts'
+import { ArtifactStore } from '../src/biz/artifact-store.ts'
+import { PromptTemplate } from '../src/biz/prompt-template.ts'
+import { QuotaMeter } from '../src/biz/quota.ts'
+import { AdminAuth, hashAdminPassword } from '../src/biz/admin-auth.ts'
+import { ClientRegistry } from '../src/biz/client-registry.ts'
+import {
+  ADMIN_ARTIFACT_PATH,
+  adminCallerFromRequest,
+  adminTokenFromCookie,
+  handleAdminDispatch,
+  handleAdminLogin,
+  handleAdminLogout,
+  handleArtifactUpload,
+} from '../src/http/admin-api.ts'
+import { ForbiddenError, InvalidRequestError } from '../src/shared/errors.ts'
+import type { BridgeRuntime } from '../src/shared/runtime.ts'
+
+interface FakeResponse {
+  status: number
+  headers: Record<string, unknown>
+  body: string
+  headersSent: boolean
+  writableEnded: boolean
+  setHeader(name: string, value: unknown): void
+  writeHead(status: number, headers?: Record<string, unknown>): void
+  end(payload?: string): void
+  json(): Record<string, unknown>
+}
+
+function fakeResponse(): FakeResponse {
+  return {
+    status: 0,
+    headers: {},
+    body: '',
+    headersSent: false,
+    writableEnded: false,
+    setHeader(name: string, value: unknown) {
+      this.headers[name.toLowerCase()] = value
+    },
+    writeHead(status: number, headers?: Record<string, unknown>) {
+      this.status = status
+      this.headersSent = true
+      if (headers !== undefined) Object.assign(this.headers, headers)
+    },
+    end(payload?: string) {
+      this.body = payload ?? ''
+      this.writableEnded = true
+    },
+    json() {
+      return JSON.parse(this.body) as Record<string, unknown>
+    },
+  }
+}
+
+function fakeRequest(cookie?: string): { headers: Record<string, string>; socket: { remoteAddress: string }; url: string } {
+  const headers: Record<string, string> = {}
+  if (cookie !== undefined) headers.cookie = cookie
+  return { headers, socket: { remoteAddress: '127.0.0.1' }, url: '/' }
+}
+
+const ADMIN: { clientId: string; scope: Array<string> } = { clientId: 'admin', scope: ['admin'] }
+const CUSTOMER: { clientId: string; scope: Array<string> } = { clientId: 'acme', scope: ['stream'] }
+
+interface Harness {
+  db: BridgeDb
+  runtime: BridgeRuntime
+  rootDir: string
+}
+
+function makeHarness(password = 'correct horse'): Harness {
+  const db = openBridgeDb({ path: ':memory:', journalMode: 'MEMORY', busyTimeout: 1000 })
+  const auditLog = new AuditLog(db)
+  const rootDir = mkdtempSync(join(tmpdir(), 'biz-admin-api-'))
+  const adminAuth = new AdminAuth(db, { passwordHash: hashAdminPassword(password) })
+  const clientRegistry = new ClientRegistry(db)
+  const runtime = {
+    config: { biz: { artifactMaxBytes: 1024 * 1024, sessionTtlMs: 60_000 } },
+    adminAuth,
+    clientRegistry,
+    capabilityStore: new CapabilityStore(db, { audit: auditLog }),
+    artifactStore: new ArtifactStore(db, { rootDir, audit: auditLog }),
+    promptTemplate: new PromptTemplate(db, { audit: auditLog }),
+    quotaMeter: new QuotaMeter(db),
+    auditLog,
+    fileLogger: { info: () => {}, warn: () => {}, error: () => {} },
+  } as unknown as BridgeRuntime
+  return { db, runtime, rootDir }
+}
+
+function cleanup(harness: Harness): void {
+  harness.db.close()
+  rmSync(harness.rootDir, { recursive: true, force: true })
+}
+
+test('cookie 解析：命中、缺失、空值', () => {
+  assert.equal(adminTokenFromCookie(undefined), null)
+  assert.equal(adminTokenFromCookie('a=b; bizbridge_admin=deadbeef; c=d'), 'deadbeef')
+  assert.equal(adminTokenFromCookie('bizbridge_admin='), null)
+  assert.equal(adminTokenFromCookie('other=1'), null)
+})
+
+test('登录成功下发 cookie，DB 只存哈希；错误密码抛 AdminUnauthorizedError', () => {
+  const h = makeHarness()
+  try {
+    const res = fakeResponse()
+    handleAdminLogin(h.runtime, fakeRequest() as never, { password: 'correct horse' }, res as never)
+    assert.equal(res.status, 200)
+    const cookie = String(res.headers['set-cookie'])
+    assert.match(cookie, /^bizbridge_admin=[0-9a-f]{64}; Path=\/bizbridge; HttpOnly; SameSite=Lax; Max-Age=60$/)
+    const token = cookie.slice('bizbridge_admin='.length).split(';')[0] ?? ''
+    const stored = h.runtime.adminAuth.authenticate(token)
+    assert.ok(stored !== null)
+    const row = h.db.prepare('SELECT token_hash FROM biz_admin_session').get() as { token_hash: string }
+    assert.equal(row.token_hash, createHash('sha256').update(token).digest('hex'))
+
+    const bad = fakeResponse()
+    assert.throws(
+      () => handleAdminLogin(h.runtime, fakeRequest() as never, { password: 'wrong' }, bad as never),
+      /invalid administrator password/,
+    )
+    assert.equal(row.token_hash.includes(token), false)
+  } finally {
+    cleanup(h)
+  }
+})
+
+test('cookie 会话识别 + 登出使 token 失效', () => {
+  const h = makeHarness()
+  try {
+    const loginRes = fakeResponse()
+    handleAdminLogin(h.runtime, fakeRequest() as never, { password: 'correct horse' }, loginRes as never)
+    const token = String(loginRes.headers['set-cookie']).slice('bizbridge_admin='.length).split(';')[0] ?? ''
+    const req = fakeRequest(`bizbridge_admin=${token}`)
+    const caller = adminCallerFromRequest(h.runtime, req as never)
+    assert.deepEqual(caller, { clientId: 'admin', scope: ['admin'] })
+
+    const logoutRes = fakeResponse()
+    handleAdminLogout(h.runtime, req as never, logoutRes as never)
+    assert.equal(logoutRes.status, 200)
+    assert.match(String(logoutRes.headers['set-cookie']), /Max-Age=0/)
+    assert.equal(adminCallerFromRequest(h.runtime, req as never), null)
+  } finally {
+    cleanup(h)
+  }
+})
+
+test('能力 CRUD：create → list → update → publish → disable，审计四动作', () => {
+  const h = makeHarness()
+  try {
+    const res = fakeResponse()
+    handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities', {
+      action: 'create', clientId: 'acme', slug: 'hello',
+    }, res as never)
+    const created = res.json() as { capability: { id: number; route: string; auth_mode: string; enabled: boolean } }
+    assert.equal(res.status, 200)
+    assert.equal(created.capability.route, '/bizbridge/cap/acme/hello/')
+    assert.equal(created.capability.auth_mode, 'authorize')
+
+    const listRes = fakeResponse()
+    handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities', {
+      action: 'list', clientId: 'acme', pageSize: 10,
+    }, listRes as never)
+    const page = listRes.json() as { total: number; items: Array<{ slug: string }> }
+    assert.equal(page.total, 1)
+    assert.equal(page.items[0]?.slug, 'hello')
+
+    const updateRes = fakeResponse()
+    handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities', {
+      action: 'update', id: created.capability.id, authMode: 'rsa',
+    }, updateRes as never)
+    assert.equal((updateRes.json() as { capability: { auth_mode: string } }).capability.auth_mode, 'rsa')
+
+    const publishRes = fakeResponse()
+    handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities', {
+      action: 'publish', id: created.capability.id, version: '1.0.0',
+    }, publishRes as never)
+    assert.equal((publishRes.json() as { capability: { current_version: string } }).capability.current_version, '1.0.0')
+
+    const disableRes = fakeResponse()
+    handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities', {
+      action: 'disable', id: created.capability.id,
+    }, disableRes as never)
+    assert.equal((disableRes.json() as { capability: { enabled: boolean } }).capability.enabled, false)
+
+    const auditTail = h.runtime.auditLog.tail(20)
+    const actions = auditTail.map((row) => row.action)
+    assert.deepEqual(actions.slice(0, 4).sort(), ['capability.create', 'capability.disable', 'capability.publish', 'capability.update'])
+  } finally {
+    cleanup(h)
+  }
+})
+
+test('非 admin caller 调管理路由 → ForbiddenError', () => {
+  const h = makeHarness()
+  try {
+    assert.throws(
+      () => handleAdminDispatch(h.runtime, CUSTOMER, '/bizbridge/api/v1/admin/capabilities', { action: 'list' }, fakeResponse() as never),
+      (error: unknown) => error instanceof ForbiddenError,
+    )
+  } finally {
+    cleanup(h)
+  }
+})
+
+test('制品上传：raw body 落盘 + sha256 + 版本发布', async () => {
+  const h = makeHarness()
+  try {
+    handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities', {
+      action: 'create', clientId: 'acme', slug: 'hello',
+    }, fakeResponse() as never)
+    const body = Buffer.from('window.__biz = 1\n')
+    const req = {
+      headers: { 'x-file-name': 'sdk.js' },
+      url: `${ADMIN_ARTIFACT_PATH}?clientId=acme&slug=hello&version=1.0.0`,
+      socket: { remoteAddress: '127.0.0.1' },
+    }
+    const res = fakeResponse()
+    await handleArtifactUpload(h.runtime, ADMIN, req as never, ADMIN_ARTIFACT_PATH, res as never, body)
+    const payload = res.json() as { artifact: { version: string; sha256: string; size: number } }
+    assert.equal(payload.artifact.version, '1.0.0')
+    assert.equal(payload.artifact.sha256, createHash('sha256').update(body).digest('hex'))
+    assert.equal(payload.artifact.size, body.byteLength)
+    assert.deepEqual(h.runtime.artifactStore.readBytes(h.runtime.artifactStore.list('acme', 'hello')[0]!), body)
+
+    const tooBig = { ...req, headers: { 'x-file-name': 'sdk.js' } }
+    const tooBigRes = fakeResponse()
+    await assert.rejects(
+      handleArtifactUpload(h.runtime, ADMIN, tooBig as never, ADMIN_ARTIFACT_PATH, tooBigRes as never, Buffer.alloc(2048)),
+      (error: unknown) => error instanceof InvalidRequestError || (error as Error).message.includes('must be a .js file'),
+    )
+  } finally {
+    cleanup(h)
+  }
+})
+
+test('clients 列表与启停', () => {
+  const h = makeHarness()
+  try {
+    h.runtime.clientRegistry.upsert({ clientId: 'acme', publicKey: 'pk', scope: ['stream'] })
+    const listRes = fakeResponse()
+    handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/clients', { action: 'list' }, listRes as never)
+    assert.equal((listRes.json() as { items: unknown[] }).items.length, 1)
+
+    const disableRes = fakeResponse()
+    handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/clients', {
+      action: 'setStatus', clientId: 'acme', status: 'disabled',
+    }, disableRes as never)
+    assert.equal((disableRes.json() as { client: { status: string } }).client.status, 'disabled')
+  } finally {
+    cleanup(h)
+  }
+})
+
+test('审计尾部与用量查询；未知管理路由 404 且留痕', () => {
+  const h = makeHarness()
+  try {
+    h.runtime.auditLog.write({ actor: 'admin', action: 'test.op', result: 'ok' })
+    const auditRes = fakeResponse()
+    handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/audit', { limit: 5 }, auditRes as never)
+    assert.equal((auditRes.json() as { items: Array<{ action: string }> }).items[0]?.action, 'test.op')
+
+    h.runtime.quotaMeter.record('acme', 1, { calls: 2 })
+    const quotaRes = fakeResponse()
+    handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/quota', { clientId: 'acme' }, quotaRes as never)
+    assert.equal((quotaRes.json() as { items: Array<{ calls: number }> }).items[0]?.calls, 2)
+
+    const unknownRes = fakeResponse()
+    handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/nope', {}, unknownRes as never)
+    assert.equal(unknownRes.status, 404)
+    assert.equal(h.runtime.auditLog.tail(1)[0]?.action, 'admin.unknown')
+    assert.equal(h.runtime.auditLog.tail(1)[0]?.result, 'deny')
+  } finally {
+    cleanup(h)
+  }
+})

@@ -12,6 +12,13 @@ import type { AttachmentAdmissionPort, AttachmentFetcher } from '../core/attachm
 import type { UserMessageFactory } from './types.ts'
 import type { FileLogger } from '../core/logger.ts'
 import type { ModelSyncOutcome } from '../core/models-sync.ts'
+import type { AdminAuth } from '../biz/admin-auth.ts'
+import type { ClientRegistry } from '../biz/client-registry.ts'
+import type { CapabilityStore } from '../biz/capability-store.ts'
+import type { ArtifactStore } from '../biz/artifact-store.ts'
+import type { PromptTemplate } from '../biz/prompt-template.ts'
+import type { QuotaMeter } from '../biz/quota.ts'
+import type { AuditLog } from '../biz/audit.ts'
 
 /** 日志最小面（真实实现 ctx.logger）。 */
 export interface LoggerLike {
@@ -142,6 +149,20 @@ export interface BridgeRuntime {
    * 该端点拒绝外部写入——只有本插件的调度器投递回调时会带上它（见 F2 修复）。
    */
   callbackTestToken: string
+  /** 管理面会话（D3/D5）：密码哈希登录换 cookie。 */
+  adminAuth: AdminAuth
+  /** client 权威源（P4 S2）。 */
+  clientRegistry: ClientRegistry
+  /** 能力注册表（P4 S3）。 */
+  capabilityStore: CapabilityStore
+  /** SDK 制品存储（P4 S3）。 */
+  artifactStore: ArtifactStore
+  /** 提示词模板（P4 S3）。 */
+  promptTemplate: PromptTemplate
+  /** 用量计数（P4 S3）。 */
+  quotaMeter: QuotaMeter
+  /** 审计日志（P4 S3）。 */
+  auditLog: AuditLog
 }
 
 /** 认证产物（http 层验签后传入 handler）。 */

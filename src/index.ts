@@ -25,6 +25,12 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { NonceCache, SignatureVerifier } from './core/auth.ts'
 import { fingerprint, loadClients } from './core/clients-store.ts'
 import { ClientRegistry } from './biz/client-registry.ts'
+import { AdminAuth } from './biz/admin-auth.ts'
+import { AuditLog } from './biz/audit.ts'
+import { CapabilityStore } from './biz/capability-store.ts'
+import { ArtifactStore } from './biz/artifact-store.ts'
+import { PromptTemplate } from './biz/prompt-template.ts'
+import { QuotaMeter } from './biz/quota.ts'
 import { loadStaticFiles } from './http/admin-page.ts'
 import {
   clientWorkspaceDir, normalizeConfig, resolveRuntimeLayout, type RawConfig, type ResolvedConfig,
@@ -55,6 +61,7 @@ export interface Config {
   models?: RawConfig['models']
   security?: RawConfig['security']
   attachments?: RawConfig['attachments']
+  biz?: RawConfig['biz']
 }
 
 /** 配置 schema：缺省值与 config.ts DEFAULTS 保持一致（双源防漂移注释）。 */
@@ -138,6 +145,25 @@ export const Config: z<Config> = z.object({
       sensitivePatterns: ['.env*', '*.pem', '*.key', '*.p12', '*.pfx', '*.jks', '*.keystore', '*.shadow'],
     },
   }),
+  // 业务能力平台（P4）：只放"与根级服务相关"的项；client/能力/制品/模板/用量/审计落 SQLite（D1）
+  biz: z.object({
+    // SDK 制品落盘根；空 = <runtime>/capabilities（见 config.ts resolveRuntimeLayout）
+    capabilitiesDir: z.string().default(''),
+    // 单个 SDK 制品字节上限（默认 2 MiB）
+    artifactMaxBytes: z.natural().min(1).default(2 * 1024 * 1024),
+    // 业务系统阻断性 authorize 回调超时（毫秒）
+    authorizeTimeoutMs: z.natural().min(1).default(2000),
+    // 管理员密码哈希 scrypt$<salt_hex>$<hash_hex>；空 = 不开放密码登录（只认 RSA admin client）
+    adminPasswordHash: z.string().default(''),
+    // 管理面 session 有效期（毫秒，默认 8h）
+    sessionTtlMs: z.natural().min(1).default(8 * 60 * 60 * 1000),
+  }).default({
+    capabilitiesDir: '',
+    artifactMaxBytes: 2 * 1024 * 1024,
+    authorizeTimeoutMs: 2000,
+    adminPasswordHash: '',
+    sessionTtlMs: 8 * 60 * 60 * 1000,
+  }),
 })
 
 export const name = 'dsh-biz-bridge'
@@ -218,6 +244,31 @@ export function apply(ctx: Context, rawConfig: Config): void {
   }
   say(`clients: ${clientRegistry.count()} active from biz_client`)
   const verifier = new SignatureVerifier([], config.auth.timestampWindow, clientRegistry.asLookup())
+
+  // 4b. 业务平台存储件（P4 S3）与管理面会话（D3/D5）。
+  const auditLog = new AuditLog(db, { log: (message) => fileLogger.info('audit', message) })
+  mkdirSync(config.biz.capabilitiesDir, { recursive: true })
+  const capabilityStore = new CapabilityStore(db, {
+    audit: auditLog,
+    log: (message) => logger.info(`capability-store: ${message}`),
+  })
+  const artifactStore = new ArtifactStore(db, {
+    rootDir: config.biz.capabilitiesDir,
+    maxBytes: config.biz.artifactMaxBytes,
+    audit: auditLog,
+    log: (message) => logger.info(`artifact-store: ${message}`),
+  })
+  const promptTemplate = new PromptTemplate(db, {
+    audit: auditLog,
+    log: (message) => logger.info(`prompt-template: ${message}`),
+  })
+  const quotaMeter = new QuotaMeter(db)
+  const adminAuth = new AdminAuth(db, {
+    passwordHash: config.biz.adminPasswordHash,
+    sessionTtlMs: config.biz.sessionTtlMs,
+    log: (message) => fileLogger.info('admin', message),
+  })
+  say(`biz 平台就绪：capabilities=${config.biz.capabilitiesDir}；管理员登录${adminAuth.configured ? '已启用' : '未配置（biz.adminPasswordHash 为空）'}`)
   const nonceSeen = new NonceCache(config.auth.nonceCacheSize, config.auth.timestampWindow)
 
   // 5. 跨 profile 模型同步（models.syncFromProfile）：启动时必须检查一次。
@@ -268,6 +319,14 @@ export function apply(ctx: Context, rawConfig: Config): void {
     staticFiles: loadStaticFiles((message) => logger.info(message)),
     // 回调测试接收器的内部令牌：仅本进程调度器持有，用于拒绝任何外部写入（F2）。
     callbackTestToken: randomBytes(32).toString('hex'),
+    // 业务平台（P4）：管理面会话与能力/制品/模板/用量/审计存储。
+    adminAuth,
+    clientRegistry,
+    capabilityStore,
+    artifactStore,
+    promptTemplate,
+    quotaMeter,
+    auditLog,
   }
   // 5b. 附件服务探测（非强依赖）：缺失时只影响带附件的请求，纯文本路径照常。
   if (ctx.get('attachments') === undefined) {
@@ -497,6 +556,10 @@ function resolveModelSyncSource(ctx: Context, profileName: string): ModelSyncSou
     auth: {
       ...config.auth,
       clients: config.auth.clients.map(({ clientId, scope }) => ({ clientId, scope })),
+    },
+    biz: {
+      ...config.biz,
+      adminPasswordHash: config.biz.adminPasswordHash === '' ? '' : '[redacted]',
     },
   }
 }

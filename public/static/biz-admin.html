@@ -110,7 +110,29 @@
         </thead>
         <tbody></tbody>
       </table>
-      <p class="muted">发布前先上传该版本的制品（下一步开放上传）；发布只改 <code>current_version</code> 与启用态。</p>
+      <section class="subcard" id="cap-artifacts" hidden>
+        <div class="toolbar">
+          <h3 id="cap-artifacts-title">制品</h3>
+          <span class="spacer"></span>
+          <button id="cap-artifacts-close" class="btn ghost tiny" type="button">收起</button>
+        </div>
+        <form id="artifact-form" class="form">
+          <div class="grid-2">
+            <label>版本<input id="artifact-version" required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,63}" placeholder="1.0.0" /></label>
+            <label>SDK 文件（单个 .js，≤ 2 MiB）<input id="artifact-file" type="file" accept=".js,text/javascript" required /></label>
+          </div>
+          <div class="actions">
+            <button class="btn" type="submit">上传</button>
+            <span class="muted small">sha256 由服务端计算；上传即落盘但未发布。</span>
+          </div>
+        </form>
+        <table class="grid" id="artifact-table">
+          <thead>
+            <tr><th>版本</th><th>sha256</th><th>大小</th><th>上传人</th><th>时间</th><th>状态</th><th>操作</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </section>
     </section>
 
     <section class="card" data-panel="audit" hidden>

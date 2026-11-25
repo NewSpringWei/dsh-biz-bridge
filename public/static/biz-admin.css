@@ -262,3 +262,15 @@ table.grid td.small { font-size: 12px; color: var(--muted); }
 input.version { width: 76px; font-family: var(--mono); }
 
 .btn.tiny { padding: 3px 8px; font-size: 12px; }
+
+.subcard {
+  margin-top: 18px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel-2);
+}
+
+.subcard h3 { margin: 0; font-size: 14px; }
+
+.small { font-size: 12px; }

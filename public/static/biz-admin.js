@@ -322,6 +322,12 @@ async function loadCapabilities() {
     const version = el('input', { class: 'version', placeholder: '版本', 'data-role': 'version' })
     const actions = el('div', { class: 'row-actions' }, [
       el('button', {
+        class: 'btn tiny ghost',
+        type: 'button',
+        text: '制品',
+        onclick: () => openArtifacts(capability),
+      }),
+      el('button', {
         class: 'btn tiny',
         type: 'button',
         text: '发布',
@@ -405,6 +411,147 @@ async function disableCapability(capability) {
   }
 }
 
+/* ---------------------------------- 制品 ----------------------------------- */
+
+let currentCapability = null
+
+function openArtifacts(capability) {
+  currentCapability = capability
+  const panel = formNode('cap-artifacts')
+  if (panel === null) return
+  panel.hidden = false
+  setText('cap-artifacts-title', `制品 · ${capability.client_id}/${capability.slug}`)
+  formNode('artifact-form').reset()
+  loadArtifacts().catch(failToast)
+  panel.scrollIntoView({ block: 'nearest' })
+}
+
+async function loadArtifacts() {
+  if (currentCapability === null) return
+  const payload = await api('/capabilities/artifact/list', {
+    clientId: currentCapability.client_id,
+    slug: currentCapability.slug,
+  })
+  const items = Array.isArray(payload?.items) ? payload.items : []
+  const tbody = document.querySelector('#artifact-table tbody')
+  if (tbody === null) return
+  clear(tbody)
+  if (items.length === 0) {
+    tbody.append(el('tr', {}, [el('td', { class: 'muted', colspan: '7', text: '还没有上传制品' })]))
+    return
+  }
+  for (const artifact of items) {
+    const actions = el('div', { class: 'row-actions' }, [
+      el('button', {
+        class: 'btn tiny',
+        type: 'button',
+        text: '发布',
+        onclick: () => publishArtifact(artifact),
+      }),
+    ])
+    if (!artifact.published) {
+      actions.append(
+        el('button', {
+          class: 'btn tiny ghost',
+          type: 'button',
+          text: '回滚到此版本',
+          onclick: () => rollbackArtifact(artifact),
+        }),
+      )
+    }
+    tbody.append(
+      el('tr', {}, [
+        cell(artifact.version, 'mono'),
+        cell(artifact.sha256.slice(0, 16), 'mono small'),
+        cell(formatBytes(artifact.size)),
+        cell(artifact.uploaded_by === null ? '—' : artifact.uploaded_by),
+        cell(artifact.uploaded_at),
+        cell(artifact.published ? '已发布' : '未发布', artifact.published ? 'ok' : 'muted'),
+        el('td', {}, [actions]),
+      ]),
+    )
+  }
+}
+
+function formatBytes(size) {
+  if (size < 1024) return `${size} B`
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KiB`
+  return `${(size / 1024 / 1024).toFixed(2)} MiB`
+}
+
+async function uploadArtifact(event) {
+  event.preventDefault()
+  if (currentCapability === null) return
+  const version = formValue('artifact-version')
+  const input = formNode('artifact-file')
+  const file = input !== null && input.files !== null && input.files.length > 0 ? input.files[0] : null
+  if (file === null) {
+    showToast('请选择要上传的 .js 文件', true)
+    return
+  }
+  const query = new URLSearchParams({
+    clientId: currentCapability.client_id,
+    slug: currentCapability.slug,
+    version,
+  })
+  const response = await fetch(`${ADMIN_API}/capabilities/artifact?${query.toString()}`, {
+    method: 'POST',
+    headers: { 'x-file-name': file.name },
+    credentials: 'same-origin',
+    body: file,
+  })
+  const payload = await response.json().catch(() => null)
+  if (!response.ok) {
+    const code = payload?.error?.code ?? `HTTP_${response.status}`
+    throw new Error(`${code}：${payload?.error?.message ?? '上传失败'}`)
+  }
+  showToast(`已上传 ${version}（sha256 ${String(payload?.artifact?.sha256 ?? '').slice(0, 12)}…）`)
+  formNode('artifact-form').reset()
+  await loadArtifacts()
+  await loadCapabilities()
+}
+
+async function publishArtifact(artifact) {
+  try {
+    await api('/capabilities/artifact/publish', {
+      action: 'publish',
+      capabilityId: artifact.capability_id,
+      version: artifact.version,
+    })
+    showToast(`已发布 ${artifact.version}`)
+    await loadArtifacts()
+    await loadCapabilities()
+  } catch (cause) {
+    failToast(cause)
+  }
+}
+
+async function rollbackArtifact(artifact) {
+  if (!window.confirm(`确认回滚到 ${artifact.version}？`)) return
+  try {
+    await api('/capabilities/artifact/publish', {
+      action: 'rollback',
+      capabilityId: artifact.capability_id,
+      version: artifact.version,
+    })
+    showToast(`已回滚到 ${artifact.version}`)
+    await loadArtifacts()
+    await loadCapabilities()
+  } catch (cause) {
+    failToast(cause)
+  }
+}
+
+function bindArtifacts() {
+  formNode('cap-artifacts-close')?.addEventListener('click', () => {
+    formNode('cap-artifacts').hidden = true
+    currentCapability = null
+  })
+  formNode('artifact-form')?.addEventListener('submit', (event) => {
+    uploadArtifact(event).catch(failToast)
+  })
+}
+
 /* ---------------------------------- 控制台 ---------------------------------- */
 
 async function loadCapabilitiesTab() {
@@ -481,6 +628,7 @@ function bindConsole() {
 
   bindClients()
   bindCapabilities()
+  bindArtifacts()
   setActiveTab('overview')
 }
 

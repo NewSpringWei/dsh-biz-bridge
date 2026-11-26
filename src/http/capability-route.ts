@@ -136,11 +136,14 @@ function credentialHeaders(headers: IncomingMessage['headers']): Record<string, 
 /** 组装直调 stream 的提交体（复用 `validateSubmitInput` 的既有外形）。 */
 export function buildBffStreamBody(
   target: CapabilityTarget,
-  request: { sessionId: string; bizId: string },
+  request: { sessionId: string; bizId: string; options?: Record<string, unknown> },
   renderedPrompt: string,
 ): Record<string, unknown> {
+  // 会话命名：能力路由的会话与业务 stream 隔离（同名 bizId 不撞车）。
+  // 注意 assertWireId 只允许 [A-Za-z0-9_-]，不能用冒号；超长按 128 截断。
+  const sessionId = `cap-${target.slug}-${request.bizId}`
   return {
-    session_id: `${target.slug}:${request.bizId}`,
+    session_id: sessionId.length > 128 ? sessionId.slice(0, 128) : sessionId,
     biz_id: request.bizId,
     prompt: renderedPrompt,
     params: {
@@ -150,8 +153,20 @@ export function buildBffStreamBody(
         bizId: request.bizId,
         sessionId: request.sessionId,
       },
+      // agent 覆盖字段（V1 封闭清单）：浏览器可按需指定模型，没指定时沿用池的默认
+      ...pickAgentParams(request.options),
     },
   }
+}
+
+/** 只放行 AgentOptions 的四个字段，其余 options 不下传（防止污染 params）。 */
+function pickAgentParams(options: Record<string, unknown> | undefined): Record<string, unknown> {
+  if (options === undefined) return {}
+  const out: Record<string, unknown> = {}
+  for (const key of ['provider', 'model', 'reasoningEffort', 'maxTokens'] as const) {
+    if (options[key] !== undefined) out[key] = options[key]
+  }
+  return out
 }
 
 /** POST chat：BFF 直调 stream。 */

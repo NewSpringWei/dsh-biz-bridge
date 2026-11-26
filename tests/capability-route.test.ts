@@ -233,10 +233,15 @@ test('BFF：未发布模板 → InvalidRequestError；authMode 不是 authorize 
 
 test('buildBffStreamBody：会话隔离命名与 capability 标记', () => {
   const body = buildBffStreamBody({ clientId: 'acme', slug: 'hello', action: 'chat' }, { sessionId: 'biz-s', bizId: 'B-1' }, 'hi')
-  assert.equal(body.session_id, 'hello:B-1')
+  assert.equal(body.session_id, 'cap-hello-B-1')
+  // 必须满足 stream 提交的线上 id 规则（曾经写成 `slug:bizId`，被 validateSubmit 拒掉）
+  assert.match(String(body.session_id), /^[A-Za-z0-9_-]{1,128}$/)
   assert.equal(body.biz_id, 'B-1')
   assert.equal(body.prompt, 'hi')
   assert.deepEqual((body.params as { capability: unknown }).capability, {
     clientId: 'acme', slug: 'hello', bizId: 'B-1', sessionId: 'biz-s',
   })
+
+  const long = buildBffStreamBody({ clientId: 'acme', slug: 'hello', action: 'chat' }, { sessionId: 's', bizId: 'x'.repeat(120) }, 'hi')
+  assert.ok(String(long.session_id).length <= 128, 'session_id 超长要截断')
 })

@@ -206,6 +206,10 @@ export async function handleCapabilityChat(
     payload: request.payload,
     options: request.options,
   })
+  // systemPolicy 与 userTemplate 一起构成模型指令：两者都来自能力的发布模板。
+  // 只渲染 userTemplate 会把系统侧约束丢掉，模型就会回「审计建议」而不是回填 JSON。
+  const composedPrompt =
+    prompt.system_policy.trim() === '' ? rendered : `${prompt.system_policy.trim()}\n\n${rendered}`
 
   // 4. 直调 stream（方案 A）：会话命名隔离，任务照常进 tasks。
   runtime.quotaMeter.record(target.clientId, capability.id, { calls: 1 })
@@ -216,7 +220,7 @@ export async function handleCapabilityChat(
   await handleStreamSubmit(
     runtime,
     { clientId: target.clientId, scope: ['stream'] },
-    buildBffStreamBody(target, request, rendered),
+    buildBffStreamBody(target, request, composedPrompt),
     res,
   )
 }

@@ -16,6 +16,21 @@ sdk/
 └── README.md
 ```
 
+## 分支队列（一次一条）
+
+主干是「点按钮 -> 流式出字」，之后按这条队列逐步加。**已落地**：主干 v0（`1.0.x`）、**B1 回填钩子**（`0.2.0`，`getContext` / `applyResult`）。
+
+| 编号 | 内容 | 状态 |
+|---|---|---|
+| B1 | 回填钩子：`getContext` 取上下文、`applyResult` 回填、返回 false 阻断、异常隔离 | 已落地（form-mate v0.2.0，真机 9/9） |
+| B2 | 面板：消息流、输入框、停止 | 待做 |
+| B3 | 中止 + 超时 + 重试 | 待做 |
+| B4 | 错误细分与文案 | 待做 |
+| B5 | 主题 / 进度 / 无障碍 | 待做 |
+| B6 | SPA 重扫 + 多实例 | 待做 |
+| B7 | `.d.ts` + 制品模板 + 示例页 | 待做 |
+| B8 | debug 与脱敏 | 待做 |
+
 ## 三条原则
 
 1. **SDK 可有可无**。能力可以只提供 RSA 接口（服务端调 `/api/v1/callback`），不需要浏览器端代码。
@@ -42,5 +57,15 @@ sdk/
 1. `node sdk/capabilities/<slug>/build.mjs`
 2. 管理台「配置 → 能力」选中该能力 →「制品 / 模板」→ 上传 `dist/sdk.js`，版本如 `1.0.0`
 3. 发布该版本 → 页面引用 `/bizbridge/cap/<client>/<slug>/sdk.js?fp=sha256:<发布后的 sha256>`
+
+## 回填能力（B1）
+
+内核接受 `hooks: { getContext?, applyResult? }`，业务侧通过全局 `window.__bbFormMateHooks` 或 `setHooks()` 注册：
+
+- `getContext()` 在组包前调用，返回值作为 `payload`（显式 `send({ payload })` 时以显式值为准）；抛错则**不发请求**，报 `E_HOOK_FAILED`
+- `applyResult(text, { taskId })` 在 `done` 前调用，返回值决定面板提示：`false` -> 「未应用到页面」、字符串或 `{note}` -> 该文案、其它 -> 「已应用到页面」；抛错只提示失败，**本次仍算成功**
+- 面板下方灰条显示这条 note；`done` 事件载荷带 `applied`（`{ ok, note }`）
+
+契约细节见 `capabilities/form-mate/README.md` 的「回填：两个钩子」一节。
 
 指纹不一致会 403（`E_SDK_FINGERPRINT_MISMATCH`），发布新版本后页面需刷新。

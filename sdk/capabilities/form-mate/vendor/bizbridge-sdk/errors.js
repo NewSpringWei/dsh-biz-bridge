@@ -22,6 +22,7 @@ const MESSAGES = Object.freeze({
   E_AUTH_MODE_MISMATCH: '该能力的认证方式不是浏览器确认，无法从页面调用',
   E_STREAM_ABORTED: '请求已取消',
   E_STREAM_INCOMPLETE: '流式响应未正常结束',
+  E_HOOK_FAILED: '业务页面的 getContext 抛错，本次未发送',
   E_DESTROYED: '实例已销毁',
 })
 

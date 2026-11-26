@@ -29,6 +29,13 @@ const STYLE = `
   box-shadow: 0 4px 14px rgba(0,0,0,0.12);
 }
 .btn:hover { border-color: rgba(0,0,0,0.24); }
+.note {
+  max-width: 360px; padding: 6px 10px; border-radius: 8px;
+  background: rgba(240,242,245,0.96); color: #57606a;
+  font-size: 12px; line-height: 1.5; display: none;
+  border: 1px solid rgba(0,0,0,0.08);
+}
+.note.show { display: block; }
 .btn[data-busy="1"] { opacity: 0.6; cursor: default; }
 `
 
@@ -47,6 +54,9 @@ export function mount(options) {
   const panel = document.createElement('div')
   panel.className = 'panel'
 
+  const note = document.createElement('div')
+  note.className = 'note'
+
   const button = document.createElement('button')
   button.className = 'btn'
   button.type = 'button'
@@ -54,6 +64,7 @@ export function mount(options) {
   button.addEventListener('click', () => onClick())
 
   wrap.appendChild(panel)
+  wrap.appendChild(note)
   wrap.appendChild(button)
   root.appendChild(style)
   root.appendChild(wrap)
@@ -77,9 +88,20 @@ export function mount(options) {
       panel.textContent = message
       panel.scrollTop = panel.scrollHeight
     },
+    /** 面板下方的浅色提示（如「已回填 4 个字段」），不覆盖正文本 */
+    showNote(text) {
+      note.textContent = text
+      note.classList.add('show')
+    },
+    clearNote() {
+      note.classList.remove('show')
+      note.textContent = ''
+    },
     clear() {
       panel.classList.remove('err')
       panel.textContent = ''
+      note.classList.remove('show')
+      note.textContent = ''
     },
     open() {
       panel.classList.add('open')

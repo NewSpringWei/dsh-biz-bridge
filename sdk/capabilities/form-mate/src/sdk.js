@@ -4,15 +4,29 @@
  * 这个文件属于「form-mate」这个能力，里面的 vendor/bizbridge-sdk 是本能力自己的一份副本，
  * 改它不会影响其它能力。用法见同目录 README。
  *
- * 引入即挂接：
+ * 引入即挂接（最小用法，只看输出不回填）：
  *   <script src="https://<桥接地址>/bizbridge/cap/<client>/form-mate/sdk.js?fp=sha256:..."
  *           data-biz-id="BIZ-123"></script>
+ *
+ * 需要回填时提供两个钩子（B1）：
+ *   window.__bbFormMateHooks = {
+ *     getContext: () => ({ fields: { ... } }),   // 发送前现抓页面状态，作为 payload
+ *     applyResult: (text, { taskId }) => ({ note: '已回填 4 个字段' }), // 收尾后回填
+ *   }
+ * 也可以在 SDK 之后调用 window.__bb_formMate.setHooks({ ... })。
  */
 
 import { create, currentScriptSrc, parseScriptSrc } from '../vendor/bizbridge-sdk/index.js'
 
 const GLOBAL_NAME = '__bb_formMate'
+const HOOKS_NAME = '__bbFormMateHooks'
 const TRIGGER_TEXT = '填表助手'
+
+/** 页面在 SDK 之前声明的全局钩子（可选）。 */
+function readGlobalHooks() {
+  const value = window[HOOKS_NAME]
+  return value && typeof value === 'object' ? value : undefined
+}
 
 /** 业务在 script 标签上可以给的初始值。 */
 function readScriptData(script) {
@@ -41,21 +55,28 @@ function bootstrap() {
   const instance = create({
     ...parsed,
     ...readScriptData(script),
+    hooks: readGlobalHooks(),
     labels: { trigger: TRIGGER_TEXT },
     autoMount: true,
   })
 
   const api = {
-    version: '0.1.0',
+    version: '0.2.0',
     slug: parsed.slug,
     client: parsed.client,
     instance,
     create(options = {}) {
       return create({
         ...parsed,
+        hooks: options.hooks ?? readGlobalHooks(),
         ...options,
         labels: { trigger: TRIGGER_TEXT, ...(options.labels ?? {}) },
       })
+    },
+    /** 便捷入口：给默认实例换钩子（页面脚本晚于 SDK 加载时用） */
+    setHooks(hooks) {
+      api.instance.setHooks(hooks)
+      return api.instance
     },
     get default() {
       return instance

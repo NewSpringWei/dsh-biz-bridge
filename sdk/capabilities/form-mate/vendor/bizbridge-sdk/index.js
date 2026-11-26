@@ -52,7 +52,8 @@ export function currentScriptSrc() {
  * @param {{
  *   origin: string, client: string, slug: string, fingerprint: string,
  *   bizId?: string, payload?: unknown, sessionId?: string,
- *   container?: Element, labels?: { trigger?: string }, autoMount?: boolean
+ *   container?: Element, labels?: { trigger?: string }, autoMount?: boolean,
+ *   hooks?: { getContext?: Function, applyResult?: Function }
  * }} options
  */
 export function create(options) {
@@ -68,6 +69,7 @@ export function create(options) {
 
   /** @type {Map<string, Set<Function>>} */
   const handlers = new Map()
+  let hooks = options.hooks && typeof options.hooks === 'object' ? options.hooks : {}
   let bizId = options.bizId
   let payload = options.payload
   let sessionId = options.sessionId
@@ -133,9 +135,23 @@ export function create(options) {
       return { ok: false, error: error.toJSON() }
     }
 
+    // B1：发送前让业务页面现抓上下文；显式 send({ payload }) 优先于钩子
+    let effectivePayload = payload
+    if (input.payload === undefined && typeof hooks.getContext === 'function') {
+      try {
+        const context = hooks.getContext()
+        if (context !== undefined) effectivePayload = context
+      } catch (error) {
+        const failed = new SdkError('E_HOOK_FAILED', { detail: String(error?.message ?? error) })
+        ui?.showError(failed.message)
+        emit('error', failed.toJSON())
+        return { ok: false, error: failed.toJSON() }
+      }
+    }
+
     let body
     try {
-      body = buildBody({ sessionId: ensureSessionId(), bizId, sdkFingerprint: fingerprint, payload, options: agentOptions })
+      body = buildBody({ sessionId: ensureSessionId(), bizId, sdkFingerprint: fingerprint, payload: effectivePayload, options: agentOptions })
     } catch (error) {
       const normalized = error instanceof SdkError ? error : new SdkError('E_BAD_PAYLOAD')
       emit('error', normalized.toJSON())
@@ -177,8 +193,9 @@ export function create(options) {
           }
         },
       })
-      emit('done', { text, taskId })
-      return { ok: true, text, taskId }
+      const applied = applyHooks(text, taskId)
+      emit('done', { text, taskId, applied })
+      return { ok: true, text, taskId, applied }
     } catch (error) {
       const normalized =
         error instanceof SdkError
@@ -191,6 +208,32 @@ export function create(options) {
       controller = null
       state = 'idle'
       ui?.setState(state)
+    }
+  }
+
+  /**
+   * B1：收尾后把正文交给业务页面回填。异常隔离——回填失败只提示，不改本次结果。
+   * 返回值约定：false = 未应用；string = 提示文案；{ note } = 提示文案；其它 = 已应用。
+   */
+  function applyHooks(text, taskId) {
+    if (typeof hooks.applyResult !== 'function') return undefined
+    try {
+      const result = hooks.applyResult(text, { taskId })
+      const note =
+        typeof result === 'string'
+          ? result
+          : result === false
+            ? '未应用到页面'
+            : result && typeof result === 'object' && typeof result.note === 'string'
+              ? result.note
+              : '已应用到页面'
+      ui?.showNote(note)
+      return { ok: result !== false, note }
+    } catch (error) {
+      const message = `应用到页面失败：${error?.message ?? error}`
+      ui?.showNote(message)
+      emit('applyError', { message: String(error?.message ?? error) })
+      return { ok: false, note: message }
     }
   }
 
@@ -220,6 +263,14 @@ export function create(options) {
     off,
     destroy,
     mount: mountUi,
+    /** 运行期替换钩子（页面脚本晚于 SDK 加载时可用） */
+    setHooks(next) {
+      hooks = next && typeof next === 'object' ? next : {}
+      return instance
+    },
+    get hooks() {
+      return hooks
+    },
     get state() {
       return state
     },

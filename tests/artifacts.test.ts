@@ -84,13 +84,22 @@ test('artifacts: 相对路径与遍历上限常量', async () => {
   assert.ok(SNAPSHOT_MAX_ENTRIES >= 1000)
 })
 
-test('artifacts: 符号链接不进入快照（产物必须是工作区内真实文件）', async () => {
+test('artifacts: 符号链接不进入快照（产物必须是工作区内真实文件）', async (t) => {
   await withTempDir(async (dir) => {
     const outside = await mkdtemp(join(tmpdir(), 'bizbridge-out-'))
     try {
       await writeFile(join(outside, 'secret.txt'), 'secret')
       await mkdir(join(dir, 'out'), { recursive: true })
-      await symlink(join(outside, 'secret.txt'), join(dir, 'out/link.txt'))
+      try {
+        await symlink(join(outside, 'secret.txt'), join(dir, 'out/link.txt'))
+      } catch (error) {
+        // Windows 上创建符号链接需要开发者模式或管理员权限，无权限时跳过而不是失败
+        if ((error as NodeJS.ErrnoException).code === 'EPERM') {
+          t.skip('当前环境不允许创建符号链接（Windows 需要开发者模式或管理员权限）')
+          return
+        }
+        throw error
+      }
       const snapshot = await snapshotWorkspace(dir, [])
       assert.deepEqual([...snapshot.keys()], [])
     } finally {

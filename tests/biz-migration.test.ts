@@ -16,12 +16,14 @@ import { BridgeDb } from '../src/core/db.ts'
 import { BIZ_SCHEMA_VERSION, BIZ_MIGRATIONS, runBizMigrations, type MigratableDb } from '../src/biz/schema.ts'
 import { BizError } from '../src/shared/errors.ts'
 
-/** §2.2 的 7 张表。 */
+/** 全部 `biz_*` 表（v3 起新增 grant 与 capability_version，测试要跟着 schema 演进）。 */
 const BIZ_TABLES = [
   'biz_admin_session',
   'biz_artifact',
   'biz_audit',
   'biz_capability',
+  'biz_capability_grant',
+  'biz_capability_version',
   'biz_client',
   'biz_prompt',
   'biz_usage_daily',
@@ -36,7 +38,8 @@ function withTempDir(run: (path: string) => void): void {
   try {
     run(join(dir, 'bridge.db'))
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    // Windows 上偶发句柄未释放导致 EPERM，重试几次再放弃。
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 }
 
@@ -60,7 +63,7 @@ function readUserVersion(path: string): number {
   }
 }
 
-test('新库：建出 7 张 biz_* 表并把 user_version 写成 BIZ_SCHEMA_VERSION', () => {
+test('新库：建出全部 biz_* 表并把 user_version 写成 BIZ_SCHEMA_VERSION', () => {
   withTempDir((path) => {
     open(path).close()
     const names = readNames(path, "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")

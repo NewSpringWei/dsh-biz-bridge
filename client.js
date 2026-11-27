@@ -668,9 +668,9 @@ window.__ModuleLoader__.load({
         h('section', { style: style.card },
           h('div', { style: style.cardHead },
             h('div', { style: style.cardTitle }, t('logTitle')),
-            h('div', { style: style.cardActions },
-              h(Button, { variant: 'outline', size: 'sm', disabled: opening, onClick: openFolder },
-                opening ? t('actionOpening') : t('actionOpenLogs')))),
+            // 打开日志文件夹按钮暂时屏蔽：宿主里的 explorer 调用在部分环境不生效。
+            // openFolder、失败弹窗与相关文案都保留，恢复时把下面的 null 换回 Button 即可。
+            null),
           h('div', { style: style.cardBody },
             logDir !== ''
               ? h('div', { style: style.hint }, `${t('logDirLabel')}：${logDir}`)

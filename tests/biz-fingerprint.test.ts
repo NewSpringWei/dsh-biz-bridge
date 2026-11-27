@@ -85,6 +85,7 @@ function makeHarness(): Harness {
     capabilityStore,
     artifactStore,
     promptTemplate,
+    clientRegistry: { get: () => null },
     authorizer,
     quotaMeter: { record: () => undefined },
     fileLogger: { info: () => {}, warn: () => {}, error: () => {} },

@@ -73,6 +73,8 @@ window.__ModuleLoader__.load({
         actionStarting: '启动中…',
         actionStopping: '停止中…',
         actionInstances: '实例记录',
+        actionOpenTest: '打开测试页',
+        openTestHint: '服务运行中才能打开测试页。',
         runtimeTitle: '运行态',
         runtimePid: 'PID',
         runtimePort: '端口',
@@ -171,6 +173,8 @@ window.__ModuleLoader__.load({
         actionStarting: 'Starting…',
         actionStopping: 'Stopping…',
         actionInstances: 'Instance log',
+        actionOpenTest: 'Open test page',
+        openTestHint: 'Start the service before opening the test page.',
         runtimeTitle: 'Runtime',
         runtimePid: 'PID',
         runtimePort: 'Port',
@@ -520,6 +524,9 @@ window.__ModuleLoader__.load({
             onClick: () => { onAction(action) },
           }, busy === action ? pendingLabel : label)
         })
+      const runtimeOrigin = runtime !== null && typeof runtime.origin === 'string' && runtime.origin !== ''
+        ? runtime.origin
+        : null
       const hosting = status?.hosting
       return h('section', { style: style.card },
         h('div', { style: style.cardHead },
@@ -531,6 +538,17 @@ window.__ModuleLoader__.load({
               ? h(Button, { variant: 'outline', size: 'sm', onClick: onInstances }, t('actionInstances'))
               : null,
             actionButtons,
+            h(Button, {
+              key: 'open-test',
+              variant: 'outline',
+              size: 'sm',
+              disabled: runtimeOrigin === null,
+              title: runtimeOrigin === null ? t('openTestHint') : runtimeOrigin,
+              onClick: () => {
+                if (runtimeOrigin === null) return
+                window.open(new URL('/bizbridge/static/client.html', runtimeOrigin).href, '_blank', 'noopener')
+              },
+            }, t('actionOpenTest')),
             h(Button, { variant: 'outline', size: 'sm', onClick: onRefresh, disabled: facts.phase === 'loading' },
               facts.phase === 'loading' ? t('refreshing') : t('refresh')))),
         h('div', { style: style.cardBody },

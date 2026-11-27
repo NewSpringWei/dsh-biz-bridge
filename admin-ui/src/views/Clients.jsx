@@ -306,7 +306,7 @@ export default function Clients() {
             <Checkbox.Group options={SCOPE_OPTIONS} />
           </Form.Item>
           <Form.Item
-            label="浏览器确认地址（authorize_url）"
+            label="业务系统确认地址（authorize_url）"
             name="authorizeUrl"
             extra="authMode=authorize 的能力会在每轮调用前回调该地址"
           >

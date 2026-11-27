@@ -74,7 +74,9 @@ window.__ModuleLoader__.load({
         actionStopping: '停止中…',
         actionInstances: '实例记录',
         actionOpenTest: '打开测试页',
-        openTestHint: '服务运行中才能打开测试页。',
+        openTestHint: '服务运行且健康时才能打开测试页。',
+        actionOpenAdmin: '打开管理台',
+        openAdminHint: '服务运行且健康时才能打开管理台。',
         runtimeTitle: '运行态',
         runtimePid: 'PID',
         runtimePort: '端口',
@@ -174,7 +176,9 @@ window.__ModuleLoader__.load({
         actionStopping: 'Stopping…',
         actionInstances: 'Instance log',
         actionOpenTest: 'Open test page',
-        openTestHint: 'Start the service before opening the test page.',
+        openTestHint: 'Start the service and wait for a healthy probe before opening the test page.',
+        actionOpenAdmin: 'Open admin console',
+        openAdminHint: 'Start the service and wait for a healthy probe before opening the admin console.',
         runtimeTitle: 'Runtime',
         runtimePid: 'PID',
         runtimePort: 'Port',
@@ -293,6 +297,7 @@ window.__ModuleLoader__.load({
       factKey: { flex: 'none', fontSize: 13, lineHeight: '20px', color: 'var(--dsw-alias-label-secondary, rgba(128,128,128,0.85))' },
       factValue: { minWidth: 0, margin: 0, fontSize: 13, lineHeight: '20px', textAlign: 'end', overflowWrap: 'anywhere' },
       portRow: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '2px 0' },
+      portActions: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', paddingTop: 2 },
       portControls: { display: 'flex', alignItems: 'center', gap: 8, flex: 'none' },
       // 端口编辑区：与状态卡的运行态行用一条分隔线隔开，避免「输入框」混在事实列表里。
       portBlock: { display: 'flex', flexDirection: 'column', gap: 6, borderTop: BORDER, paddingTop: 8, marginTop: 2 },
@@ -527,6 +532,8 @@ window.__ModuleLoader__.load({
       const runtimeOrigin = runtime !== null && typeof runtime.origin === 'string' && runtime.origin !== ''
         ? runtime.origin
         : null
+      // 测试页与管理台都挂在桥接端口上：只有服务确实在运行且健康探针通过时才可打开。
+      const serviceReady = runtime !== null && runtime.healthy === true && runtimeOrigin !== null
       const hosting = status?.hosting
       return h('section', { style: style.card },
         h('div', { style: style.cardHead },
@@ -538,17 +545,6 @@ window.__ModuleLoader__.load({
               ? h(Button, { variant: 'outline', size: 'sm', onClick: onInstances }, t('actionInstances'))
               : null,
             actionButtons,
-            h(Button, {
-              key: 'open-test',
-              variant: 'outline',
-              size: 'sm',
-              disabled: runtimeOrigin === null,
-              title: runtimeOrigin === null ? t('openTestHint') : runtimeOrigin,
-              onClick: () => {
-                if (runtimeOrigin === null) return
-                window.open(new URL('/bizbridge/static/client.html', runtimeOrigin).href, '_blank', 'noopener')
-              },
-            }, t('actionOpenTest')),
             h(Button, { variant: 'outline', size: 'sm', onClick: onRefresh, disabled: facts.phase === 'loading' },
               facts.phase === 'loading' ? t('refreshing') : t('refresh')))),
         h('div', { style: style.cardBody },
@@ -581,6 +577,29 @@ window.__ModuleLoader__.load({
                       onClick: submitPort,
                     }, saving ? t('actionSaving') : t('actionSaveConfig')))
                 : h('span', { style: style.factValue }, port === null ? '—' : String(port))),
+            h('div', { style: style.portActions },
+              h(Button, {
+                key: 'open-test',
+                variant: 'outline',
+                size: 'sm',
+                disabled: !serviceReady,
+                title: serviceReady ? runtimeOrigin : t('openTestHint'),
+                onClick: () => {
+                  if (!serviceReady) return
+                  window.open(new URL('/bizbridge/static/client.html', runtimeOrigin).href, '_blank', 'noopener')
+                },
+              }, t('actionOpenTest')),
+              h(Button, {
+                key: 'open-admin',
+                variant: 'outline',
+                size: 'sm',
+                disabled: !serviceReady,
+                title: serviceReady ? runtimeOrigin : t('openAdminHint'),
+                onClick: () => {
+                  if (!serviceReady) return
+                  window.open(new URL('/bizbridge/admin', runtimeOrigin).href, '_blank', 'noopener')
+                },
+              }, t('actionOpenAdmin'))),
             h('div', { style: style.hint }, editable ? t('configPortHint') : t('configPortLocked')),
             portSaved ? h('div', { style: style.hint }, t('configSaveOk')) : null,
             portProblem !== '' ? h('div', { style: style.hintDanger }, portProblem) : null)),

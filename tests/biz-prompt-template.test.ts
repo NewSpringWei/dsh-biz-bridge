@@ -144,6 +144,39 @@ test('systemText：systemPolicy 与 skill 段落拼接', () => {
   }
 })
 
+test('update：覆盖已有版本内容并刷新 updated_at；版本不存在 → 400', () => {
+  const { db, prompts, capabilityId } = open()
+  try {
+    const saved = prompts.save(capabilityId, { ...BASE, version: '1.0.0', userTemplate: 'old' })
+    const updated = prompts.update(capabilityId, '1.0.0', { systemPolicy: '硬约束', userTemplate: 'new {{name}}' })
+    assert.equal(updated.id, saved.id)
+    assert.equal(updated.user_template, 'new {{name}}')
+    assert.equal(updated.system_policy, '硬约束')
+    assert.ok(typeof updated.updated_at === 'string' && updated.updated_at !== '')
+    assert.throws(() => prompts.update(capabilityId, '9.9.9', { ...BASE }), InvalidRequestError)
+    assert.throws(() => prompts.update(999, '1.0.0', { ...BASE }), CapabilityNotFoundError)
+  } finally {
+    db.close()
+  }
+})
+
+test('activate/resolveActive：操作者选择的版本单独生效', () => {
+  const { db, prompts, capabilityId } = open()
+  try {
+    prompts.save(capabilityId, { ...BASE, version: '1.0.0', userTemplate: 'v1' })
+    prompts.save(capabilityId, { ...BASE, version: '1.0.1', userTemplate: 'v2' })
+    assert.equal(prompts.resolveActive(capabilityId), null)
+    prompts.activate(capabilityId, '1.0.1')
+    assert.equal(prompts.resolveActive(capabilityId)?.version, '1.0.1')
+    assert.equal(prompts.resolveActive(capabilityId)?.user_template, 'v2')
+    prompts.activate(capabilityId, '1.0.0')
+    assert.equal(prompts.resolveActive(capabilityId)?.user_template, 'v1')
+    assert.throws(() => prompts.activate(capabilityId, '9.9.9'), InvalidRequestError)
+  } finally {
+    db.close()
+  }
+})
+
 test('findVersion：按版本取回；不存在为 null', () => {
   const { db, prompts, capabilityId } = open()
   try {

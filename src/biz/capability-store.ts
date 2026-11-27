@@ -55,6 +55,8 @@ export interface CapabilityVersionRow {
   note: string | null
   created_by: string | null
   created_at: string
+  /** 最近一次设为生效或编辑的时间；旧数据回退 created_at。 */
+  updated_at: string
 }
 
 export interface CreateCapabilityInput {
@@ -181,6 +183,7 @@ function mapVersionRow(row: Record<string, unknown>): CapabilityVersionRow {
     note: optional(row.note),
     created_by: optional(row.created_by),
     created_at: String(row.created_at),
+    updated_at: optional(row.updated_at) || String(row.created_at),
   }
 }
 
@@ -342,10 +345,10 @@ export class CapabilityStore {
       this.db
         .prepare(
           `INSERT INTO biz_capability_version
-             (capability_id, version, artifact_version, prompt_version, note, created_by, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+             (capability_id, version, artifact_version, prompt_version, note, created_by, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         )
-        .run(input.capabilityId, version, artifactVersion, promptVersion, input.note ?? null, input.createdBy ?? null, now)
+        .run(input.capabilityId, version, artifactVersion, promptVersion, input.note ?? null, input.createdBy ?? null, now, now)
       this.db
         .prepare(
           'UPDATE biz_capability SET current_version = ?, version_updated_at = ?, enabled = 1, updated_at = ? WHERE id = ?',
@@ -378,6 +381,58 @@ export class CapabilityStore {
       action: 'capability.publish',
       target: capability.slug,
       detail: { id: input.capabilityId, version, artifactVersion, promptVersion },
+      result: 'ok',
+    })
+    return saved
+  }
+
+  /**
+   * 把某个历史版本重新设为生效版本：更新 current_version，并把该版本引用的
+   * 制品/提示词版本写为生效指针（该版本未引用制品/模板时保留原指针）。
+   */
+  activateVersion(capabilityId: number, version: string, context: MutationContext = {}): CapabilityVersionRow {
+    const capability = this.byId(capabilityId)
+    if (capability === null) {
+      throw new CapabilityNotFoundError(`capability ${capabilityId} does not exist`, { id: capabilityId })
+    }
+    const target = this.findVersion(capabilityId, version)
+    if (target === null) {
+      throw new InvalidRequestError(`version "${version}" does not exist for capability "${capability.slug}"`)
+    }
+    const now = this.now()
+    this.db.exec('BEGIN')
+    try {
+      this.db
+        .prepare('UPDATE biz_capability SET current_version = ?, version_updated_at = ?, enabled = 1, updated_at = ? WHERE id = ?')
+        .run(version, now, now, capabilityId)
+      if (target.artifact_version !== null) {
+        this.db
+          .prepare('UPDATE biz_capability SET active_artifact_version = ? WHERE id = ?')
+          .run(target.artifact_version, capabilityId)
+      }
+      if (target.prompt_version !== null) {
+        this.db
+          .prepare('UPDATE biz_capability SET active_prompt_version = ? WHERE id = ?')
+          .run(target.prompt_version, capabilityId)
+      }
+      this.db.prepare('UPDATE biz_capability_version SET updated_at = ? WHERE id = ?').run(now, target.id)
+      this.db.exec('COMMIT')
+    } catch (error) {
+      try {
+        this.db.exec('ROLLBACK')
+      } catch {
+        // 回滚失败不掩盖原始错误。
+      }
+      throw error
+    }
+    const saved = this.findVersion(capabilityId, version)
+    if (saved === null) throw new Error('capability version vanished after activate')
+    this.log(`capability activated: ${capability.slug} @ ${version}`)
+    this.audit?.write({
+      actor: context.actor ?? 'admin',
+      action: 'capability.activate',
+      target: capability.slug,
+      detail: { id: capabilityId, version, artifactVersion: target.artifact_version, promptVersion: target.prompt_version },
       result: 'ok',
     })
     return saved

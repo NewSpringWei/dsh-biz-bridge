@@ -208,3 +208,25 @@ test('审计：create/update/publish/disable 各落一条 ok，target 用 slug',
     db.close()
   }
 })
+
+test('activateVersion：切换 current_version，同步生效指针并强制启用', () => {
+  const { db, store } = open()
+  try {
+    const row = store.create({ slug: 'chat' })
+    store.publishVersion({ capabilityId: row.id, version: '1.0.0', artifactVersion: '1.0.0', promptVersion: '1.0.0' })
+    store.publishVersion({ capabilityId: row.id, version: '1.1.0', artifactVersion: '1.1.0', promptVersion: '1.1.0' })
+    store.disable(row.id)
+    const activated = store.activateVersion(row.id, '1.0.0')
+    assert.equal(activated.version, '1.0.0')
+    assert.ok(typeof activated.updated_at === 'string' && activated.updated_at !== '')
+    const after = store.byId(row.id)
+    assert.equal(after?.current_version, '1.0.0')
+    assert.equal(after?.active_artifact_version, '1.0.0')
+    assert.equal(after?.active_prompt_version, '1.0.0')
+    assert.equal(after?.enabled, true)
+    assert.throws(() => store.activateVersion(row.id, '9.9.9'), InvalidRequestError)
+    assert.throws(() => store.activateVersion(999, '1.0.0'), CapabilityNotFoundError)
+  } finally {
+    db.close()
+  }
+})

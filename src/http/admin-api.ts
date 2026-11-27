@@ -347,6 +347,18 @@ export async function handleAdminDispatch(
       writeJson(res, 200, { version: record, capability: runtime.capabilityStore.byId(id) })
       return
     }
+    if (action === 'activate') {
+      const id = int(body, 'id')
+      const version = str(body, 'version')
+      runtime.capabilityStore.activateVersion(id, version, { actor })
+      writeJson(res, 200, {
+        capability: runtime.capabilityStore.byId(id),
+        versions: runtime.capabilityStore.versions(id),
+        activeArtifact: runtime.artifactStore.resolveActive(id),
+        activePrompt: runtime.promptTemplate.resolveActive(id),
+      })
+      return
+    }
     if (action === 'versions') {
       const capabilityId = int(body, 'capabilityId')
       writeJson(res, 200, {

@@ -29,6 +29,8 @@ export interface PromptRow {
   published: boolean
   created_by: string | null
   created_at: string
+  /** 最近一次编辑时间；旧数据回退 created_at。 */
+  updated_at: string
 }
 
 export interface SavePromptInput {
@@ -67,6 +69,7 @@ function mapRow(row: Record<string, unknown>): PromptRow {
     published: Number(row.published) !== 0,
     created_by: row.created_by === null || row.created_by === undefined ? null : String(row.created_by),
     created_at: String(row.created_at),
+    updated_at: optional(row.updated_at) || String(row.created_at),
   }
 }
 
@@ -112,8 +115,8 @@ export class PromptTemplate {
     const row = this.db
       .prepare(
         `INSERT INTO biz_prompt
-           (capability_id, version, system_policy, user_template, description, when_to_use, examples, output_contract, published, created_by, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+           (capability_id, version, system_policy, user_template, description, when_to_use, examples, output_contract, published, created_by, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
       )
       .run(
         capabilityId,
@@ -125,6 +128,7 @@ export class PromptTemplate {
         input.examples ?? '',
         input.outputContract ?? '',
         input.createdBy ?? null,
+        this.now(),
         this.now(),
       )
     const saved = this.findVersion(capabilityId, version)
@@ -142,6 +146,9 @@ export class PromptTemplate {
 
   /** 覆盖已有版本内容（不新增版本、不改发布态）。 */
   update(capabilityId: number, version: string, input: Omit<SavePromptInput, 'version'>, actor = 'admin'): PromptRow {
+    if (this.findCapability(capabilityId) === null) {
+      throw new CapabilityNotFoundError(`capability ${capabilityId} does not exist`)
+    }
     const target = this.findVersion(capabilityId, version)
     if (target === null) {
       throw new InvalidRequestError(`prompt version "${version}" does not exist for capability ${capabilityId}`)
@@ -149,7 +156,7 @@ export class PromptTemplate {
     this.db
       .prepare(
         `UPDATE biz_prompt
-            SET system_policy = ?, user_template = ?, description = ?, when_to_use = ?, examples = ?, output_contract = ?
+            SET system_policy = ?, user_template = ?, description = ?, when_to_use = ?, examples = ?, output_contract = ?, updated_at = ?
           WHERE id = ?`,
       )
       .run(
@@ -159,6 +166,7 @@ export class PromptTemplate {
         input.whenToUse ?? '',
         input.examples ?? '',
         input.outputContract ?? '',
+        this.now(),
         target.id,
       )
     const saved = this.findVersion(capabilityId, version)
@@ -208,6 +216,9 @@ export class PromptTemplate {
 
   /** 由操作者手动选择生效版本（写 biz_capability.active_prompt_version）。 */
   activate(capabilityId: number, version: string, actor = 'admin'): PromptRow {
+    if (this.findCapability(capabilityId) === null) {
+      throw new CapabilityNotFoundError(`capability ${capabilityId} does not exist`)
+    }
     const target = this.findVersion(capabilityId, version)
     if (target === null) {
       throw new InvalidRequestError(`prompt version "${version}" does not exist for capability ${capabilityId}`)

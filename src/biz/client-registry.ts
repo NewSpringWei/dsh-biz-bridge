@@ -22,6 +22,12 @@ export interface ClientRow {
   public_key: string
   scope: AuthScope[]
   display_name: string
+  /** 管理台锁定的模型 provider；空串表示未锁定（沿用请求 options 或池默认）。 */
+  model_provider: string
+  /** 管理台锁定的模型 id；与 model_provider 成对出现。 */
+  model_name: string
+  /** 管理台锁定的推理等级；空串表示跟随模型默认。 */
+  reasoning_effort: string
   /** 业务系统的阻断式确认地址；空表示该 client 的能力不走 browser 模式。 */
   authorize_url: string | null
   status: 'active' | 'disabled'
@@ -38,6 +44,10 @@ export interface UpsertClientInput {
   displayName?: string
   authorizeUrl?: string | null
   note?: string | null
+  /** 模型锁定：modelProvider 与 modelName 必须成对；缺省表示保留旧值（新建则为空）。 */
+  modelProvider?: string
+  modelName?: string
+  reasoningEffort?: string
 }
 
 /** 种子导入结果。 */
@@ -63,6 +73,9 @@ function mapRow(row: Record<string, unknown>): ClientRow {
     public_key: String(row.public_key),
     scope: parsed,
     display_name: String(row.display_name ?? ''),
+    model_provider: String(row.model_provider ?? ''),
+    model_name: String(row.model_name ?? ''),
+    reasoning_effort: String(row.reasoning_effort ?? ''),
     authorize_url: row.authorize_url === null || row.authorize_url === undefined ? null : String(row.authorize_url),
     status: String(row.status) === 'disabled' ? 'disabled' : 'active',
     note: row.note === null || row.note === undefined ? null : String(row.note),
@@ -141,11 +154,20 @@ export class ClientRegistry {
     }
     const now = nowIso()
     const existing = this.get(input.clientId)
+    const modelProvider = input.modelProvider ?? existing?.model_provider ?? ''
+    const modelName = input.modelName ?? existing?.model_name ?? ''
+    const reasoningEffort = input.reasoningEffort ?? existing?.reasoning_effort ?? ''
+    if ((modelProvider === '') !== (modelName === '')) {
+      throw new InvalidRequestError('modelProvider and modelName must be provided together')
+    }
+    if (reasoningEffort !== '' && modelProvider === '') {
+      throw new InvalidRequestError('reasoningEffort requires modelProvider and modelName')
+    }
     if (existing === null) {
       this.db
         .prepare(
-          `INSERT INTO biz_client (client_id, public_key, scope, display_name, authorize_url, status, note, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?)`,
+          `INSERT INTO biz_client (client_id, public_key, scope, display_name, authorize_url, status, note, model_provider, model_name, reasoning_effort, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           input.clientId,
@@ -154,6 +176,9 @@ export class ClientRegistry {
           input.displayName ?? '',
           input.authorizeUrl ?? null,
           input.note ?? null,
+          modelProvider,
+          modelName,
+          reasoningEffort,
           now,
           now,
         )
@@ -162,7 +187,8 @@ export class ClientRegistry {
       this.db
         .prepare(
           `UPDATE biz_client
-              SET public_key = ?, scope = ?, display_name = ?, authorize_url = ?, note = ?, updated_at = ?
+              SET public_key = ?, scope = ?, display_name = ?, authorize_url = ?, note = ?,
+                  model_provider = ?, model_name = ?, reasoning_effort = ?, updated_at = ?
             WHERE client_id = ?`,
         )
         .run(
@@ -171,6 +197,9 @@ export class ClientRegistry {
           input.displayName ?? existing.display_name,
           input.authorizeUrl === undefined ? existing.authorize_url : input.authorizeUrl,
           input.note === undefined ? existing.note : input.note,
+          modelProvider,
+          modelName,
+          reasoningEffort,
           now,
           input.clientId,
         )

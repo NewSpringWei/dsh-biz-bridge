@@ -191,3 +191,42 @@ test('parseScope：非法 JSON/非数组/未知 scope 都降级为空或过滤�
   assert.deepEqual(parseScope('{"a":1}'), [])
   assert.deepEqual(parseScope(null), [])
 })
+
+test('模型锁定：provider/model 成对落库，缺一半或只给推理等级都拒绝', () => {
+  const { db, registry } = open()
+  try {
+    registry.upsert({
+      clientId: 'locked',
+      publicKey: KEY_A,
+      scope: ['stream'],
+      modelProvider: 'deepseek-official',
+      modelName: 'deepseek-flash',
+      reasoningEffort: 'high',
+    })
+    const row = registry.get('locked')
+    assert.equal(row?.model_provider, 'deepseek-official')
+    assert.equal(row?.model_name, 'deepseek-flash')
+    assert.equal(row?.reasoning_effort, 'high')
+
+    // 老调用方（配置导入/历史 patch）不带模型字段时，保留既有锁定。
+    registry.upsert({ clientId: 'locked', publicKey: KEY_B, scope: ['stream'] })
+    assert.equal(registry.get('locked')?.model_name, 'deepseek-flash')
+    assert.equal(registry.get('locked')?.public_key, KEY_B)
+
+    assert.throws(
+      () => registry.upsert({ clientId: 'half', publicKey: KEY_A, scope: [], modelProvider: 'p' }),
+      InvalidRequestError,
+    )
+    assert.throws(
+      () => registry.upsert({ clientId: 'half', publicKey: KEY_A, scope: [], modelName: 'm' }),
+      InvalidRequestError,
+    )
+    assert.throws(
+      () => registry.upsert({ clientId: 'half', publicKey: KEY_A, scope: [], reasoningEffort: 'high' }),
+      InvalidRequestError,
+    )
+    assert.equal(registry.get('half'), null)
+  } finally {
+    db.close()
+  }
+})

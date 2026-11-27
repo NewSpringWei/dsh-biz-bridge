@@ -20,6 +20,7 @@ import { ClientRegistry } from '../src/biz/client-registry.ts'
 import { Authorizer } from '../src/biz/authorize.ts'
 import {
   buildBffStreamBody,
+  clientModelLock,
   handleCapabilityChat,
   handleCapabilitySdk,
   parseCapabilityPath,
@@ -244,4 +245,41 @@ test('buildBffStreamBody：会话隔离命名与 capability 标记', () => {
 
   const long = buildBffStreamBody({ clientId: 'acme', slug: 'hello', action: 'chat' }, { sessionId: 's', bizId: 'x'.repeat(120) }, 'hi')
   assert.ok(String(long.session_id).length <= 128, 'session_id 超长要截断')
+})
+
+test('buildBffStreamBody：client 锁定的模型覆盖请求 options，未锁定字段照旧', () => {
+  const locked = buildBffStreamBody(
+    { clientId: 'acme', slug: 'hello', action: 'chat' },
+    {
+      sessionId: 'biz-s',
+      bizId: 'B-2',
+      options: { provider: 'browser-p', model: 'browser-m', reasoningEffort: 'low', maxTokens: 900 },
+    },
+    'hi',
+    { provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: 'high' },
+  )
+  const params = locked.params as Record<string, unknown>
+  assert.equal(params.provider, 'deepseek-official')
+  assert.equal(params.model, 'deepseek-flash')
+  assert.equal(params.reasoningEffort, 'high')
+  assert.equal(params.maxTokens, 900)
+
+  const partial = buildBffStreamBody(
+    { clientId: 'acme', slug: 'hello', action: 'chat' },
+    { sessionId: 's', bizId: 'B-3', options: { provider: 'browser-p', model: 'browser-m' } },
+    'hi',
+    { model: 'deepseek-flash' },
+  )
+  const partialParams = partial.params as Record<string, unknown>
+  assert.equal(partialParams.provider, 'browser-p')
+  assert.equal(partialParams.model, 'deepseek-flash')
+})
+
+test('clientModelLock：空串字段不参与锁定，全空返回 undefined', () => {
+  assert.equal(clientModelLock(null), undefined)
+  assert.equal(clientModelLock({ model_provider: '', model_name: '', reasoning_effort: '' }), undefined)
+  assert.deepEqual(
+    clientModelLock({ model_provider: 'deepseek-official', model_name: 'deepseek-flash', reasoning_effort: '' }),
+    { provider: 'deepseek-official', model: 'deepseek-flash' },
+  )
 })

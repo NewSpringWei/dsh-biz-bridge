@@ -133,11 +133,31 @@ function credentialHeaders(headers: IncomingMessage['headers']): Record<string, 
   return credentials
 }
 
+/** 管理台在 client 上锁定的模型字段；缺省字段表示不覆盖请求 options。 */
+export interface ClientModelLock {
+  provider?: string
+  model?: string
+  reasoningEffort?: string
+}
+
+/** 把 client 行的模型锁定转成 stream params 覆盖项；未锁定返回 undefined。 */
+export function clientModelLock(
+  client: { model_provider?: string; model_name?: string; reasoning_effort?: string } | null,
+): ClientModelLock | undefined {
+  if (client === null) return undefined
+  const lock: ClientModelLock = {}
+  if ((client.model_provider ?? '') !== '') lock.provider = client.model_provider
+  if ((client.model_name ?? '') !== '') lock.model = client.model_name
+  if ((client.reasoning_effort ?? '') !== '') lock.reasoningEffort = client.reasoning_effort
+  return Object.keys(lock).length === 0 ? undefined : lock
+}
+
 /** 组装直调 stream 的提交体（复用 `validateSubmitInput` 的既有外形）。 */
 export function buildBffStreamBody(
   target: CapabilityTarget,
   request: { sessionId: string; bizId: string; options?: Record<string, unknown> },
   renderedPrompt: string,
+  lockedModel?: ClientModelLock,
 ): Record<string, unknown> {
   // 会话命名：能力路由的会话与业务 stream 隔离（同名 bizId 不撞车）。
   // 注意 assertWireId 只允许 [A-Za-z0-9_-]，不能用冒号；超长按 128 截断。
@@ -153,8 +173,10 @@ export function buildBffStreamBody(
         bizId: request.bizId,
         sessionId: request.sessionId,
       },
-      // agent 覆盖字段（V1 封闭清单）：浏览器可按需指定模型，没指定时沿用池的默认
+      // agent 覆盖字段（V1 封闭清单）：浏览器可按需指定模型，没指定时沿用池的默认。
+      // 管理台锁定的模型字段放最后，覆盖浏览器传入的 provider/model/reasoningEffort。
       ...pickAgentParams(request.options),
+      ...(lockedModel ?? {}),
     },
   }
 }
@@ -183,6 +205,9 @@ export async function handleCapabilityChat(
 
   // 1. 指纹先于 authorize（§4.5）：不通过绝不触碰业务后端与 agent。
   assertFingerprintMatches(artifact, request.sdkFingerprint)
+
+  // 管理台在 client 层锁定的模型：即使浏览器传了 options，也以这里的配置为准。
+  const lockedModel = clientModelLock(runtime.clientRegistry.get(target.clientId))
 
   // 2. 阻断性确认（D2-e）：凭证与业务数据原样交给业务系统判定。
   await runtime.authorizer.authorize({
@@ -220,7 +245,7 @@ export async function handleCapabilityChat(
   await handleStreamSubmit(
     runtime,
     { clientId: target.clientId, scope: ['stream'] },
-    buildBffStreamBody(target, request, composedPrompt),
+    buildBffStreamBody(target, request, composedPrompt, lockedModel),
     res,
   )
 }

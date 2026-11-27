@@ -13,7 +13,7 @@
 import { BizError } from '../shared/errors.ts'
 
 /** 当前 biz 层 schema 版本。新增一组表/列时 +1，并补一条 `BIZ_MIGRATIONS`。 */
-export const BIZ_SCHEMA_VERSION = 1
+export const BIZ_SCHEMA_VERSION = 2
 
 /**
  * 迁移只需要的最小连接面（`BridgeDb` 内部的 `DbConnection` 结构兼容）：
@@ -122,6 +122,12 @@ CREATE TABLE IF NOT EXISTS biz_audit (
 
 CREATE INDEX IF NOT EXISTS idx_biz_audit_at ON biz_audit (at);
 CREATE INDEX IF NOT EXISTS idx_biz_audit_action ON biz_audit (action);
+`,
+  2: `
+-- v2：client 级模型锁定（管理台新建/编辑 client 时必选 provider/model/reasoning）
+ALTER TABLE biz_client ADD COLUMN model_provider TEXT NOT NULL DEFAULT '';
+ALTER TABLE biz_client ADD COLUMN model_name TEXT NOT NULL DEFAULT '';
+ALTER TABLE biz_client ADD COLUMN reasoning_effort TEXT NOT NULL DEFAULT '';
 `,
 }
 

@@ -383,6 +383,85 @@ test('client.create：PEM 落库、scope 与公钥格式校验、审计留痕', 
   }
 })
 
+test('client.create：模型锁定落库；admin scope 与残缺模型字段被拒绝', async () => {
+  const h = makeHarness()
+  try {
+    const { publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
+    const pem = publicKey.export({ type: 'spki', format: 'pem' }).toString()
+
+    const created = fakeResponse()
+    await handleAdminDispatch(
+      h.runtime,
+      ADMIN,
+      '/bizbridge/api/v1/admin/clients',
+      {
+        action: 'create',
+        clientId: 'locked',
+        publicKey: pem,
+        scope: ['stream'],
+        modelProvider: 'deepseek-official',
+        modelName: 'deepseek-flash',
+        reasoningEffort: 'high',
+      },
+      created as never,
+    )
+    assert.equal(created.status, 200)
+    const client = created.json().client as Record<string, unknown>
+    assert.equal(client.model_provider, 'deepseek-official')
+    assert.equal(client.model_name, 'deepseek-flash')
+    assert.equal(client.reasoning_effort, 'high')
+    assert.equal(h.runtime.clientRegistry.get('locked')?.model_name, 'deepseek-flash')
+
+    // 编辑时换模型，落库同步更新。
+    const updated = fakeResponse()
+    await handleAdminDispatch(
+      h.runtime,
+      ADMIN,
+      '/bizbridge/api/v1/admin/clients',
+      {
+        action: 'update',
+        clientId: 'locked',
+        publicKey: pem,
+        scope: ['stream'],
+        modelProvider: 'deepseek-official',
+        modelName: 'deepseek-reasoner',
+        reasoningEffort: 'low',
+      },
+      updated as never,
+    )
+    assert.equal(h.runtime.clientRegistry.get('locked')?.model_name, 'deepseek-reasoner')
+    assert.equal(h.runtime.clientRegistry.get('locked')?.reasoning_effort, 'low')
+
+    // admin 权限归管理台，client 侧不得再分配。
+    await assert.rejects(
+      async () =>
+        await handleAdminDispatch(
+          h.runtime,
+          ADMIN,
+          '/bizbridge/api/v1/admin/clients',
+          { action: 'create', clientId: 'ops', publicKey: pem, scope: ['stream', 'admin'], modelProvider: 'p', modelName: 'm' },
+          fakeResponse() as never,
+        ),
+      /admin scope is managed by the admin console/,
+    )
+
+    // provider/model 必须成对给。
+    await assert.rejects(
+      async () =>
+        await handleAdminDispatch(
+          h.runtime,
+          ADMIN,
+          '/bizbridge/api/v1/admin/clients',
+          { action: 'create', clientId: 'half', publicKey: pem, scope: ['stream'], modelProvider: 'deepseek-official' },
+          fakeResponse() as never,
+        ),
+      /modelProvider and modelName must be provided together/,
+    )
+  } finally {
+    cleanup(h)
+  }
+})
+
 test('运行区路由：任务列表 / 统计 / 会话消息（无 sessionQuery 时报错）/ 未知动作', async () => {
   const h = makeHarness()
   try {

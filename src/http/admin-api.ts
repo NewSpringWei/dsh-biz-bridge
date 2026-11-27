@@ -368,20 +368,39 @@ export async function handleAdminDispatch(
       const clientId = str(body, 'clientId')
       const publicKey = str(body, 'publicKey')
       assertPublicKey(publicKey)
+      const scope = parseScopes(body, 'scope')
+      // admin 管理权限由管理台 cookie 会话实现，不再下发给业务 client（m02056）。
+      if (scope.includes('admin')) {
+        throw new InvalidRequestError('admin scope is managed by the admin console and cannot be assigned to a client')
+      }
       const existed = runtime.clientRegistry.get(clientId) !== null
-      const input: UpsertClientInput = { clientId, publicKey, scope: parseScopes(body, 'scope') }
+      const input: UpsertClientInput = { clientId, publicKey, scope }
       const displayName = optStr(body, 'displayName')
       const authorizeUrl = optStr(body, 'authorizeUrl')
       const note = optStr(body, 'note')
       if (displayName !== undefined) input.displayName = displayName
       if (authorizeUrl !== undefined) input.authorizeUrl = authorizeUrl
       if (note !== undefined) input.note = note
+      const modelProvider = optStr(body, 'modelProvider')
+      const modelName = optStr(body, 'modelName')
+      const reasoningEffort = optStr(body, 'reasoningEffort')
+      if ((modelProvider === undefined) !== (modelName === undefined)) {
+        throw new InvalidRequestError('modelProvider and modelName must be provided together')
+      }
+      if (modelProvider !== undefined) input.modelProvider = modelProvider
+      if (modelName !== undefined) input.modelName = modelName
+      if (reasoningEffort !== undefined) input.reasoningEffort = reasoningEffort
       const row = runtime.clientRegistry.upsert(input)
       runtime.auditLog.write({
         actor,
         action: existed ? 'client.update' : 'client.create',
         target: clientId,
-        detail: { scope: row.scope },
+        detail: {
+          scope: row.scope,
+          modelProvider: row.model_provider,
+          modelName: row.model_name,
+          reasoningEffort: row.reasoning_effort,
+        },
         result: 'ok',
       })
       writeJson(res, 200, { client: row })

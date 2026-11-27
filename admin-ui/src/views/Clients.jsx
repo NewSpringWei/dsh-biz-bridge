@@ -1,6 +1,6 @@
 import { formatTime } from '../format'
-import { useState } from 'react'
-import { Button, Checkbox, Col, Drawer, Form, Input, Popconfirm, Row, Space, Tag, Typography, message } from 'antd'
+import { useEffect, useMemo, useState } from 'react'
+import { Button, Checkbox, Col, Drawer, Form, Input, Popconfirm, Row, Select, Space, Tag, Typography, message } from 'antd'
 import { PlusOutlined, ReloadOutlined } from '@ant-design/icons'
 import { PagedTable } from '../table'
 import { api } from '../api'
@@ -10,8 +10,9 @@ const { Text } = Typography
 const SCOPE_OPTIONS = [
   { label: 'stream（流式问答）', value: 'stream' },
   { label: 'callback（回调）', value: 'callback' },
-  { label: 'admin（管理）', value: 'admin' },
 ]
+
+const DEFAULT_EFFORTS = ['minimal', 'low', 'medium', 'high']
 
 function statusTag(status) {
   if (status === 'active') return <Tag color="green">启用</Tag>
@@ -23,11 +24,46 @@ export default function Clients() {
   const [form] = Form.useForm()
   const [drawer, setDrawer] = useState({ open: false, mode: 'create' })
   const [saving, setSaving] = useState(false)
+  const [catalog, setCatalog] = useState({ providers: [] })
+  const modelProvider = Form.useWatch('modelProvider', form)
+  const modelName = Form.useWatch('modelName', form)
+
+  useEffect(() => {
+    let alive = true
+    api('/integration/models')
+      .then((result) => {
+        if (alive) setCatalog(result ?? { providers: [] })
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [])
+
+  const providers = catalog.providers ?? []
+  const models = useMemo(
+    () => providers.find((item) => item.id === modelProvider)?.models ?? [],
+    [providers, modelProvider],
+  )
+  const selectedModel = useMemo(() => models.find((item) => item.id === modelName), [models, modelName])
+  const effortOptions = useMemo(() => {
+    const efforts = selectedModel?.reasoningEfforts
+    if (Array.isArray(efforts) && efforts.length > 0) {
+      return efforts.map((item) => ({ value: item.id, label: item.name ?? item.id }))
+    }
+    return DEFAULT_EFFORTS.map((value) => ({ value, label: value }))
+  }, [selectedModel])
 
   const openForm = (record) => {
     if (record === null) {
       form.resetFields()
-      form.setFieldsValue({ scope: [], clientId: '' })
+      form.setFieldsValue({
+        scope: [],
+        clientId: '',
+        modelProvider: undefined,
+        modelName: undefined,
+        reasoningEffort: undefined,
+      })
       setDrawer({ open: true, mode: 'create' })
       return
     }
@@ -35,7 +71,10 @@ export default function Clients() {
       clientId: record.client_id,
       displayName: record.display_name ?? '',
       publicKey: record.public_key ?? '',
-      scope: Array.isArray(record.scope) ? record.scope : [],
+      scope: Array.isArray(record.scope) ? record.scope.filter((value) => value !== 'admin') : [],
+      modelProvider: record.model_provider || undefined,
+      modelName: record.model_name || undefined,
+      reasoningEffort: record.reasoning_effort || undefined,
       authorizeUrl: record.authorize_url ?? '',
       note: record.note ?? '',
     })
@@ -49,6 +88,9 @@ export default function Clients() {
       clientId: values.clientId.trim(),
       publicKey: values.publicKey,
       scope: values.scope ?? [],
+      modelProvider: values.modelProvider,
+      modelName: values.modelName,
+      reasoningEffort: values.reasoningEffort,
     }
     if ((values.displayName ?? '') !== '') body.displayName = values.displayName
     if ((values.authorizeUrl ?? '') !== '') body.authorizeUrl = values.authorizeUrl
@@ -103,6 +145,20 @@ export default function Clients() {
           value.map((scope) => <Tag key={scope}>{scope}</Tag>)
         ) : (
           <Text type="secondary">—</Text>
+        ),
+    },
+    {
+      title: '模型',
+      dataIndex: 'model_name',
+      width: 220,
+      render: (_, record) =>
+        record.model_provider ? (
+          <span className="biz-mono">
+            {record.model_provider}/{record.model_name}
+            {record.reasoning_effort ? ` · ${record.reasoning_effort}` : ''}
+          </span>
+        ) : (
+          <Text type="secondary">未锁定</Text>
         ),
     },
     { title: '状态', dataIndex: 'status', width: 90, render: statusTag },
@@ -207,7 +263,44 @@ export default function Clients() {
           >
             <Input.TextArea rows={6} placeholder={'-----BEGIN PUBLIC KEY-----\n…\n-----END PUBLIC KEY-----'} />
           </Form.Item>
-          <Form.Item label="scopes" name="scope">
+          <Row gutter={16}>
+            <Col span={8}>
+              <Form.Item
+                label="模型 provider"
+                name="modelProvider"
+                rules={[{ required: true, message: '请选择 provider' }]}
+              >
+                <Select
+                  placeholder="选择 provider"
+                  options={providers.map((item) => ({ value: item.id, label: item.name ?? item.id }))}
+                  onChange={() => {
+                    form.setFieldValue('modelName', undefined)
+                    form.setFieldValue('reasoningEffort', undefined)
+                  }}
+                />
+              </Form.Item>
+            </Col>
+            <Col span={8}>
+              <Form.Item label="模型" name="modelName" rules={[{ required: true, message: '请选择模型' }]}>
+                <Select
+                  placeholder="选择模型"
+                  disabled={!modelProvider}
+                  options={models.map((item) => ({ value: item.id, label: item.name ?? item.id }))}
+                  onChange={() => form.setFieldValue('reasoningEffort', undefined)}
+                />
+              </Form.Item>
+            </Col>
+            <Col span={8}>
+              <Form.Item
+                label="推理等级"
+                name="reasoningEffort"
+                rules={[{ required: true, message: '请选择推理等级' }]}
+              >
+                <Select placeholder="选择推理等级" options={effortOptions} />
+              </Form.Item>
+            </Col>
+          </Row>
+          <Form.Item label="scopes" name="scope" extra="admin 管理权限由管理台会话实现，不再下发给 client">
             <Checkbox.Group options={SCOPE_OPTIONS} />
           </Form.Item>
           <Form.Item

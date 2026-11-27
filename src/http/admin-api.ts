@@ -187,6 +187,7 @@ export async function handleArtifactUpload(
   const query = new URL(req.url ?? pathname, 'http://localhost').searchParams
   const slug = query.get('slug') ?? ''
   const version = query.get('version') ?? ''
+  const description = query.get('description') ?? ''
   if (!CAPABILITY_SLUG_RE.test(slug)) {
     throw new InvalidRequestError(`slug "${slug}" must match ${CAPABILITY_SLUG_RE.source}`)
   }
@@ -198,11 +199,19 @@ export async function handleArtifactUpload(
     fileName,
     bytes,
     uploadedBy: caller.clientId,
+    description,
   })
   runtime.fileLogger.info('admin', `artifact uploaded: ${slug}@${version} (${row.size} bytes)`)
   writeJson(res, 200, {
     ok: true,
-    artifact: { id: row.id, version: row.version, sha256: row.sha256, size: row.size, published: row.published },
+    artifact: {
+      id: row.id,
+      version: row.version,
+      sha256: row.sha256,
+      size: row.size,
+      published: row.published,
+      description: row.description,
+    },
   })
 }
 
@@ -260,7 +269,19 @@ export async function handleAdminDispatch(
         : slug !== undefined
           ? runtime.capabilityStore.bySlug(slug)
           : null
-      writeJson(res, 200, { capability: row })
+      if (row === null) {
+        writeJson(res, 200, { capability: null })
+        return
+      }
+      writeJson(res, 200, {
+        capability: row,
+        versions: runtime.capabilityStore.versions(row.id),
+        artifacts: runtime.artifactStore.list(row.slug),
+        prompts: runtime.promptTemplate.list(row.id),
+        grants: runtime.capabilityGrantStore.list({ capabilityId: row.id }),
+        activeArtifact: runtime.artifactStore.resolveActive(row.id),
+        activePrompt: runtime.promptTemplate.resolveActive(row.id),
+      })
       return
     }
     if (action === 'create') {
@@ -274,7 +295,23 @@ export async function handleAdminDispatch(
         },
         { actor },
       )
-      writeJson(res, 200, { capability: row })
+      // 新能力默认带一个初始提示词模板，操作者可直接编辑后使用。
+      const prompt = runtime.promptTemplate.save(
+        row.id,
+        {
+          version: '1.0.0',
+          systemPolicy: '',
+          userTemplate: '',
+          description: '',
+          whenToUse: '',
+          examples: '',
+          outputContract: '',
+          createdBy: actor,
+        },
+        actor,
+      )
+      runtime.promptTemplate.activate(row.id, prompt.version, actor)
+      writeJson(res, 200, { capability: runtime.capabilityStore.byId(row.id), prompt })
       return
     }
     if (action === 'update') {
@@ -378,10 +415,12 @@ export async function handleAdminDispatch(
     const capabilityId = int(body, 'capabilityId')
     const version = str(body, 'version')
     const row =
-      action === 'rollback'
-        ? runtime.artifactStore.rollback(capabilityId, version, actor)
-        : runtime.artifactStore.publish(capabilityId, version, actor)
-    writeJson(res, 200, { artifact: row })
+      action === 'activate'
+        ? runtime.artifactStore.activate(capabilityId, version, actor)
+        : action === 'rollback'
+          ? runtime.artifactStore.rollback(capabilityId, version, actor)
+          : runtime.artifactStore.publish(capabilityId, version, actor)
+    writeJson(res, 200, { artifact: row, capability: runtime.capabilityStore.byId(capabilityId) })
     return
   }
 
@@ -415,8 +454,32 @@ export async function handleAdminDispatch(
       writeJson(res, 200, { prompt: row })
       return
     }
+    if (action === 'update') {
+      const row = runtime.promptTemplate.update(
+        capabilityId,
+        str(body, 'version'),
+        {
+          systemPolicy: optStr(body, 'systemPolicy') ?? '',
+          userTemplate: str(body, 'userTemplate'),
+          description: optStr(body, 'description'),
+          whenToUse: optStr(body, 'whenToUse'),
+          examples: optStr(body, 'examples'),
+          outputContract: optStr(body, 'outputContract'),
+        },
+        actor,
+      )
+      writeJson(res, 200, { prompt: row })
+      return
+    }
     if (action === 'publish') {
       writeJson(res, 200, { prompt: runtime.promptTemplate.publish(capabilityId, str(body, 'version'), actor) })
+      return
+    }
+    if (action === 'activate') {
+      writeJson(res, 200, {
+        prompt: runtime.promptTemplate.activate(capabilityId, str(body, 'version'), actor),
+        capability: runtime.capabilityStore.byId(capabilityId),
+      })
       return
     }
     if (action === 'resolve') {

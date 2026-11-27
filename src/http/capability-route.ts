@@ -57,8 +57,9 @@ function currentCapabilityVersion(runtime: BridgeRuntime, capability: { id: numb
 }
 
 /**
- * 取当前发布制品：优先按能力当前版本指针（artifact_version）取，
- * 老数据没有版本历史时回退到制品表的 published 标记；能力不存在 / 停用 / 未发布一律 fail closed。
+ * 取当前生效制品：管理台手动选择的 active_artifact_version 优先，
+ * 其次按能力当前版本指针（artifact_version），老数据回退到制品表的 published 标记；
+ * 能力不存在 / 停用 / 未发布一律 fail closed。
  */
 function requirePublishedArtifact(runtime: BridgeRuntime, target: CapabilityTarget) {
   const capability = runtime.capabilityStore.bySlug(target.slug)
@@ -69,6 +70,17 @@ function requirePublishedArtifact(runtime: BridgeRuntime, target: CapabilityTarg
     )
   }
   const current = currentCapabilityVersion(runtime, capability)
+  const activeVersion = capability.active_artifact_version
+  if (activeVersion !== null && activeVersion !== '') {
+    const active = runtime.artifactStore.findVersion(capability.id, activeVersion)
+    if (active === null) {
+      throw new CapabilityNotFoundError(
+        `capability "${target.slug}" active artifact ${activeVersion} is missing`,
+        { slug: target.slug, version: activeVersion },
+      )
+    }
+    return { capability, artifact: active, current }
+  }
   if (current !== null && current.artifact_version !== '') {
     const pinned = runtime.artifactStore.findVersion(capability.id, current.artifact_version)
     if (pinned === null) {
@@ -288,10 +300,14 @@ export async function handleCapabilityChat(
     payload: request.payload,
   })
 
-  // 4. 渲染 skill 提示词（能力当前版本指向的模板）：能力说明/场景/契约/示例 + 用户模板。
-  const prompt = current !== null && current.prompt_version !== ''
-    ? runtime.promptTemplate.findVersion(capability.id, current.prompt_version)
-    : runtime.promptTemplate.resolvePublished(capability.id)
+  // 4. 渲染 skill 提示词：手动选择的 active_prompt_version 优先，其次能力当前版本的
+  //    prompt_version，老数据回退到 published 标记。
+  const activePromptVersion = capability.active_prompt_version
+  const prompt = activePromptVersion !== null && activePromptVersion !== ''
+    ? runtime.promptTemplate.findVersion(capability.id, activePromptVersion)
+    : current !== null && current.prompt_version !== ''
+      ? runtime.promptTemplate.findVersion(capability.id, current.prompt_version)
+      : runtime.promptTemplate.resolvePublished(capability.id)
   if (prompt === null) {
     throw new InvalidRequestError(`capability "${target.slug}" has no published prompt template`)
   }

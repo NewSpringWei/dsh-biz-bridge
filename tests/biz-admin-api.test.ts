@@ -205,7 +205,7 @@ test('能力 CRUD：create → list → update → publish → disable，审计�
 
     const auditTail = h.runtime.auditLog.tail(20)
     const actions = auditTail.map((row) => row.action)
-    assert.deepEqual(actions.slice(0, 4).sort(), ['capability.create', 'capability.disable', 'capability.publish', 'capability.update'])
+    assert.deepEqual(actions.slice(0, 6).sort(), ['capability.create', 'capability.disable', 'capability.publish', 'capability.update', 'prompt.activate', 'prompt.save'])
   } finally {
     cleanup(h)
   }

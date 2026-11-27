@@ -140,6 +140,40 @@ export class PromptTemplate {
     return saved
   }
 
+  /** 覆盖已有版本内容（不新增版本、不改发布态）。 */
+  update(capabilityId: number, version: string, input: Omit<SavePromptInput, 'version'>, actor = 'admin'): PromptRow {
+    const target = this.findVersion(capabilityId, version)
+    if (target === null) {
+      throw new InvalidRequestError(`prompt version "${version}" does not exist for capability ${capabilityId}`)
+    }
+    this.db
+      .prepare(
+        `UPDATE biz_prompt
+            SET system_policy = ?, user_template = ?, description = ?, when_to_use = ?, examples = ?, output_contract = ?
+          WHERE id = ?`,
+      )
+      .run(
+        input.systemPolicy,
+        input.userTemplate,
+        input.description ?? '',
+        input.whenToUse ?? '',
+        input.examples ?? '',
+        input.outputContract ?? '',
+        target.id,
+      )
+    const saved = this.findVersion(capabilityId, version)
+    if (saved === null) throw new Error('prompt version vanished after update')
+    this.log(`prompt updated: capability ${capabilityId} v${version}`)
+    this.audit?.write({
+      actor,
+      action: 'prompt.update',
+      target: `capability:${capabilityId}`,
+      detail: { version },
+      result: 'ok',
+    })
+    return saved
+  }
+
   /** 发布某版本（同一能力其它版本 published 归零）。 */
   publish(capabilityId: number, version: string, actor = 'admin'): PromptRow {
     const target = this.findVersion(capabilityId, version)
@@ -170,6 +204,38 @@ export class PromptTemplate {
     const saved = this.findVersion(capabilityId, version)
     if (saved === null) throw new InvalidRequestError(`prompt "${version}" vanished after publish`)
     return saved
+  }
+
+  /** 由操作者手动选择生效版本（写 biz_capability.active_prompt_version）。 */
+  activate(capabilityId: number, version: string, actor = 'admin'): PromptRow {
+    const target = this.findVersion(capabilityId, version)
+    if (target === null) {
+      throw new InvalidRequestError(`prompt version "${version}" does not exist for capability ${capabilityId}`)
+    }
+    this.db
+      .prepare('UPDATE biz_capability SET active_prompt_version = ?, updated_at = ? WHERE id = ?')
+      .run(version, this.now(), capabilityId)
+    this.log(`prompt activated: capability ${capabilityId} v${version}`)
+    this.audit?.write({
+      actor,
+      action: 'prompt.activate',
+      target: `capability:${capabilityId}`,
+      detail: { version },
+      result: 'ok',
+    })
+    return target
+  }
+
+  /** 按能力当前生效指针取模板（active_prompt_version）。 */
+  resolveActive(capabilityId: number): PromptRow | null {
+    const row = this.db
+      .prepare(
+        `SELECT p.* FROM biz_prompt p
+           JOIN biz_capability c ON c.id = p.capability_id
+          WHERE p.capability_id = ? AND p.version = c.active_prompt_version`,
+      )
+      .get(capabilityId)
+    return row === undefined ? null : mapRow(row)
   }
 
   /** 当前发布版本；没有返回 null。 */

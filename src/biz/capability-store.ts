@@ -37,6 +37,10 @@ export interface CapabilityRow {
   current_version: string | null
   /** 最近一次发布版本的时间；未发布为 null。 */
   version_updated_at: string | null
+  /** 操作者手动选择的生效制品版本；未选择为 null。 */
+  active_artifact_version: string | null
+  /** 操作者手动选择的生效提示词版本；未选择为 null。 */
+  active_prompt_version: string | null
   created_at: string
   updated_at: string
 }
@@ -154,6 +158,12 @@ function mapRow(row: Record<string, unknown>): CapabilityRow {
     version_updated_at: row.version_updated_at === null || row.version_updated_at === undefined
       ? null
       : String(row.version_updated_at),
+    active_artifact_version: row.active_artifact_version === null || row.active_artifact_version === undefined
+      ? null
+      : String(row.active_artifact_version),
+    active_prompt_version: row.active_prompt_version === null || row.active_prompt_version === undefined
+      ? null
+      : String(row.active_prompt_version),
     created_at: String(row.created_at),
     updated_at: String(row.updated_at),
   }
@@ -341,6 +351,16 @@ export class CapabilityStore {
           'UPDATE biz_capability SET current_version = ?, version_updated_at = ?, enabled = 1, updated_at = ? WHERE id = ?',
         )
         .run(version, now, now, input.capabilityId)
+      if (artifactVersion !== null) {
+        this.db
+          .prepare('UPDATE biz_capability SET active_artifact_version = ? WHERE id = ?')
+          .run(artifactVersion, input.capabilityId)
+      }
+      if (promptVersion !== null) {
+        this.db
+          .prepare('UPDATE biz_capability SET active_prompt_version = ? WHERE id = ?')
+          .run(promptVersion, input.capabilityId)
+      }
       this.db.exec('COMMIT')
     } catch (error) {
       try {

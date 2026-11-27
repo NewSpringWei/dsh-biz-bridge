@@ -84,8 +84,8 @@ export async function logout() {
 }
 
 /** 制品上传（原始字节 + x-file-name；v3 制品属于能力池，不再带 clientId）。 */
-export async function uploadArtifact({ slug, version, file }) {
-  const query = new URLSearchParams({ slug, version })
+export async function uploadArtifact({ slug, version, file, description = '' }) {
+  const query = new URLSearchParams({ slug, version, description })
   const response = await fetch(`${ADMIN_API}/capabilities/artifact?${query.toString()}`, {
     method: 'POST',
     headers: {

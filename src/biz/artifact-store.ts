@@ -38,6 +38,7 @@ export interface ArtifactRow {
   path: string
   uploaded_by: string | null
   uploaded_at: string
+  description: string
   published: boolean
 }
 
@@ -47,6 +48,8 @@ export interface UploadArtifactInput {
   fileName: string
   bytes: Uint8Array
   uploadedBy?: string | null
+  /** 管理台填写的制品说明（可按版本区分）。 */
+  description?: string
 }
 
 /** 文件系统最小面（测试可注入内存实现，避免真写盘）。 */
@@ -93,6 +96,7 @@ function mapRow(row: Record<string, unknown>): ArtifactRow {
     path: String(row.path),
     uploaded_by: row.uploaded_by === null || row.uploaded_by === undefined ? null : String(row.uploaded_by),
     uploaded_at: String(row.uploaded_at),
+    description: String(row.description ?? ''),
     published: Number(row.published) !== 0,
   }
 }
@@ -159,8 +163,8 @@ export class ArtifactStore {
     const now = this.now()
     const result = this.db
       .prepare(
-        `INSERT INTO biz_artifact (client_id, capability_id, version, sha256, size, path, uploaded_by, uploaded_at, published)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+        `INSERT INTO biz_artifact (client_id, capability_id, version, sha256, size, path, uploaded_by, uploaded_at, published, description)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
       )
       .run(
         capability.client_id,
@@ -171,6 +175,7 @@ export class ArtifactStore {
         finalPath,
         input.uploadedBy ?? null,
         now,
+        input.description ?? '',
       )
     const saved = this.findVersion(capability.id, version)
     if (saved === null) throw new Error('artifact vanished after insert')
@@ -193,6 +198,43 @@ export class ArtifactStore {
   /** 回滚到某个历史版本（语义同 publish，审计动作不同）。 */
   rollback(capabilityId: number, version: string, actor = 'admin'): ArtifactRow {
     return this.setPublished(capabilityId, version, actor, 'artifact.rollback')
+  }
+
+  /** 由操作者手动选择生效版本（写 biz_capability.active_artifact_version）。 */
+  activate(capabilityId: number, version: string, actor = 'admin'): ArtifactRow {
+    const capability = this.findCapabilityById(capabilityId)
+    if (capability === null) throw new CapabilityNotFoundError(`capability ${capabilityId} does not exist`)
+    const target = this.findVersion(capabilityId, version)
+    if (target === null) {
+      throw new ArtifactNotFoundError(`artifact version "${version}" does not exist for capability ${capabilityId}`, {
+        capabilityId,
+        version,
+      })
+    }
+    this.db
+      .prepare('UPDATE biz_capability SET active_artifact_version = ?, enabled = 1, updated_at = ? WHERE id = ?')
+      .run(version, this.now(), capabilityId)
+    this.log(`artifact activated: ${capability.slug} -> ${version}`)
+    this.audit?.write({
+      actor,
+      action: 'artifact.activate',
+      target: capability.slug,
+      detail: { capabilityId, version },
+      result: 'ok',
+    })
+    return target
+  }
+
+  /** 按能力当前生效指针取制品（active_artifact_version）。 */
+  resolveActive(capabilityId: number): ArtifactRow | null {
+    const row = this.db
+      .prepare(
+        `SELECT a.* FROM biz_artifact a
+           JOIN biz_capability c ON c.id = a.capability_id
+          WHERE a.capability_id = ? AND a.version = c.active_artifact_version`,
+      )
+      .get(capabilityId)
+    return row === undefined ? null : mapRow(row)
   }
 
   /** 当前发布版本；能力停用或无发布返回 null。 */

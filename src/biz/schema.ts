@@ -13,7 +13,7 @@
 import { BizError } from '../shared/errors.ts'
 
 /** 当前 biz 层 schema 版本。新增一组表/列时 +1，并补一条 `BIZ_MIGRATIONS`。 */
-export const BIZ_SCHEMA_VERSION = 3
+export const BIZ_SCHEMA_VERSION = 4
 
 /**
  * 迁移只需要的最小连接面（`BridgeDb` 内部的 `DbConnection` 结构兼容）：
@@ -200,6 +200,12 @@ UPDATE biz_capability
 
 -- 旧提示词版本是纯整数（1、2…）；统一成三段式，便于与能力版本并列展示。
 UPDATE biz_prompt SET version = version || '.0.0' WHERE version NOT LIKE '%.%.%';
+`,
+  4: `
+-- v4：能力详情页由操作者手动选择生效的制品/模板版本；SDK 制品增加描述。
+ALTER TABLE biz_artifact ADD COLUMN description TEXT NOT NULL DEFAULT '';
+ALTER TABLE biz_capability ADD COLUMN active_artifact_version TEXT;
+ALTER TABLE biz_capability ADD COLUMN active_prompt_version TEXT;
 `,
 }
 

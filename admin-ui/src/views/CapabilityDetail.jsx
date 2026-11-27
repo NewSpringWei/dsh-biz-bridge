@@ -1,122 +1,365 @@
-import { formatLocalTime } from '../format'
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
-  Button, Empty, Form, Input, Modal, Popconfirm, Select, Space, Table, Tabs, Tag, Typography, Upload, message,
+  Button, Descriptions, Empty, Form, Input, Modal, Popconfirm, Select, Space, Table, Tabs, Tag, Typography, Upload, message,
 } from 'antd'
 import { InboxOutlined } from '@ant-design/icons'
 import { api, downloadArtifact, uploadArtifact } from '../api'
+import { formatLocalTime } from '../format'
 import { Section } from '../section'
 
-const { Text, Paragraph } = Typography
+const { Text } = Typography
 
 const VERSION_RE = /^(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})$/
 const VERSION_RULE = { pattern: VERSION_RE, message: '版本号必须是三段式（0–999），如 1.0.0' }
 
-function versionTag(value) {
-  return value ? <span className="biz-mono">{value}</span> : <Text type="secondary">—</Text>
+const PROMPT_PREVIEW_FIELDS = [
+  { key: 'description', label: '能力说明' },
+  { key: 'when_to_use', label: '适用场景' },
+  { key: 'output_contract', label: '输出契约' },
+  { key: 'examples', label: '示例' },
+  { key: 'system_policy', label: '硬约束' },
+  { key: 'user_template', label: '用户模板' },
+]
+
+const PROMPT_FORM_FIELDS = [
+  { name: 'description', label: '能力说明', rows: 2 },
+  { name: 'whenToUse', label: '适用场景', rows: 2 },
+  { name: 'outputContract', label: '输出契约', rows: 2 },
+  { name: 'examples', label: '示例', rows: 3 },
+  { name: 'systemPolicy', label: '硬约束', rows: 3 },
+  { name: 'userTemplate', label: '用户模板（支持 {{变量}} 占位符）', rows: 6 },
+]
+
+function formatBytes(bytes) {
+  const value = Number(bytes)
+  if (!Number.isFinite(value) || value < 0) return '—'
+  if (value < 1024) return value + ' B'
+  return (value / 1024).toFixed(1) + ' KB'
+}
+
+function MonoText({ value }) {
+  if (value === null || value === undefined || value === '') return <Text type="secondary">—</Text>
+  return <span className="biz-mono">{String(value)}</span>
+}
+
+function PromptContent({ prompt }) {
+  if (!prompt) {
+    return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有提示词模板" />
+  }
+  const blocks = PROMPT_PREVIEW_FIELDS
+    .map((field) => ({ label: field.label, value: String(prompt[field.key] ?? '').trim() }))
+    .filter((block) => block.value !== '')
+  if (blocks.length === 0) {
+    return <Text type="secondary">（空模板，点击「编辑模板」补全内容）</Text>
+  }
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      {blocks.map((block) => (
+        <div key={block.label}>
+          <Text strong>{block.label}</Text>
+          <pre style={{
+            margin: '6px 0 0',
+            padding: '10px 12px',
+            background: 'rgba(0,0,0,0.03)',
+            borderRadius: 6,
+            whiteSpace: 'pre-wrap',
+            wordBreak: 'break-word',
+            fontFamily: 'inherit',
+            fontSize: 13,
+          }}>{block.value}</pre>
+        </div>
+      ))}
+    </div>
+  )
 }
 
 export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
   const [messageApi, holder] = message.useMessage()
-  const [artifacts, setArtifacts] = useState([])
-  const [grants, setGrants] = useState([])
-  const [prompts, setPrompts] = useState([])
-  const [versions, setVersions] = useState([])
+  const [detail, setDetail] = useState(null)
   const [clients, setClients] = useState([])
   const [file, setFile] = useState(null)
   const [busy, setBusy] = useState(false)
-  const [viewPrompt, setViewPrompt] = useState(null)
-  const [viewVersion, setViewVersion] = useState(null)
+  const [tab, setTab] = useState('versions')
   const [publishOpen, setPublishOpen] = useState(false)
+  const [viewVersion, setViewVersion] = useState(null)
+  const [promptOpen, setPromptOpen] = useState(false)
+  const [newVersionOpen, setNewVersionOpen] = useState(false)
+  const [pendingPromptValues, setPendingPromptValues] = useState(null)
 
   const [artifactForm] = Form.useForm()
-  const [promptForm] = Form.useForm()
   const [grantForm] = Form.useForm()
   const [publishForm] = Form.useForm()
+  const [promptForm] = Form.useForm()
+  const [newVersionForm] = Form.useForm()
+  const publishPromptVersion = Form.useWatch('promptVersion', publishForm)
 
-  const loadArtifacts = useCallback(async () => {
-    const payload = await api('/capabilities/artifact/list', { slug: capability.slug })
-    setArtifacts(Array.isArray(payload?.items) ? payload.items : [])
-  }, [capability.slug])
-
-  const loadGrants = useCallback(async () => {
-    const payload = await api('/capabilities/grants', { action: 'list', capabilityId: capability.id })
-    setGrants(Array.isArray(payload?.items) ? payload.items : [])
-  }, [capability.id])
-
-  const loadPrompts = useCallback(async () => {
-    const payload = await api('/capabilities/prompt', { action: 'list', capabilityId: capability.id })
-    setPrompts(Array.isArray(payload?.items) ? payload.items : [])
-  }, [capability.id])
-
-  const loadVersions = useCallback(async () => {
-    const payload = await api('/capabilities', { action: 'versions', capabilityId: capability.id })
-    setVersions(Array.isArray(payload?.items) ? payload.items : [])
-  }, [capability.id])
-
-  const loadClients = useCallback(async () => {
-    const payload = await api('/clients', { action: 'list' })
-    setClients(Array.isArray(payload?.items) ? payload.items : [])
-  }, [])
+  const row = detail?.capability ?? capability
+  const versions = Array.isArray(detail?.versions) ? detail.versions : []
+  const artifacts = Array.isArray(detail?.artifacts) ? detail.artifacts : []
+  const prompts = Array.isArray(detail?.prompts) ? detail.prompts : []
+  const grants = Array.isArray(detail?.grants) ? detail.grants : []
+  const activePrompt = detail?.activePrompt ?? prompts.find((item) => item.version === row?.active_prompt_version) ?? null
+  const activeArtifact = detail?.activeArtifact ?? artifacts.find((item) => item.version === row?.active_artifact_version) ?? null
+  const editingPrompt = activePrompt ?? prompts[0] ?? null
+  const publishPrompt = prompts.find((item) => item.version === publishPromptVersion) ?? editingPrompt
+  const viewPrompt = viewVersion === null ? null : prompts.find((item) => item.version === viewVersion.prompt_version) ?? null
 
   useEffect(() => {
-    void loadArtifacts().catch(() => setArtifacts([]))
-    void loadGrants().catch(() => setGrants([]))
-    void loadPrompts().catch(() => setPrompts([]))
-    void loadVersions().catch(() => setVersions([]))
-    void loadClients().catch(() => setClients([]))
-  }, [loadArtifacts, loadGrants, loadPrompts, loadVersions, loadClients])
+    let cancelled = false
+    const run = async () => {
+      try {
+        const payload = await api('/capabilities', { action: 'get', id: capability.id })
+        if (!cancelled && payload?.capability) setDetail(payload)
+      } catch (cause) {
+        if (!cancelled) messageApi.error(cause instanceof Error ? cause.message : String(cause))
+      }
+    }
+    void run()
+    return () => { cancelled = true }
+  }, [capability.id])
+
+  useEffect(() => {
+    let cancelled = false
+    const run = async () => {
+      try {
+        const payload = await api('/clients', { action: 'list' })
+        if (!cancelled) setClients(Array.isArray(payload?.items) ? payload.items : [])
+      } catch {
+        if (!cancelled) setClients([])
+      }
+    }
+    void run()
+    return () => { cancelled = true }
+  }, [])
+
+  const reload = async () => {
+    const payload = await api('/capabilities', { action: 'get', id: capability.id })
+    if (payload?.capability) setDetail(payload)
+  }
+
+  const showError = (cause) => {
+    messageApi.error(cause instanceof Error ? cause.message : String(cause))
+  }
 
   const doUpload = async () => {
-    const version = String(artifactForm.getFieldValue('version') ?? '').trim()
-    if (!VERSION_RE.test(version)) {
-      messageApi.warning('先填三段式版本号（如 1.0.0）')
-      return
-    }
+    const values = await artifactForm.validateFields().catch(() => null)
+    if (values === null) return
     if (file === null) {
-      messageApi.warning('先选择 .js 文件')
+      messageApi.warning('先选择要上传的 .js 文件')
       return
     }
     setBusy(true)
     try {
-      const payload = await uploadArtifact({ slug: capability.slug, version, file })
-      messageApi.success(`已上传 ${payload?.artifact?.version ?? version}`)
+      const payload = await uploadArtifact({
+        slug: row.slug,
+        version: values.version.trim(),
+        file,
+        description: values.description ?? '',
+      })
+      messageApi.success('已上传制品 ' + String(payload?.artifact?.version ?? '') + '，请在列表里选择生效')
       setFile(null)
       artifactForm.resetFields()
-      await loadArtifacts()
+      await reload()
+      onChanged?.()
     } catch (cause) {
-      messageApi.error(cause instanceof Error ? cause.message : String(cause))
+      showError(cause)
     } finally {
       setBusy(false)
     }
   }
 
-  const savePrompt = async () => {
-    const values = await promptForm.validateFields()
+  const activateArtifact = async (record) => {
+    setBusy(true)
+    try {
+      await api('/capabilities/artifact/publish', {
+        action: 'activate',
+        capabilityId: row.id,
+        version: record.version,
+      })
+      messageApi.success('SDK 制品 ' + record.version + ' 已生效')
+      await reload()
+      onChanged?.()
+    } catch (cause) {
+      showError(cause)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleDownload = (record) => {
+    void downloadArtifact(record.id, row.slug + '-' + record.version + '.js').catch(showError)
+  }
+
+  const openPublish = () => {
+    publishForm.resetFields()
+    publishForm.setFieldsValue({
+      promptVersion: editingPrompt?.version,
+      artifactVersion: activeArtifact?.version,
+    })
+    setPublishOpen(true)
+  }
+
+  const doPublish = async () => {
+    const values = await publishForm.validateFields().catch(() => null)
+    if (values === null) return
+    setBusy(true)
+    try {
+      await api('/capabilities', {
+        action: 'publish',
+        id: row.id,
+        version: values.version.trim(),
+        promptVersion: values.promptVersion || undefined,
+        artifactVersion: values.artifactVersion || undefined,
+        note: values.note ?? '',
+      })
+      messageApi.success('已发布能力版本 ' + values.version.trim())
+      setPublishOpen(false)
+      await reload()
+      onChanged?.()
+    } catch (cause) {
+      showError(cause)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const openPromptEditor = () => {
+    if (editingPrompt === null) {
+      messageApi.warning('当前没有可编辑的模板版本')
+      return
+    }
+    promptForm.setFieldsValue({
+      description: editingPrompt.description ?? '',
+      whenToUse: editingPrompt.when_to_use ?? '',
+      outputContract: editingPrompt.output_contract ?? '',
+      examples: editingPrompt.examples ?? '',
+      systemPolicy: editingPrompt.system_policy ?? '',
+      userTemplate: editingPrompt.user_template ?? '',
+    })
+    setPromptOpen(true)
+  }
+
+  const readPromptForm = async () => {
+    const values = await promptForm.validateFields().catch(() => null)
+    if (values === null) return null
     const filled = ['systemPolicy', 'userTemplate', 'description', 'whenToUse', 'outputContract', 'examples']
       .some((key) => String(values[key] ?? '').trim() !== '')
     if (!filled) {
       messageApi.warning('提示词内容至少填一项')
-      return
+      return null
     }
+    return {
+      systemPolicy: values.systemPolicy ?? '',
+      userTemplate: values.userTemplate ?? '',
+      description: values.description ?? '',
+      whenToUse: values.whenToUse ?? '',
+      outputContract: values.outputContract ?? '',
+      examples: values.examples ?? '',
+    }
+  }
+
+  const savePrompt = async () => {
+    const values = await readPromptForm()
+    if (values === null) return
+    if (editingPrompt === null) return
+    setBusy(true)
+    try {
+      await api('/capabilities/prompt', {
+        action: 'update',
+        capabilityId: row.id,
+        version: editingPrompt.version,
+        ...values,
+      })
+      messageApi.success('已保存模板 v' + editingPrompt.version)
+      setPromptOpen(false)
+      await reload()
+      onChanged?.()
+    } catch (cause) {
+      showError(cause)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const openSaveAsNew = async () => {
+    const values = await readPromptForm()
+    if (values === null) return
+    setPendingPromptValues(values)
+    newVersionForm.resetFields()
+    setNewVersionOpen(true)
+  }
+
+  const savePromptAsNew = async () => {
+    const values = await newVersionForm.validateFields().catch(() => null)
+    if (values === null || pendingPromptValues === null) return
     setBusy(true)
     try {
       const payload = await api('/capabilities/prompt', {
         action: 'save',
-        capabilityId: capability.id,
+        capabilityId: row.id,
         version: values.version.trim(),
-        description: values.description ?? '',
-        whenToUse: values.whenToUse ?? '',
-        outputContract: values.outputContract ?? '',
-        examples: values.examples ?? '',
-        systemPolicy: values.systemPolicy ?? '',
-        userTemplate: values.userTemplate ?? '',
+        ...pendingPromptValues,
       })
-      messageApi.success(`已保存模板版本 ${payload?.prompt?.version ?? ''}`)
-      promptForm.resetFields(['version', 'description', 'whenToUse', 'outputContract', 'examples', 'systemPolicy', 'userTemplate'])
-      await loadPrompts()
+      messageApi.success('已保存模板 v' + String(payload?.prompt?.version ?? values.version.trim()) + '，请在模板页选择生效版本')
+      setNewVersionOpen(false)
+      setPromptOpen(false)
+      setPendingPromptValues(null)
+      await reload()
+      onChanged?.()
     } catch (cause) {
-      messageApi.error(cause instanceof Error ? cause.message : String(cause))
+      showError(cause)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const activatePromptVersion = async (version) => {
+    if (!version || version === activePrompt?.version) return
+    setBusy(true)
+    try {
+      await api('/capabilities/prompt', { action: 'activate', capabilityId: row.id, version })
+      messageApi.success('提示词模板 v' + version + ' 已生效')
+      await reload()
+      onChanged?.()
+    } catch (cause) {
+      showError(cause)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const doGrant = async () => {
+    const values = await grantForm.validateFields().catch(() => null)
+    if (values === null) return
+    setBusy(true)
+    try {
+      await api('/capabilities/grants', {
+        action: 'grant',
+        capabilityId: row.id,
+        clientId: values.clientId,
+        confirmUrl: values.confirmUrl ?? '',
+        note: values.note ?? '',
+      })
+      messageApi.success('已分配给 ' + values.clientId)
+      grantForm.resetFields()
+      await reload()
+      onChanged?.()
+    } catch (cause) {
+      showError(cause)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const doRevoke = async (record) => {
+    setBusy(true)
+    try {
+      await api('/capabilities/grants', { action: 'revoke', capabilityId: row.id, clientId: record.client_id })
+      messageApi.success('已撤销对 ' + record.client_id + ' 的分配')
+      await reload()
+      onChanged?.()
+    } catch (cause) {
+      showError(cause)
     } finally {
       setBusy(false)
     }
@@ -125,534 +368,455 @@ export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
   const removeCapability = async () => {
     setBusy(true)
     try {
-      await api('/capabilities', { action: 'delete', id: capability.id })
-      messageApi.success('能力 ' + capability.slug + ' 已删除')
+      await api('/capabilities', { action: 'delete', id: row.id })
+      messageApi.success('能力已删除')
       onDeleted?.()
     } catch (cause) {
-      messageApi.error(cause instanceof Error ? cause.message : String(cause))
-    } finally {
-      setBusy(false)
-    }
-  }
-  const publishVersion = async () => {
-    const values = await publishForm.validateFields()
-    setBusy(true)
-    try {
-      const payload = await api('/capabilities', {
-        action: 'publish',
-        id: capability.id,
-        version: values.version.trim(),
-        artifactVersion: values.artifactVersion,
-        promptVersion: values.promptVersion,
-        note: (values.note ?? '').trim(),
-      })
-      messageApi.success(`已发布版本 ${payload?.version?.version ?? values.version}`)
-      setPublishOpen(false)
-      publishForm.resetFields()
-      await loadVersions()
-      onChanged()
-    } catch (cause) {
-      messageApi.error(cause instanceof Error ? cause.message : String(cause))
+      showError(cause)
     } finally {
       setBusy(false)
     }
   }
 
-  const saveGrant = async () => {
-    const values = await grantForm.validateFields()
-    setBusy(true)
-    try {
-      await api('/capabilities/grants', {
-        action: 'grant',
-        capabilityId: capability.id,
-        clientId: values.clientId,
-        confirmUrl: (values.confirmUrl ?? '').trim(),
-        note: (values.note ?? '').trim(),
-      })
-      messageApi.success(`已分配给 ${values.clientId}`)
-      grantForm.resetFields()
-      await loadGrants()
-    } catch (cause) {
-      messageApi.error(cause instanceof Error ? cause.message : String(cause))
-    } finally {
-      setBusy(false)
-    }
-  }
+  if (row === null || row === undefined) return null
 
-  const revokeGrant = async (record) => {
-    try {
-      await api('/capabilities/grants', {
-        action: 'revoke',
-        capabilityId: capability.id,
-        clientId: record.client_id,
-      })
-      messageApi.success(`已撤销 ${record.client_id}`)
-      await loadGrants()
-    } catch (cause) {
-      messageApi.error(cause instanceof Error ? cause.message : String(cause))
-    }
-  }
+  const versionColumns = [
+    {
+      title: '版本号',
+      dataIndex: 'version',
+      width: 130,
+      render: (value) => (
+        <Space size={6}>
+          <span className="biz-mono">{value}</span>
+          {value === row.current_version && <Tag color="blue">当前</Tag>}
+        </Space>
+      ),
+    },
+    { title: '提示词模板', dataIndex: 'prompt_version', width: 110, render: (value) => <MonoText value={value} /> },
+    { title: 'SDK 制品', dataIndex: 'artifact_version', width: 110, render: (value) => <MonoText value={value} /> },
+    { title: '说明', dataIndex: 'note', render: (value) => value || <Text type="secondary">—</Text> },
+    { title: '操作者', dataIndex: 'created_by', width: 100, render: (value) => value || <Text type="secondary">—</Text> },
+    {
+      title: '发布时间',
+      dataIndex: 'created_at',
+      width: 170,
+      render: (value) => <span className="biz-mono">{formatLocalTime(value)}</span>,
+    },
+    {
+      title: '操作',
+      key: 'actions',
+      width: 80,
+      render: (_, record) => (
+        <Button type="link" size="small" onClick={() => setViewVersion(record)}>查看</Button>
+      ),
+    },
+  ]
 
-  const download = async (record) => {
-    try {
-      await downloadArtifact(record.id, `${capability.slug}-${record.version}.js`)
-    } catch (cause) {
-      messageApi.error(cause instanceof Error ? cause.message : String(cause))
-    }
-  }
+  const artifactColumns = [
+    {
+      title: '版本号',
+      dataIndex: 'version',
+      width: 130,
+      render: (value) => (
+        <Space size={6}>
+          <span className="biz-mono">{value}</span>
+          {activeArtifact?.version === value && <Tag color="green">生效</Tag>}
+        </Space>
+      ),
+    },
+    { title: '描述', dataIndex: 'description', render: (value) => value || <Text type="secondary">—</Text> },
+    { title: '大小', dataIndex: 'size', width: 90, render: (value) => <MonoText value={formatBytes(value)} /> },
+    {
+      title: 'SHA-256',
+      dataIndex: 'sha256',
+      width: 140,
+      render: (value) => <Text code>{String(value ?? '').slice(0, 12) + '…'}</Text>,
+    },
+    {
+      title: '上传时间',
+      dataIndex: 'uploaded_at',
+      width: 170,
+      render: (value) => <span className="biz-mono">{formatLocalTime(value)}</span>,
+    },
+    {
+      title: '操作',
+      key: 'actions',
+      width: 150,
+      render: (_, record) => (
+        <Space size={2}>
+          <Button
+            type="link"
+            size="small"
+            disabled={activeArtifact?.version === record.version}
+            onClick={() => void activateArtifact(record)}
+          >
+            设为生效
+          </Button>
+          <Button type="link" size="small" onClick={() => handleDownload(record)}>下载</Button>
+        </Space>
+      ),
+    },
+  ]
 
-  const downloadLinkedArtifact = async () => {
-    if (viewVersion === null) return
-    const linked = artifacts.find((item) => item.version === viewVersion.artifact_version)
-    if (linked === undefined) {
-      messageApi.warning(`制品 ${viewVersion.artifact_version ?? ''} 不在列表中`)
-      return
-    }
-    await download(linked)
-  }
+  const grantColumns = [
+    { title: '客户端', dataIndex: 'client_id', render: (value) => <span className="biz-mono">{value}</span> },
+    {
+      title: '确认地址',
+      dataIndex: 'confirm_url',
+      render: (value) => (value ? <span className="biz-mono">{value}</span> : <Text type="secondary">—</Text>),
+    },
+    {
+      title: '状态',
+      dataIndex: 'status',
+      width: 90,
+      render: (value) => (value === 'active' ? <Tag color="green">生效</Tag> : <Tag>已撤销</Tag>),
+    },
+    {
+      title: '分配时间',
+      dataIndex: 'granted_at',
+      width: 170,
+      render: (value) => <span className="biz-mono">{formatLocalTime(value)}</span>,
+    },
+    { title: '备注', dataIndex: 'note', render: (value) => value || <Text type="secondary">—</Text> },
+    {
+      title: '操作',
+      key: 'actions',
+      width: 90,
+      render: (_, record) => (
+        record.status === 'active' ? (
+          <Popconfirm
+            title={'撤销对 ' + record.client_id + ' 的分配？'}
+            okText="撤销"
+            okButtonProps={{ danger: true }}
+            cancelText="取消"
+            onConfirm={() => void doRevoke(record)}
+          >
+            <Button type="link" size="small" danger>撤销</Button>
+          </Popconfirm>
+        ) : null
+      ),
+    },
+  ]
+
+  const versionsPane = (
+    <Section
+      title="版本信息"
+      hint="发布新版本时选择要随版本生效的提示词模板；生效版本也可在提示词模板页单独切换。"
+      extra={<Button type="primary" onClick={openPublish} disabled={prompts.length === 0}>发布新版本</Button>}
+    >
+      <Table
+        size="small"
+        rowKey="id"
+        dataSource={versions}
+        columns={versionColumns}
+        pagination={false}
+        locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有发布过能力版本" /> }}
+      />
+    </Section>
+  )
+
+  const artifactsPane = (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+      <Section title="上传 SDK 制品" hint="上传后不会自动生效，请在下方列表里手动选择要生效的版本。">
+        <Form form={artifactForm} layout="vertical" requiredMark={false} style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'flex-end' }}>
+          <Form.Item name="version" label="版本号" rules={[VERSION_RULE, { required: true, message: '请填写版本号' }]} style={{ marginBottom: 0, width: 160 }}>
+            <Input placeholder="如 2.2.0" />
+          </Form.Item>
+          <Form.Item name="description" label="描述" style={{ marginBottom: 0, flex: '1 1 280px' }}>
+            <Input placeholder="这个版本改了什么（可选）" />
+          </Form.Item>
+          <Form.Item label="文件" style={{ marginBottom: 0 }}>
+            <Upload
+              accept=".js"
+              maxCount={1}
+              beforeUpload={(picked) => { setFile(picked); return false }}
+              onRemove={() => { setFile(null); return true }}
+              fileList={file === null ? [] : [{ uid: 'picked', name: file.name, status: 'done' }]}
+            >
+              <Button icon={<InboxOutlined />}>选择 .js 文件</Button>
+            </Upload>
+          </Form.Item>
+          <Button type="primary" loading={busy} onClick={() => void doUpload()}>上传</Button>
+        </Form>
+      </Section>
+      <Section title="制品列表" extra={<Text type="secondary">生效版本：{activeArtifact ? <span className="biz-mono">{activeArtifact.version}</span> : '未选择'}</Text>}>
+        <Table
+          size="small"
+          rowKey="id"
+          dataSource={artifacts}
+          columns={artifactColumns}
+          pagination={false}
+          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有上传过 SDK 制品" /> }}
+        />
+      </Section>
+    </div>
+  )
+
+  const grantsPane = (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+      <Section title="分配客户端" hint="只有被分配的客户端才能调用该能力；撤销后立即失效。">
+        <Form form={grantForm} layout="vertical" requiredMark={false} style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'flex-end' }}>
+          <Form.Item name="clientId" label="客户端" rules={[{ required: true, message: '请选择客户端' }]} style={{ marginBottom: 0, width: 220 }}>
+            <Select
+              placeholder="选择客户端"
+              options={clients
+                .filter((item) => item.status === 'active')
+                .map((item) => ({
+                  value: item.client_id,
+                  label: item.display_name ? item.display_name + ' (' + item.client_id + ')' : item.client_id,
+                }))}
+            />
+          </Form.Item>
+          <Form.Item name="confirmUrl" label="确认地址（可选）" style={{ marginBottom: 0, flex: '1 1 320px' }}>
+            <Input placeholder="http://127.0.0.1:18081/api/authorize" />
+          </Form.Item>
+          <Form.Item name="note" label="备注（可选）" style={{ marginBottom: 0, width: 200 }}>
+            <Input />
+          </Form.Item>
+          <Button type="primary" loading={busy} onClick={() => void doGrant()}>分配</Button>
+        </Form>
+      </Section>
+      <Section title="分配列表" extra={<Text type="secondary">{grants.filter((item) => item.status === 'active').length} 个生效</Text>}>
+        <Table
+          size="small"
+          rowKey="id"
+          dataSource={grants}
+          columns={grantColumns}
+          pagination={false}
+          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有分配给任何客户端" /> }}
+        />
+      </Section>
+    </div>
+  )
+
+  const promptsPane = (
+    <Section
+      title="提示词模板"
+      hint="编辑弹窗可保存当前版本或另存为新版本；哪个版本生效由你在下面手动选择。"
+      extra={<Button type="primary" onClick={openPromptEditor} disabled={editingPrompt === null}>编辑模板</Button>}
+    >
+      <Space size={12} wrap style={{ marginBottom: 16 }}>
+        <Text strong>生效版本</Text>
+        <Select
+          style={{ minWidth: 180 }}
+          value={activePrompt?.version}
+          placeholder="选择要生效的模板版本"
+          disabled={prompts.length === 0}
+          options={prompts.map((item) => ({
+            value: item.version,
+            label: 'v' + item.version + (item.version === activePrompt?.version ? '（当前生效）' : ''),
+          }))}
+          onChange={(value) => void activatePromptVersion(value)}
+        />
+        <Text type="secondary">
+          {activePrompt ? '编辑目标：v' + activePrompt.version : '当前没有生效版本'}
+        </Text>
+      </Space>
+      <PromptContent prompt={activePrompt} />
+    </Section>
+  )
 
   return (
-    <>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
       {holder}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}><Section
-          title="能力信息"
-          hint="能力池中的注册信息；运行中的请求按「当前版本」指针取制品与模板"
-          extra={
-            <Popconfirm
-              title={`删除能力 ${capability.slug}？`}
-              description="制品、模板、版本与分配记录会一并删除，不可恢复。"
-              okText="删除"
-              cancelText="取消"
-              onConfirm={removeCapability}
-            >
-              <Button danger size="small" loading={busy}>删除能力</Button>
-            </Popconfirm>
-          }
-        >
-          <Space direction="vertical" size={4} style={{ width: '100%' }}>
-            <Space wrap>
-              <Text type="secondary">slug</Text>
-              <span className="biz-mono">{capability.slug}</span>
-              <Text type="secondary">路由</Text>
-              <span className="biz-mono">{capability.route}</span>
-            </Space>
-            <Space wrap>
-              <Text type="secondary">当前版本</Text>
-              {versionTag(capability.current_version)}
-              <Text type="secondary">版本更新时间</Text>
-              <span className="biz-mono">{formatLocalTime(capability.version_updated_at)}</span>
-            </Space>
-            <Paragraph type="secondary" style={{ margin: 0 }}>{capability.description || '（无说明）'}</Paragraph>
-          </Space>
-        </Section>
+      <Section
+        title="能力信息"
+        extra={(
+          <Popconfirm
+            title="删除后能力、制品、模板与分配记录都不可恢复"
+            okText="删除"
+            okButtonProps={{ danger: true }}
+            cancelText="取消"
+            onConfirm={() => void removeCapability()}
+          >
+            <Button danger loading={busy}>删除能力</Button>
+          </Popconfirm>
+        )}
+      >
+        <Descriptions
+          column={2}
+          size="small"
+          bordered
+          items={[
+            { key: 'name', label: '名称', children: row.name || row.slug },
+            { key: 'slug', label: '标识', children: <span className="biz-mono">{row.slug}</span> },
+            { key: 'route', label: '路由', children: <span className="biz-mono">{row.route}</span> },
+            {
+              key: 'auth',
+              label: '认证模式',
+              children: row.auth_mode === 'rsa'
+                ? <Tag color="purple">RSA 签名</Tag>
+                : <Tag color="blue">业务系统确认</Tag>,
+            },
+            {
+              key: 'status',
+              label: '状态',
+              children: row.enabled ? <Tag color="green">启用</Tag> : <Tag>停用</Tag>,
+            },
+            {
+              key: 'current',
+              label: '当前版本',
+              children: row.current_version ? <span className="biz-mono">{row.current_version}</span> : <Text type="secondary">未发布</Text>,
+            },
+            {
+              key: 'activeArtifact',
+              label: '生效 SDK 制品',
+              children: activeArtifact ? <span className="biz-mono">{activeArtifact.version}</span> : <Text type="secondary">未选择</Text>,
+            },
+            {
+              key: 'activePrompt',
+              label: '生效提示词模板',
+              children: activePrompt ? <span className="biz-mono">{activePrompt.version}</span> : <Text type="secondary">未选择</Text>,
+            },
+            { key: 'description', label: '说明', span: 2, children: row.description || <Text type="secondary">—</Text> },
+          ]}
+        />
+      </Section>
 
       <Tabs
-        defaultActiveKey="grants"
+        activeKey={tab}
+        onChange={setTab}
         items={[
-          {
-            key: 'grants',
-            label: '分配',
-            children: (
-              <Section
-                        title="分配给客户端"
-                        hint="未分配的能力对任何 client 都不可用；确认地址留空时沿用 client 自己的 authorize_url"
-                        extra={<Text type="secondary">{grants.filter((item) => item.status === 'active').length} 个生效</Text>}
-                      >
-                        <Space direction="vertical" size={12} style={{ width: '100%' }}>
-                          <Form form={grantForm} layout="inline" requiredMark={false}>
-                            <Form.Item name="clientId" rules={[{ required: true, message: '选择客户端' }]}>
-                              <Select
-                                style={{ width: 180 }}
-                                placeholder="客户端"
-                                showSearch
-                                options={clients.map((item) => ({ label: item.client_id, value: item.client_id }))}
-                              />
-                            </Form.Item>
-                            <Form.Item name="confirmUrl">
-                              <Input style={{ width: 280 }} placeholder="确认接口地址（可选）" />
-                            </Form.Item>
-                            <Form.Item name="note">
-                              <Input style={{ width: 160 }} placeholder="备注（可选）" />
-                            </Form.Item>
-                            <Form.Item>
-                              <Button type="primary" loading={busy} onClick={saveGrant}>分配</Button>
-                            </Form.Item>
-                          </Form>
-                          <Table
-                            size="small"
-                            rowKey="id"
-                            pagination={false}
-                            dataSource={grants}
-                            locale={{ emptyText: <Empty description="还没有分配" /> }}
-                            columns={[
-                              {
-                                title: '客户端',
-                                dataIndex: 'client_id',
-                                width: 160,
-                                render: (v) => <span className="biz-mono">{v}</span>,
-                              },
-                              {
-                                title: '确认地址',
-                                dataIndex: 'confirm_url',
-                                ellipsis: true,
-                                render: (v) => (v ? <span className="biz-mono">{v}</span> : <Text type="secondary">沿用 client 配置</Text>),
-                              },
-                              {
-                                title: '状态',
-                                dataIndex: 'status',
-                                width: 90,
-                                render: (v) => (v === 'active' ? <Tag color="green">生效</Tag> : <Tag>已撤销</Tag>),
-                              },
-                              {
-                                title: '分配时间',
-                                dataIndex: 'granted_at',
-                                width: 170,
-                                render: (v) => <span className="biz-mono">{formatLocalTime(v)}</span>,
-                              },
-                              {
-                                title: '备注',
-                                dataIndex: 'note',
-                                width: 140,
-                                ellipsis: true,
-                                render: (v) => v ?? '—',
-                              },
-                              {
-                                title: '操作',
-                                key: 'actions',
-                                width: 80,
-                                render: (_, record) => (
-                                  record.status === 'active' ? (
-                                    <Popconfirm
-                                      title={`撤销对 ${record.client_id} 的分配`}
-                                      okText="撤销"
-                                      cancelText="取消"
-                                      onConfirm={() => revokeGrant(record)}
-                                    >
-                                      <Button type="link" size="small" danger>撤销</Button>
-                                    </Popconfirm>
-                                  ) : <Text type="secondary">—</Text>
-                                ),
-                              },
-                            ]}
-                          />
-                        </Space>
-                      </Section>
-            ),
-          },
-          {
-            key: 'artifacts',
-            label: 'SDK 制品',
-            children: (
-              <Section
-                        title="SDK 制品"
-                        hint="上传后需在「版本历史」里发布成能力版本，SDK 指纹随发布切换"
-                      >
-                        <Space direction="vertical" size={12} style={{ width: '100%' }}>
-                          <Form form={artifactForm} layout="inline" requiredMark={false}>
-                            <Form.Item name="version" rules={[VERSION_RULE]}>
-                              <Input style={{ width: 150 }} placeholder="制品版本，如 1.0.0" />
-                            </Form.Item>
-                            <Form.Item>
-                              <Upload
-                                accept=".js"
-                                maxCount={1}
-                                beforeUpload={(next) => {
-                                  setFile(next)
-                                  return false
-                                }}
-                                onRemove={() => setFile(null)}
-                                fileList={file === null ? [] : [{ uid: '-1', name: file.name, status: 'done' }]}
-                              >
-                                <Button icon={<InboxOutlined />}>选择 .js</Button>
-                              </Upload>
-                            </Form.Item>
-                            <Form.Item>
-                              <Button type="primary" loading={busy} onClick={doUpload}>上传</Button>
-                            </Form.Item>
-                          </Form>
-                          <Table
-                            size="small"
-                            rowKey="id"
-                            pagination={false}
-                            dataSource={artifacts}
-                            locale={{ emptyText: <Empty description="还没有制品" /> }}
-                            columns={[
-                              {
-                                title: '版本',
-                                dataIndex: 'version',
-                                width: 100,
-                                render: (v) => <span className="biz-mono">{v}</span>,
-                              },
-                              { title: '大小', dataIndex: 'size', width: 90 },
-                              {
-                                title: 'sha256',
-                                dataIndex: 'sha256',
-                                width: 150,
-                                render: (v) => <span className="biz-mono">{(v ?? '').slice(0, 12)}…</span>,
-                              },
-                              {
-                                title: '上传时间',
-                                dataIndex: 'uploaded_at',
-                                width: 170,
-                                render: (v) => <span className="biz-mono">{formatLocalTime(v)}</span>,
-                              },
-                              {
-                                title: '操作',
-                                key: 'actions',
-                                width: 80,
-                                render: (_, record) => (
-                                  <Button type="link" size="small" onClick={() => download(record)}>下载</Button>
-                                ),
-                              },
-                            ]}
-                          />
-                        </Space>
-                      </Section>
-            ),
-          },
-          {
-            key: 'prompts',
-            label: '提示词模板',
-            children: (
-              <Section
-                        title="提示词模板"
-                        hint="skill 化：能力说明 / 适用场景 / 输出契约 / 示例 + 硬约束 + 用户模板；保存为新版本时填写版本号"
-                      >
-                        <Space direction="vertical" size={12} style={{ width: '100%' }}>
-                          <Form form={promptForm} layout="vertical" requiredMark={false}>
-                            <Space wrap align="start">
-                              <Form.Item label="版本号" name="version" rules={[{ required: true, message: '填写版本号' }, VERSION_RULE]}>
-                                <Input style={{ width: 130 }} placeholder="1.0.0" />
-                              </Form.Item>
-                            </Space>
-                            <Form.Item label="能力说明" name="description">
-                              <Input.TextArea rows={2} placeholder="这个能力做什么、何时使用" />
-                            </Form.Item>
-                            <Form.Item label="适用场景" name="whenToUse">
-                              <Input.TextArea rows={2} placeholder="用户在什么场景下调用它" />
-                            </Form.Item>
-                            <Form.Item label="输出契约" name="outputContract">
-                              <Input.TextArea rows={2} placeholder="模型必须返回的结构（如 JSON 形状）" />
-                            </Form.Item>
-                            <Form.Item label="示例" name="examples">
-                              <Input.TextArea rows={3} placeholder="输入 → 输出示例" />
-                            </Form.Item>
-                            <Form.Item label="硬约束（system policy）" name="systemPolicy">
-                              <Input.TextArea rows={3} placeholder="不可违反的规则" />
-                            </Form.Item>
-                            <Form.Item label="用户模板（user template）" name="userTemplate" extra="变量用 {{payload.xxx}} 形式；渲染失败会直接报错">
-                              <Input.TextArea rows={5} placeholder={'请按页面数据填写表单：{{payload.fields}}'} />
-                            </Form.Item>
-                            <Button type="primary" loading={busy} onClick={savePrompt}>保存为新版本</Button>
-                          </Form>
-                          <Table
-                            size="small"
-                            rowKey="id"
-                            pagination={false}
-                            dataSource={prompts}
-                            locale={{ emptyText: <Empty description="还没有模板" /> }}
-                            columns={[
-                              {
-                                title: '版本',
-                                dataIndex: 'version',
-                                width: 100,
-                                render: (v) => <span className="biz-mono">{v}</span>,
-                              },
-                              {
-                                title: '说明',
-                                dataIndex: 'description',
-                                ellipsis: true,
-                                render: (v) => v || <Text type="secondary">—</Text>,
-                              },
-                              {
-                                title: '创建者',
-                                dataIndex: 'created_by',
-                                width: 100,
-                                render: (v) => v ?? '—',
-                              },
-                              {
-                                title: '创建时间',
-                                dataIndex: 'created_at',
-                                width: 170,
-                                render: (v) => <span className="biz-mono">{formatLocalTime(v)}</span>,
-                              },
-                              {
-                                title: '操作',
-                                key: 'actions',
-                                width: 80,
-                                render: (_, record) => (
-                                  <Button type="link" size="small" onClick={() => setViewPrompt(record)}>查看</Button>
-                                ),
-                              },
-                            ]}
-                          />
-                        </Space>
-                      </Section>
-            ),
-          },
-          {
-            key: 'versions',
-            label: '版本历史',
-            children: (
-              <Section
-                        title="版本历史"
-                        hint="能力版本独立递增，发布时记录指向的制品与模板版本；系统不限制大小"
-                        extra={
-                          <Button
-                            type="primary"
-                            onClick={() => {
-                              publishForm.resetFields()
-                              setPublishOpen(true)
-                            }}
-                          >
-                            发布新版本
-                          </Button>
-                        }
-                      >
-                        <Table
-                          size="small"
-                          rowKey="id"
-                          pagination={false}
-                          dataSource={versions}
-                          locale={{ emptyText: <Empty description="还没有发布过版本" /> }}
-                          columns={[
-                            {
-                              title: '能力版本',
-                              dataIndex: 'version',
-                              width: 100,
-                              render: (v) => <span className="biz-mono">{v}</span>,
-                            },
-                            {
-                              title: '制品版本',
-                              dataIndex: 'artifact_version',
-                              width: 110,
-                              render: versionTag,
-                            },
-                            {
-                              title: '模板版本',
-                              dataIndex: 'prompt_version',
-                              width: 110,
-                              render: versionTag,
-                            },
-                            {
-                              title: '备注',
-                              dataIndex: 'note',
-                              ellipsis: true,
-                              render: (v) => v || '—',
-                            },
-                            {
-                              title: '操作者',
-                              dataIndex: 'created_by',
-                              width: 100,
-                              render: (v) => v ?? '—',
-                            },
-                            {
-                              title: '发布时间',
-                              dataIndex: 'created_at',
-                              width: 170,
-                              render: (v) => <span className="biz-mono">{formatLocalTime(v)}</span>,
-                            },
-                            {
-                              title: '操作',
-                              key: 'actions',
-                              width: 80,
-                              render: (_, record) => (
-                                <Button type="link" size="small" onClick={() => setViewVersion(record)}>查看</Button>
-                              ),
-                            },
-                          ]}
-                        />
-                      </Section>
-            ),
-          },
+          { key: 'versions', label: '版本信息', children: versionsPane },
+          { key: 'artifacts', label: 'SDK 制品', children: artifactsPane },
+          { key: 'grants', label: '分配客户端', children: grantsPane },
+          { key: 'prompts', label: '提示词模板', children: promptsPane },
         ]}
       />
-      </div>
-
-      <Modal
-        title={viewPrompt === null ? '模板' : `模板 ${viewPrompt.version}`}
-        open={viewPrompt !== null}
-        onCancel={() => setViewPrompt(null)}
-        footer={<Button onClick={() => setViewPrompt(null)}>关闭</Button>}
-        width={720}
-      >
-        {viewPrompt !== null && (
-          <Space direction="vertical" size={8} style={{ width: '100%' }}>
-            {[
-              ['能力说明', viewPrompt.description],
-              ['适用场景', viewPrompt.when_to_use],
-              ['输出契约', viewPrompt.output_contract],
-              ['示例', viewPrompt.examples],
-              ['硬约束', viewPrompt.system_policy],
-              ['用户模板', viewPrompt.user_template],
-            ].map(([label, value]) => (
-              <div key={label}>
-                <Text strong>{label}</Text>
-                <Paragraph style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{value || '—'}</Paragraph>
-              </div>
-            ))}
-          </Space>
-        )}
-      </Modal>
-
-      <Modal
-        title={viewVersion === null ? '能力版本' : `能力版本 ${viewVersion.version}`}
-        open={viewVersion !== null}
-        onCancel={() => setViewVersion(null)}
-        footer={[
-          <Button key="close" onClick={() => setViewVersion(null)}>关闭</Button>,
-          <Button key="download" type="primary" onClick={downloadLinkedArtifact}>下载关联制品</Button>,
-        ]}
-      >
-        {viewVersion !== null && (
-          <Space direction="vertical" size={4}>
-            <span>能力版本：{versionTag(viewVersion.version)}</span>
-            <span>制品版本：{versionTag(viewVersion.artifact_version)}</span>
-            <span>模板版本：{versionTag(viewVersion.prompt_version)}</span>
-            <span>备注：{viewVersion.note || '—'}</span>
-            <span>操作者：{viewVersion.created_by ?? '—'}</span>
-            <span>发布时间：{formatLocalTime(viewVersion.created_at)}</span>
-          </Space>
-        )}
-      </Modal>
 
       <Modal
         title="发布新版本"
         open={publishOpen}
         onCancel={() => setPublishOpen(false)}
-        onOk={publishVersion}
-        okText="发布"
+        width={720}
+        destroyOnHidden
+        footer={[
+          <Button key="cancel" onClick={() => setPublishOpen(false)}>取消</Button>,
+          <Button key="save" type="primary" loading={busy} onClick={() => void doPublish()}>保存</Button>,
+        ]}
+      >
+        <Form form={publishForm} layout="vertical" requiredMark={false} style={{ marginTop: 8 }}>
+          <Form.Item
+            name="version"
+            label="能力版本号"
+            rules={[VERSION_RULE, { required: true, message: '请填写版本号' }]}
+            style={{ marginBottom: 12 }}
+          >
+            <Input placeholder="如 2.2.0" />
+          </Form.Item>
+          <Form.Item
+            name="promptVersion"
+            label="随版本生效的提示词模板"
+            extra="发布后该模板会被设为生效版本"
+            style={{ marginBottom: 12 }}
+          >
+            <Select
+              allowClear
+              placeholder="选择提示词模板版本"
+              options={prompts.map((item) => ({
+                value: item.version,
+                label: 'v' + item.version + (item.version === activePrompt?.version ? '（当前生效）' : ''),
+              }))}
+            />
+          </Form.Item>
+          <Form.Item
+            name="artifactVersion"
+            label="SDK 制品版本（可选）"
+            extra="留空表示沿用当前生效制品"
+            style={{ marginBottom: 12 }}
+          >
+            <Select
+              allowClear
+              placeholder="选择 SDK 制品版本"
+              options={artifacts.map((item) => ({
+                value: item.version,
+                label: 'v' + item.version + (item.version === activeArtifact?.version ? '（当前生效）' : ''),
+              }))}
+            />
+          </Form.Item>
+          <Form.Item name="note" label="说明（可选）" style={{ marginBottom: 12 }}>
+            <Input.TextArea rows={2} placeholder="这个版本改了什么" />
+          </Form.Item>
+        </Form>
+        <div>
+          <Text strong>所选提示词模板内容</Text>
+          <div style={{ marginTop: 8 }}><PromptContent prompt={publishPrompt} /></div>
+        </div>
+      </Modal>
+
+      <Modal
+        title={viewVersion === null ? '版本详情' : '能力版本 ' + viewVersion.version}
+        open={viewVersion !== null}
+        onCancel={() => setViewVersion(null)}
+        width={720}
+        destroyOnHidden
+        footer={[<Button key="close" onClick={() => setViewVersion(null)}>关闭</Button>]}
+      >
+        {viewVersion !== null && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <Descriptions
+              column={2}
+              size="small"
+              bordered
+              items={[
+                { key: 'version', label: '能力版本', children: <span className="biz-mono">{viewVersion.version}</span> },
+                { key: 'created', label: '发布时间', children: <span className="biz-mono">{formatLocalTime(viewVersion.created_at)}</span> },
+                { key: 'artifact', label: 'SDK 制品', children: <MonoText value={viewVersion.artifact_version} /> },
+                { key: 'prompt', label: '提示词模板', children: <MonoText value={viewVersion.prompt_version} /> },
+                { key: 'by', label: '操作者', children: viewVersion.created_by || <Text type="secondary">—</Text> },
+                { key: 'note', label: '说明', children: viewVersion.note || <Text type="secondary">—</Text> },
+              ]}
+            />
+            <div>
+              <Text strong>该版本使用的提示词模板</Text>
+              <div style={{ marginTop: 8 }}><PromptContent prompt={viewPrompt} /></div>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      <Modal
+        title={editingPrompt === null ? '编辑提示词模板' : '编辑提示词模板 v' + editingPrompt.version}
+        open={promptOpen}
+        onCancel={() => setPromptOpen(false)}
+        width={760}
+        destroyOnHidden
+        footer={[
+          <Button key="cancel" onClick={() => setPromptOpen(false)}>取消</Button>,
+          <Button key="save" loading={busy} onClick={() => void savePrompt()}>保存</Button>,
+          <Button key="saveAsNew" type="primary" loading={busy} onClick={() => void openSaveAsNew()}>保存为新版本</Button>,
+        ]}
+      >
+        <Form form={promptForm} layout="vertical" requiredMark={false} style={{ marginTop: 8 }}>
+          {PROMPT_FORM_FIELDS.map((field) => (
+            <Form.Item key={field.name} name={field.name} label={field.label} style={{ marginBottom: 12 }}>
+              <Input.TextArea rows={field.rows} />
+            </Form.Item>
+          ))}
+        </Form>
+      </Modal>
+
+      <Modal
+        title="保存为新版本"
+        open={newVersionOpen}
+        onCancel={() => setNewVersionOpen(false)}
+        onOk={() => void savePromptAsNew()}
+        okText="保存"
         cancelText="取消"
         confirmLoading={busy}
         destroyOnHidden
       >
-        <Form form={publishForm} layout="vertical" requiredMark={false} style={{ marginTop: 12 }}>
+        <Form form={newVersionForm} layout="vertical" requiredMark={false} style={{ marginTop: 8 }}>
           <Form.Item
-            label="能力版本号"
             name="version"
-            rules={[{ required: true, message: '填写版本号' }, VERSION_RULE]}
+            label="新版本号"
+            rules={[VERSION_RULE, { required: true, message: '请填写版本号' }]}
+            extra="保存后不会自动生效，请在提示词模板页选择生效版本"
           >
-            <Input placeholder="1.0.0" />
-          </Form.Item>
-          <Form.Item label="指向的制品版本" name="artifactVersion">
-            <Select
-              allowClear
-              placeholder="可选"
-              options={artifacts.map((item) => ({ label: item.version, value: item.version }))}
-            />
-          </Form.Item>
-          <Form.Item label="指向的模板版本" name="promptVersion">
-            <Select
-              allowClear
-              placeholder="可选"
-              options={prompts.map((item) => ({ label: item.version, value: item.version }))}
-            />
-          </Form.Item>
-          <Form.Item label="备注" name="note">
-            <Input.TextArea rows={2} placeholder="本次发布改了什么（可选）" />
+            <Input placeholder="如 1.1.0" />
           </Form.Item>
         </Form>
       </Modal>
-    </>
+    </div>
   )
 }

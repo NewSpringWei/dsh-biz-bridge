@@ -54,13 +54,15 @@ function ensureDir(dir: string): { ok: boolean; message?: string } {
 }
 
 /**
- * 用平台默认文件管理器打开目录。
+ * 拉起一个后台进程，把「同步异常 / 异步 error / 超时」折算成结果。
  *
- * `explorer.exe` 成功时也常返回非 0，所以这里不看退出码，只看能不能拉起进程：
- * 同步抛错与异步 `error` 事件都折算成 `ok:false`，并带上可读的 message。
+ * `explorer.exe` 成功时也常返回非 0，退出码不可信，只看进程有没有被拉起。
  */
-function reveal(dir: string): Promise<{ ok: boolean; message?: string }> {
-  const command = process.platform === 'win32' ? 'explorer.exe' : process.platform === 'darwin' ? 'open' : 'xdg-open'
+function spawnDetached(
+  command: string,
+  args: string[],
+  windowsVerbatimArguments = false,
+): Promise<{ ok: boolean; message?: string }> {
   return new Promise(resolve => {
     let settled = false
     const finish = (result: { ok: boolean; message?: string }): void => {
@@ -70,23 +72,48 @@ function reveal(dir: string): Promise<{ ok: boolean; message?: string }> {
     }
     let child
     try {
-      child = spawn(command, [dir], { detached: true, stdio: 'ignore' })
+      child = spawn(command, args, { detached: true, stdio: 'ignore', windowsVerbatimArguments })
     } catch (error) {
       finish({ ok: false, message: error instanceof Error ? error.message : String(error) })
       return
     }
     child.once('error', error => {
-      finish({ ok: false, message: `${command} 启动失败：${error instanceof Error ? error.message : String(error)}` })
+      const detail = error instanceof Error ? error.message : String(error)
+      const code = (error as { code?: string } | null)?.code
+      finish({ ok: false, message: `${command} 启动失败：${detail}${code ? ` (${code})` : ''}` })
     })
     child.once('spawn', () => {
-      // 进程拉起来了：explorer 会把窗口交给桌面，退出码不可信，直接算成功。
+      // 进程拉起来了：文件管理器会把窗口交给桌面，退出码不可信，直接算成功。
       finish({ ok: true })
     })
     // `spawn` 事件理论上先到；留一个超时兜底，避免永远挂着。
-    const timer = setTimeout(() => { finish({ ok: true }) }, 350)
+    const timer = setTimeout(() => { finish({ ok: true }) }, 800)
     timer.unref()
     child.unref()
   })
+}
+
+/**
+ * 用平台默认文件管理器打开目录。
+ *
+ * Windows 上 `explorer.exe` 有一个「点了没反应」的已知场景：宿主权限受限时
+ * explorer 会把请求转交给已有实例再静默退出，窗口不出现，但 spawn 事件已经
+ * 成功，旧实现因此只看到 200。这里在 explorer 拉不起来时回退到
+ * `cmd /c start`（ShellExecute 语义），并把两次失败原因都带回界面。
+ */
+async function reveal(dir: string): Promise<{ ok: boolean; message?: string }> {
+  if (process.platform === 'win32') {
+    const viaExplorer = await spawnDetached('explorer.exe', [dir])
+    if (viaExplorer.ok) return viaExplorer
+    const viaStart = await spawnDetached('cmd.exe', ['/d', '/s', '/c', `start "" "${dir}"`], true)
+    if (viaStart.ok) return viaStart
+    return {
+      ok: false,
+      message: `${viaExplorer.message ?? 'explorer 启动失败'}；${viaStart.message ?? 'cmd start 启动失败'}`,
+    }
+  }
+  const command = process.platform === 'darwin' ? 'open' : 'xdg-open'
+  return spawnDetached(command, [dir])
 }
 
 /** 可注入的依赖：测试里替换 `reveal` / `resolveDir`，生产走默认实现。 */

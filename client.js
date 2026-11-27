@@ -96,6 +96,7 @@ window.__ModuleLoader__.load({
         openLogsOk: '已在文件管理器中打开',
         openLogsFailTitle: '打开日志文件夹失败',
         openLogsFailHint: '可以手动打开下面的目录：',
+        openLogsHostHint: '若反复失败，请确认 dsh GUI 仍在运行：打开本地文件夹这一步由宿主进程完成。',
         reasonManagedStopped: '服务已停止，可以启动。',
         reasonOrphan: '上次记录的实例进程已不在（被外部终止）；启动时会补一条终止记录并重新拉起。',
         reasonConflicting: '进程在但健康探针不应答，可能仍在启动，或端口被占用。',
@@ -198,6 +199,7 @@ window.__ModuleLoader__.load({
         openLogsOk: 'Opened in the file manager',
         openLogsFailTitle: 'Could not open the log folder',
         openLogsFailHint: 'Open this folder manually:',
+        openLogsHostHint: 'If this keeps failing, check that the dsh GUI is still running: the host process opens local folders for the panel.',
         reasonManagedStopped: 'The service is stopped and can be started.',
         reasonOrphan: 'The last recorded instance is gone (terminated from outside); starting appends a killed record and launches a new one.',
         reasonConflicting: 'The process is alive but the health probe does not answer — still starting, or the port is taken.',
@@ -634,10 +636,18 @@ window.__ModuleLoader__.load({
         setOpened(false)
         setOpenError(null)
         try {
-          const response = await fetch(new URL('/bizbridge/panel/open-logs', window.location.origin), {
-            method: 'POST',
-            headers: { accept: 'application/json' },
-          })
+          const controller = new AbortController()
+          const timeout = setTimeout(() => controller.abort(), 10000)
+          let response
+          try {
+            response = await fetch(new URL('/bizbridge/panel/open-logs', window.location.origin), {
+              method: 'POST',
+              headers: { accept: 'application/json' },
+              signal: controller.signal,
+            })
+          } finally {
+            clearTimeout(timeout)
+          }
           const body = await response.json().catch(() => null)
           const dir = body && typeof body.dir === 'string' ? body.dir : logDir
           if (!response.ok) {
@@ -679,6 +689,7 @@ window.__ModuleLoader__.load({
         },
           h('div', { style: style.modalBody },
             h('div', { style: style.error }, h(StateDot, { state: 'error' }), openError?.message ?? ''),
+            h('div', { style: style.hint }, t('openLogsHostHint')),
             openError?.dir ? h('div', { style: style.hint }, `${t('openLogsFailHint')} ${openError.dir}`) : null)))
     }
 

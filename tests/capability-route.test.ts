@@ -1,8 +1,8 @@
 /**
- * 浏览器能力路由与指纹/确认链路测试（P4 S5）。
+ * 浏览器能力路由测试（v3：能力池 + 分配）。
  *
- * 覆盖：路径解析、SDK 下发（指纹三态）、BFF 前置拒绝（版本/指纹/确认/模板）、
- * 直调 stream 的提交体组装、Authorizer 的 fail-closed 分支。
+ * 覆盖：路径解析（新两段 / 旧三段兼容）、SDK 下发（指纹三态）、
+ * BFF 前置拒绝（client/分配/指纹/模板/authMode）、直调 stream 的提交体组装与模型锁定。
  */
 
 import { test } from 'node:test'
@@ -14,6 +14,7 @@ import { createHash } from 'node:crypto'
 import { openBridgeDb, type BridgeDb } from '../src/core/db.ts'
 import { AuditLog } from '../src/biz/audit.ts'
 import { CapabilityStore } from '../src/biz/capability-store.ts'
+import { CapabilityGrantStore } from '../src/biz/capability-grant.ts'
 import { ArtifactStore } from '../src/biz/artifact-store.ts'
 import { PromptTemplate } from '../src/biz/prompt-template.ts'
 import { ClientRegistry } from '../src/biz/client-registry.ts'
@@ -28,6 +29,8 @@ import {
 import {
   AuthModeMismatchError,
   BffBodyInvalidError,
+  CapabilityNotFoundError,
+  ForbiddenError,
   SdkFingerprintInvalidError,
   SdkFingerprintMismatchError,
 } from '../src/shared/errors.ts'
@@ -82,6 +85,7 @@ function makeHarness(options: { published?: boolean } = {}): Harness {
   const clientRegistry = new ClientRegistry(db)
   clientRegistry.upsert({ clientId: 'acme', publicKey: 'pk', scope: ['stream'], authorizeUrl: 'https://biz.test/authorize' })
   const capabilityStore = new CapabilityStore(db, { audit: auditLog })
+  const capabilityGrantStore = new CapabilityGrantStore(db, { audit: auditLog })
   const artifactStore = new ArtifactStore(db, { rootDir, audit: auditLog })
   const promptTemplate = new PromptTemplate(db, { audit: auditLog })
   const authorizer = new Authorizer({
@@ -94,18 +98,24 @@ function makeHarness(options: { published?: boolean } = {}): Harness {
     auditLog,
     clientRegistry,
     capabilityStore,
+    capabilityGrantStore,
     artifactStore,
     promptTemplate,
     authorizer,
     fileLogger: { info: () => {}, warn: () => {}, error: () => {} },
   } as unknown as BridgeRuntime
 
-  const capability = capabilityStore.create({ clientId: 'acme', slug: 'hello' })
-  artifactStore.upload({ clientId: 'acme', slug: 'hello', version: '1.0.0', fileName: 'sdk.js', bytes: SDK_BYTES })
+  const capability = capabilityStore.create({ slug: 'hello', name: '填表助手' })
+  artifactStore.upload({ slug: 'hello', version: '1.0.0', fileName: 'sdk.js', bytes: SDK_BYTES })
+  capabilityGrantStore.grant({ capabilityId: capability.id, clientId: 'acme' })
   if (options.published !== false) {
     artifactStore.publish(capability.id, '1.0.0')
-    promptTemplate.save(capability.id, { systemPolicy: 'policy', userTemplate: 'biz={{bizId}}' })
-    promptTemplate.publish(capability.id, '1')
+    promptTemplate.save(capability.id, {
+      version: '1.0.0',
+      systemPolicy: 'policy',
+      userTemplate: 'biz={{bizId}}',
+    })
+    promptTemplate.publish(capability.id, '1.0.0')
   }
   return { db, runtime, rootDir, capabilityId: capability.id, artifactSha: SDK_SHA }
 }
@@ -120,48 +130,71 @@ function chatRequest(body: unknown): unknown {
   return {
     headers: { cookie: 'sid=abc', authorization: 'Bearer x', 'x-tenant': 't1' },
     socket: { remoteAddress: '127.0.0.1' },
-    url: '/bizbridge/cap/acme/hello/chat',
+    url: '/bizbridge/cap/hello/chat',
     async *[Symbol.asyncIterator]() {
       yield raw
     },
   }
 }
 
-test('parseCapabilityPath：命中 sdk.js / chat，其它返回 null', () => {
-  assert.deepEqual(parseCapabilityPath('/bizbridge/cap/acme/hello/sdk.js'), {
-    clientId: 'acme', slug: 'hello', action: 'sdk.js',
-  })
+const CHAT_BASE = {
+  version: 'bff/req/1',
+  clientId: 'acme',
+  sessionId: 's',
+  bizId: 'b',
+  sdkFingerprint: `sha256:${SDK_SHA}`,
+  payload: {},
+}
+
+test('parseCapabilityPath：新两段与旧三段兼容，其它返回 null', () => {
+  assert.deepEqual(parseCapabilityPath('/bizbridge/cap/hello/sdk.js'), { slug: 'hello', action: 'sdk.js' })
+  assert.deepEqual(parseCapabilityPath('/bizbridge/cap/hello/chat'), { slug: 'hello', action: 'chat' })
   assert.deepEqual(parseCapabilityPath('/bizbridge/cap/acme/hello/chat'), {
-    clientId: 'acme', slug: 'hello', action: 'chat',
+    slug: 'hello', action: 'chat', legacyClientId: 'acme',
   })
-  assert.equal(parseCapabilityPath('/bizbridge/cap/acme/hello'), null)
-  assert.equal(parseCapabilityPath('/bizbridge/cap/acme/hello/other'), null)
+  assert.equal(parseCapabilityPath('/bizbridge/cap/hello'), null)
+  assert.equal(parseCapabilityPath('/bizbridge/cap/hello/other'), null)
   assert.equal(parseCapabilityPath('/bizbridge/api/v1/stream'), null)
 })
 
-test('SDK 下发：指纹匹配返回字节，未发布/格式错/不匹配各自拒绝', () => {
+test('SDK 下发：指纹匹配返回字节；格式错/不匹配/未发布各自拒绝', () => {
   const h = makeHarness()
   try {
-    const target = parseCapabilityPath('/bizbridge/cap/acme/hello/sdk.js')!
+    const target = parseCapabilityPath('/bizbridge/cap/hello/sdk.js')!
     const res = fakeResponse()
-    handleCapabilitySdk(h.runtime, { url: `/bizbridge/cap/acme/hello/sdk.js?fp=sha256:${h.artifactSha}` } as never, res as never, target)
+    handleCapabilitySdk(h.runtime, { url: `/bizbridge/cap/hello/sdk.js?fp=sha256:${h.artifactSha}` } as never, res as never, target)
     assert.equal(res.status, 200)
     assert.equal(res.headers['content-type'], 'application/javascript; charset=utf-8')
     assert.equal(res.body, SDK_BYTES.toString())
 
     assert.throws(
-      () => handleCapabilitySdk(h.runtime, { url: '/bizbridge/cap/acme/hello/sdk.js' } as never, fakeResponse() as never, target),
+      () => handleCapabilitySdk(h.runtime, { url: '/bizbridge/cap/hello/sdk.js' } as never, fakeResponse() as never, target),
       (error: unknown) => error instanceof SdkFingerprintInvalidError,
     )
     assert.throws(
       () => handleCapabilitySdk(
         h.runtime,
-        { url: `/bizbridge/cap/acme/hello/sdk.js?fp=sha256:${'b'.repeat(64)}` } as never,
+        { url: `/bizbridge/cap/hello/sdk.js?fp=sha256:${'b'.repeat(64)}` } as never,
         fakeResponse() as never,
         target,
       ),
       (error: unknown) => error instanceof SdkFingerprintMismatchError,
     )
+
+    const unpub = makeHarness({ published: false })
+    try {
+      assert.throws(
+        () => handleCapabilitySdk(
+          unpub.runtime,
+          { url: `/bizbridge/cap/hello/sdk.js?fp=sha256:${unpub.artifactSha}` } as never,
+          fakeResponse() as never,
+          target,
+        ),
+        (error: unknown) => error instanceof CapabilityNotFoundError && error.message.includes('no published artifact'),
+      )
+    } finally {
+      cleanup(unpub)
+    }
   } finally {
     cleanup(h)
   }
@@ -170,7 +203,7 @@ test('SDK 下发：指纹匹配返回字节，未发布/格式错/不匹配各�
 test('BFF：外层版本/字段非法 → BffBodyInvalidError；指纹不符 → 拒绝且不触达 authorize', async () => {
   const h = makeHarness()
   try {
-    const target = parseCapabilityPath('/bizbridge/cap/acme/hello/chat')!
+    const target = parseCapabilityPath('/bizbridge/cap/hello/chat')!
     await assert.rejects(
       handleCapabilityChat(h.runtime, chatRequest({ sessionId: 's', bizId: 'b' }) as never, fakeResponse() as never, target),
       (error: unknown) => error instanceof BffBodyInvalidError,
@@ -178,64 +211,73 @@ test('BFF：外层版本/字段非法 → BffBodyInvalidError；指纹不符 →
     await assert.rejects(
       handleCapabilityChat(
         h.runtime,
-        chatRequest({
-          version: 'bff/req/1', sessionId: 's', bizId: 'b', sdkFingerprint: `sha256:${'c'.repeat(64)}`, payload: {},
-        }) as never,
+        chatRequest({ ...CHAT_BASE, sdkFingerprint: `sha256:${'c'.repeat(64)}` }) as never,
         fakeResponse() as never,
         target,
       ),
       (error: unknown) => error instanceof SdkFingerprintMismatchError,
     )
-    // 指纹不通过时没有 authorize 审计，证明没触达业务后端。
     assert.equal(h.runtime.auditLog.tail(20).filter((row) => row.action.startsWith('authorize.')).length, 0)
   } finally {
     cleanup(h)
   }
 })
 
-test('BFF：未发布模板 → InvalidRequestError；authMode 不是 authorize → 403', async () => {
-  const h = makeHarness({ published: false })
+test('BFF：client 不存在 / 已停用 / 未分配能力 → 403', async () => {
+  const h = makeHarness()
+  const isForbidden = (error: unknown) => error instanceof ForbiddenError
   try {
-    const target = parseCapabilityPath('/bizbridge/cap/acme/hello/chat')!
+    const target = parseCapabilityPath('/bizbridge/cap/hello/chat')!
     await assert.rejects(
-      handleCapabilityChat(
-        h.runtime,
-        chatRequest({
-          version: 'bff/req/1', sessionId: 's', bizId: 'b', sdkFingerprint: `sha256:${SDK_SHA}`, payload: { a: 1 },
-        }) as never,
-        fakeResponse() as never,
-        target,
-      ),
-      (error: unknown) => error instanceof Error && error.message.includes('no published artifact'),
+      handleCapabilityChat(h.runtime, chatRequest({ ...CHAT_BASE, clientId: 'nobody' }) as never, fakeResponse() as never, target),
+      isForbidden,
     )
-
-    const h2 = makeHarness()
-    try {
-      const capability = h2.runtime.capabilityStore.byId(h2.capabilityId)!
-      h2.runtime.capabilityStore.update(capability.id, { authMode: 'rsa' })
-      await assert.rejects(
-        handleCapabilityChat(
-          h2.runtime,
-          chatRequest({
-            version: 'bff/req/1', sessionId: 's', bizId: 'b', sdkFingerprint: `sha256:${SDK_SHA}`, payload: {},
-          }) as never,
-          fakeResponse() as never,
-          target,
-        ),
-        (error: unknown) => error instanceof AuthModeMismatchError,
-      )
-    } finally {
-      cleanup(h2)
-    }
+    h.runtime.clientRegistry.setStatus('acme', 'disabled')
+    await assert.rejects(
+      handleCapabilityChat(h.runtime, chatRequest(CHAT_BASE) as never, fakeResponse() as never, target),
+      isForbidden,
+    )
+    h.runtime.clientRegistry.setStatus('acme', 'active')
+    h.runtime.capabilityGrantStore.revoke(h.capabilityId, 'acme')
+    await assert.rejects(
+      handleCapabilityChat(h.runtime, chatRequest(CHAT_BASE) as never, fakeResponse() as never, target),
+      (error: unknown) => error instanceof ForbiddenError && error.message.includes('not granted'),
+    )
   } finally {
     cleanup(h)
   }
 })
 
+test('BFF：能力未发布 → no published artifact；authMode rsa → AuthModeMismatchError', async () => {
+  const h = makeHarness({ published: false })
+  try {
+    const target = parseCapabilityPath('/bizbridge/cap/hello/chat')!
+    await assert.rejects(
+      handleCapabilityChat(h.runtime, chatRequest(CHAT_BASE) as never, fakeResponse() as never, target),
+      (error: unknown) => error instanceof CapabilityNotFoundError && error.message.includes('no published artifact'),
+    )
+  } finally {
+    cleanup(h)
+  }
+
+  const h2 = makeHarness()
+  try {
+    const target = parseCapabilityPath('/bizbridge/cap/hello/chat')!
+    const capability = h2.runtime.capabilityStore.byId(h2.capabilityId)!
+    h2.runtime.capabilityStore.update(capability.id, { authMode: 'rsa' })
+    await assert.rejects(
+      handleCapabilityChat(h2.runtime, chatRequest(CHAT_BASE) as never, fakeResponse() as never, target),
+      (error: unknown) => error instanceof AuthModeMismatchError,
+    )
+  } finally {
+    cleanup(h2)
+  }
+})
+
 test('buildBffStreamBody：会话隔离命名与 capability 标记', () => {
-  const body = buildBffStreamBody({ clientId: 'acme', slug: 'hello', action: 'chat' }, { sessionId: 'biz-s', bizId: 'B-1' }, 'hi')
+  const target = { slug: 'hello', action: 'chat' as const }
+  const body = buildBffStreamBody(target, 'acme', { sessionId: 'biz-s', bizId: 'B-1' }, 'hi')
   assert.equal(body.session_id, 'cap-hello-B-1')
-  // 必须满足 stream 提交的线上 id 规则（曾经写成 `slug:bizId`，被 validateSubmit 拒掉）
   assert.match(String(body.session_id), /^[A-Za-z0-9_-]{1,128}$/)
   assert.equal(body.biz_id, 'B-1')
   assert.equal(body.prompt, 'hi')
@@ -243,13 +285,15 @@ test('buildBffStreamBody：会话隔离命名与 capability 标记', () => {
     clientId: 'acme', slug: 'hello', bizId: 'B-1', sessionId: 'biz-s',
   })
 
-  const long = buildBffStreamBody({ clientId: 'acme', slug: 'hello', action: 'chat' }, { sessionId: 's', bizId: 'x'.repeat(120) }, 'hi')
+  const long = buildBffStreamBody(target, 'acme', { sessionId: 's', bizId: 'x'.repeat(120) }, 'hi')
   assert.ok(String(long.session_id).length <= 128, 'session_id 超长要截断')
 })
 
 test('buildBffStreamBody：client 锁定的模型覆盖请求 options，未锁定字段照旧', () => {
+  const target = { slug: 'hello', action: 'chat' as const }
   const locked = buildBffStreamBody(
-    { clientId: 'acme', slug: 'hello', action: 'chat' },
+    target,
+    'acme',
     {
       sessionId: 'biz-s',
       bizId: 'B-2',
@@ -265,7 +309,8 @@ test('buildBffStreamBody：client 锁定的模型覆盖请求 options，未锁�
   assert.equal(params.maxTokens, 900)
 
   const partial = buildBffStreamBody(
-    { clientId: 'acme', slug: 'hello', action: 'chat' },
+    target,
+    'acme',
     { sessionId: 's', bizId: 'B-3', options: { provider: 'browser-p', model: 'browser-m' } },
     'hi',
     { model: 'deepseek-flash' },

@@ -13,7 +13,7 @@
 import { BizError } from '../shared/errors.ts'
 
 /** 当前 biz 层 schema 版本。新增一组表/列时 +1，并补一条 `BIZ_MIGRATIONS`。 */
-export const BIZ_SCHEMA_VERSION = 2
+export const BIZ_SCHEMA_VERSION = 3
 
 /**
  * 迁移只需要的最小连接面（`BridgeDb` 内部的 `DbConnection` 结构兼容）：
@@ -128,6 +128,78 @@ CREATE INDEX IF NOT EXISTS idx_biz_audit_action ON biz_audit (action);
 ALTER TABLE biz_client ADD COLUMN model_provider TEXT NOT NULL DEFAULT '';
 ALTER TABLE biz_client ADD COLUMN model_name TEXT NOT NULL DEFAULT '';
 ALTER TABLE biz_client ADD COLUMN reasoning_effort TEXT NOT NULL DEFAULT '';
+`,
+  3: `
+-- v3：能力不再绑定 client；新增「分配（grant）」与「能力版本历史」；
+-- 提示词升级为 skill 式描述；路由归一为 /bizbridge/cap/<slug>/。
+ALTER TABLE biz_capability ADD COLUMN name TEXT NOT NULL DEFAULT '';
+ALTER TABLE biz_capability ADD COLUMN description TEXT NOT NULL DEFAULT '';
+ALTER TABLE biz_capability ADD COLUMN version_updated_at TEXT;
+
+ALTER TABLE biz_prompt ADD COLUMN description TEXT NOT NULL DEFAULT '';
+ALTER TABLE biz_prompt ADD COLUMN when_to_use TEXT NOT NULL DEFAULT '';
+ALTER TABLE biz_prompt ADD COLUMN examples TEXT NOT NULL DEFAULT '';
+ALTER TABLE biz_prompt ADD COLUMN output_contract TEXT NOT NULL DEFAULT '';
+
+CREATE TABLE IF NOT EXISTS biz_capability_grant (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  capability_id INTEGER NOT NULL,
+  client_id     TEXT NOT NULL,
+  confirm_url   TEXT,
+  status        TEXT NOT NULL DEFAULT 'active',
+  granted_by    TEXT NOT NULL DEFAULT 'admin',
+  granted_at    TEXT NOT NULL,
+  revoked_at    TEXT,
+  note          TEXT,
+  UNIQUE (capability_id, client_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_biz_capability_grant_client ON biz_capability_grant (client_id);
+CREATE INDEX IF NOT EXISTS idx_biz_capability_grant_capability ON biz_capability_grant (capability_id);
+
+CREATE TABLE IF NOT EXISTS biz_capability_version (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  capability_id    INTEGER NOT NULL,
+  version          TEXT NOT NULL,
+  artifact_version TEXT,
+  prompt_version   TEXT,
+  note             TEXT,
+  created_by       TEXT,
+  created_at       TEXT NOT NULL,
+  UNIQUE (capability_id, version)
+);
+
+CREATE INDEX IF NOT EXISTS idx_biz_capability_version_capability ON biz_capability_version (capability_id);
+
+-- 旧数据：client 绑定的能力 = 公共能力 + 该 client 的一条分配记录。
+INSERT OR IGNORE INTO biz_capability_grant (capability_id, client_id, confirm_url, status, granted_by, granted_at, note)
+  SELECT id, client_id, NULL, 'active', 'migration', created_at, 'migrated from client-bound capability'
+  FROM biz_capability
+  WHERE client_id <> '';
+
+UPDATE biz_capability SET name = slug WHERE name = '';
+
+UPDATE biz_capability
+  SET route = '/bizbridge/cap/' || slug || '/'
+  WHERE client_id <> ''
+    AND route <> '/bizbridge/cap/' || slug || '/'
+    AND NOT EXISTS (
+      SELECT 1 FROM biz_capability other
+      WHERE other.id <> biz_capability.id
+        AND other.route = '/bizbridge/cap/' || biz_capability.slug || '/'
+    );
+
+-- slug 在旧库里可以跨 client 重复；只清理不重复的行，重复行保留旧绑定不影响新能力池。
+UPDATE biz_capability
+  SET client_id = ''
+  WHERE client_id <> ''
+    AND NOT EXISTS (
+      SELECT 1 FROM biz_capability other
+      WHERE other.id <> biz_capability.id AND other.slug = biz_capability.slug
+    );
+
+-- 旧提示词版本是纯整数（1、2…）；统一成三段式，便于与能力版本并列展示。
+UPDATE biz_prompt SET version = version || '.0.0' WHERE version NOT LIKE '%.%.%';
 `,
 }
 

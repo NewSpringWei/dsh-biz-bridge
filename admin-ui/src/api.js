@@ -83,9 +83,9 @@ export async function logout() {
   })
 }
 
-/** 制品上传（原始字节 + x-file-name）。 */
-export async function uploadArtifact({ clientId, slug, version, file }) {
-  const query = new URLSearchParams({ clientId, slug, version })
+/** 制品上传（原始字节 + x-file-name；v3 制品属于能力池，不再带 clientId）。 */
+export async function uploadArtifact({ slug, version, file }) {
+  const query = new URLSearchParams({ slug, version })
   const response = await fetch(`${ADMIN_API}/capabilities/artifact?${query.toString()}`, {
     method: 'POST',
     headers: {
@@ -105,6 +105,31 @@ export async function uploadArtifact({ clientId, slug, version, file }) {
     throw new AdminApiError(code, payload?.error?.message ?? '上传失败')
   }
   return payload
+}
+
+/** 制品下载：GET 后交给浏览器保存为 fileName。 */
+export async function downloadArtifact(artifactId, fileName) {
+  const response = await fetch(`${ADMIN_API}/capabilities/artifact/download?id=${encodeURIComponent(artifactId)}`, {
+    credentials: 'same-origin',
+  })
+  if (response.status === 401) {
+    sessionExpiredHandler()
+    throw new SessionExpiredError()
+  }
+  if (!response.ok) {
+    const payload = await readJson(response)
+    const code = payload?.error?.code ?? `HTTP_${response.status}`
+    throw new AdminApiError(code, payload?.error?.message ?? '下载失败')
+  }
+  const blob = await response.blob()
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = fileName
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  URL.revokeObjectURL(url)
 }
 
 /** 会话探测：概览接口能通即视为已登录（401 不弹全局提示）。 */

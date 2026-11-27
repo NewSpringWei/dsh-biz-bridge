@@ -213,7 +213,8 @@ export class CapabilityNotFoundError extends BizError {
 /** 同一 client 下 slug 已存在 → 409。 */
 export class CapabilityExistsError extends BizError {
   constructor(clientId: string, slug: string) {
-    super('E_CAPABILITY_EXISTS', `capability "${slug}" already exists for client "${clientId}"`, { clientId, slug })
+    const where = clientId === '' ? '' : ` for client "${clientId}"`
+    super('E_CAPABILITY_EXISTS', `capability "${slug}" already exists${where}`, { clientId, slug })
     this.name = 'CapabilityExistsError'
   }
 }

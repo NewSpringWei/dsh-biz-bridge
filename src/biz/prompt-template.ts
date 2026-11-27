@@ -1,18 +1,19 @@
 /**
- * P4 提示词模板（exec-capability-core.md §3.4）。
+ * 提示词模板（P4 §3.4，v3 重构为 skill 式提示词工程）。
  *
- * - 版本只增不删：`save` 自动生成下一个版本号（`1`、`2`、…），发布态由
- *   `biz_prompt.published` 表达，同一能力至多一行 published=1。
- * - 渲染器自实现（不引模板引擎）：只做 `{{name}}` / `{{a.b}}` 变量替换，
- *   未提供的变量替换为空串——模板里不允许出现可执行表达式。
- * - `systemPolicy` 后续由 systemPrompt.section 注入，`userTemplate` 渲染后
- *   作为 user content（§5 接法）。
+ * - 版本号由使用者填写三段式（0..999），系统只校验格式与唯一性，不比较大小、不自动递增。
+ * - 提示词分块：description / when_to_use / examples / output_contract 是 skill 式说明，
+ *   system_policy 是硬约束，user_template 用 `{{var}}` 变量渲染业务数据。
+ * - 发布态由 `biz_prompt.published` 表达，同一能力至多一行 published=1。
+ * - 渲染器自实现：只做 `{{name}}` / `{{a.b}}` 替换，缺失变量为空串；
+ *   单次替换，替换结果里再次出现的占位符不会二次展开（防注入递归）。
  */
 
 import type { DbConnection } from '../core/db.ts'
 import { nowIso } from '../core/db.ts'
 import { CapabilityNotFoundError, InvalidRequestError } from '../shared/errors.ts'
 import type { AuditLog } from './audit.ts'
+import { assertThreePartVersion } from './version.ts'
 
 /** 提示词版本行（`biz_prompt`）。 */
 export interface PromptRow {
@@ -21,14 +22,24 @@ export interface PromptRow {
   version: string
   system_policy: string
   user_template: string
+  description: string
+  when_to_use: string
+  examples: string
+  output_contract: string
   published: boolean
   created_by: string | null
   created_at: string
 }
 
 export interface SavePromptInput {
+  /** 三段式版本号（必填，由使用者决定）。 */
+  version: string
   systemPolicy: string
   userTemplate: string
+  description?: string
+  whenToUse?: string
+  examples?: string
+  outputContract?: string
   createdBy?: string | null
 }
 
@@ -42,12 +53,17 @@ export interface PromptTemplateOptions {
 const PLACEHOLDER_RE = /\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}/g
 
 function mapRow(row: Record<string, unknown>): PromptRow {
+  const optional = (value: unknown): string => (value === null || value === undefined ? '' : String(value))
   return {
     id: Number(row.id),
     capability_id: Number(row.capability_id),
     version: String(row.version),
     system_policy: String(row.system_policy ?? ''),
     user_template: String(row.user_template ?? ''),
+    description: optional(row.description),
+    when_to_use: optional(row.when_to_use),
+    examples: optional(row.examples),
+    output_contract: optional(row.output_contract),
     published: Number(row.published) !== 0,
     created_by: row.created_by === null || row.created_by === undefined ? null : String(row.created_by),
     created_at: String(row.created_at),
@@ -84,18 +100,33 @@ export class PromptTemplate {
     this.now = options.now ?? nowIso
   }
 
-  /** 存一版新模板（版本号自动 +1），返回该行。 */
+  /** 存一版新模板；版本号由使用者填写，同能力重复 → 400。 */
   save(capabilityId: number, input: SavePromptInput, actor = 'admin'): PromptRow {
     if (this.findCapability(capabilityId) === null) {
       throw new CapabilityNotFoundError(`capability ${capabilityId} does not exist`)
     }
-    const version = String(this.nextVersionNumber(capabilityId))
+    const version = assertThreePartVersion(input.version)
+    if (this.findVersion(capabilityId, version) !== null) {
+      throw new InvalidRequestError(`prompt version "${version}" already exists for capability ${capabilityId}`)
+    }
     const row = this.db
       .prepare(
-        `INSERT INTO biz_prompt (capability_id, version, system_policy, user_template, published, created_by, created_at)
-         VALUES (?, ?, ?, ?, 0, ?, ?)`,
+        `INSERT INTO biz_prompt
+           (capability_id, version, system_policy, user_template, description, when_to_use, examples, output_contract, published, created_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
       )
-      .run(capabilityId, version, input.systemPolicy, input.userTemplate, input.createdBy ?? null, this.now())
+      .run(
+        capabilityId,
+        version,
+        input.systemPolicy,
+        input.userTemplate,
+        input.description ?? '',
+        input.whenToUse ?? '',
+        input.examples ?? '',
+        input.outputContract ?? '',
+        input.createdBy ?? null,
+        this.now(),
+      )
     const saved = this.findVersion(capabilityId, version)
     if (saved === null) throw new Error('prompt version vanished after insert')
     this.log(`prompt saved: capability ${capabilityId} v${version}`)
@@ -174,17 +205,18 @@ export class PromptTemplate {
       stringifyVariable(lookupPath(variables, name)))
   }
 
-  private nextVersionNumber(capabilityId: number): number {
-    const row = this.db
-      .prepare('SELECT COUNT(*) AS n FROM biz_prompt WHERE capability_id = ?')
-      .get(capabilityId) as { n?: unknown } | undefined
-    // 只增不删的语义下 count+1 等价于 max+1；仍以 max 兜底，避免手工插行造成重号。
-    const maxRow = this.db
-      .prepare('SELECT MAX(CAST(version AS INTEGER)) AS m FROM biz_prompt WHERE capability_id = ?')
-      .get(capabilityId) as { m?: unknown } | undefined
-    const max = Number(maxRow?.m ?? 0)
-    const count = Number(row?.n ?? 0)
-    return Math.max(max, count) + 1
+  /**
+   * skill 式系统提示词：description / when_to_use / output_contract / examples + 硬约束。
+   * 空块跳过，避免把标题塞进空内容。
+   */
+  systemText(row: PromptRow): string {
+    const blocks: string[] = []
+    if (row.description.trim() !== '') blocks.push(`## 能力说明\n${row.description.trim()}`)
+    if (row.when_to_use.trim() !== '') blocks.push(`## 适用场景\n${row.when_to_use.trim()}`)
+    if (row.output_contract.trim() !== '') blocks.push(`## 输出契约\n${row.output_contract.trim()}`)
+    if (row.examples.trim() !== '') blocks.push(`## 示例\n${row.examples.trim()}`)
+    if (row.system_policy.trim() !== '') blocks.push(`## 硬约束\n${row.system_policy.trim()}`)
+    return blocks.join('\n\n')
   }
 
   private findCapability(capabilityId: number): { id: number } | null {

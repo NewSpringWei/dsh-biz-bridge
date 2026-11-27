@@ -50,7 +50,7 @@ export interface AuthorizerOptions {
 function auditDetail(input: AuthorizeInput, reason?: string): Record<string, unknown> {
   return {
     clientId: input.clientId,
-    capability: `${input.capability.client_id}/${input.capability.slug}`,
+    capability: input.capability.slug,
     sessionId: input.sessionId,
     bizId: input.bizId,
     sdkFingerprint: input.sdkFingerprint,
@@ -97,7 +97,7 @@ export class Authorizer {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           clientId: input.clientId,
-          capability: { clientId: input.capability.client_id, slug: input.capability.slug },
+          capability: { slug: input.capability.slug, name: input.capability.name },
           sessionId: input.sessionId,
           bizId: input.bizId,
           sdkFingerprint: input.sdkFingerprint,
@@ -128,7 +128,7 @@ export class Authorizer {
     this.audit?.write({
       actor: input.clientId,
       action: 'authorize.ok',
-      target: `${input.capability.client_id}/${input.capability.slug}`,
+      target: input.capability.slug,
       detail: auditDetail(input),
       result: 'ok',
     })
@@ -140,7 +140,7 @@ export class Authorizer {
     this.audit?.write({
       actor: input.clientId,
       action: 'authorize.deny',
-      target: `${input.capability.client_id}/${input.capability.slug}`,
+      target: input.capability.slug,
       detail: auditDetail(input, reason),
       result: 'deny',
     })

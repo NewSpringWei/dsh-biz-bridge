@@ -1,11 +1,12 @@
 /**
- * P4 能力注册表（exec-capability-core.md §3.2）。
+ * 能力注册表（P4 §3.2，v3 重构）。
  *
- * - 一个 client 下若干 `slug`，每个能力绑定一条同域路由（`/bizbridge/cap/<client>/<slug>/`）
- *   与认证模式（`authorize` 浏览器确认 / `rsa` 服务端直连）。
+ * - 能力是「能力池」里的公共条目，不再绑定 client：路由统一为
+ *   `/bizbridge/cap/<slug>/`；某个 client 能否使用由 `biz_capability_grant`（分配）决定。
+ * - 发布新版本时由使用者填写三段式版本号（0..999），系统只校验格式与唯一性，
+ *   不比较大小、不强制递增；发布记录指向当时的制品/提示词版本。
  * - PoC 不物理删除：停用走 `enabled = 0`，保留审计与历史制品。
- * - 所有变更方法成功后写一条审计（actor 由调用方给，默认 `admin`），
- *   拒绝路径的审计由路由层补（§8「管理操作与拒绝路径各落一条」）。
+ * - 所有变更方法成功后写一条审计（actor 由调用方给，默认 `admin`）。
  */
 
 import type { DbConnection } from '../core/db.ts'
@@ -17,43 +18,74 @@ import {
   InvalidRequestError,
 } from '../shared/errors.ts'
 import type { AuditLog } from './audit.ts'
+import { assertThreePartVersion } from './version.ts'
 
 /** 认证模式：浏览器侧走业务系统确认，或服务端 RSA 直连。 */
 export type AuthMode = 'authorize' | 'rsa'
 
-/** 能力行（`biz_capability`）。 */
+/** 能力行（`biz_capability`）。`client_id` 为 v3 前的历史列，新数据恒为空串。 */
 export interface CapabilityRow {
   id: number
   client_id: string
   slug: string
+  name: string
   route: string
   auth_mode: AuthMode
+  description: string
   enabled: boolean
-  /** 当前发布版本（制品版本号）；未发布为 null。 */
+  /** 当前发布的能力版本；未发布为 null。 */
   current_version: string | null
+  /** 最近一次发布版本的时间；未发布为 null。 */
+  version_updated_at: string | null
   created_at: string
   updated_at: string
 }
 
+/** 能力版本历史行（`biz_capability_version`）。 */
+export interface CapabilityVersionRow {
+  id: number
+  capability_id: number
+  version: string
+  artifact_version: string | null
+  prompt_version: string | null
+  note: string | null
+  created_by: string | null
+  created_at: string
+}
+
 export interface CreateCapabilityInput {
-  clientId: string
   slug: string
-  /** 默认 `/bizbridge/cap/<clientId>/<slug>/`。 */
+  /** 展示名；缺省用 slug。 */
+  name?: string
+  /** 默认 `/bizbridge/cap/<slug>/`。 */
   route?: string
+  description?: string
   authMode?: AuthMode
 }
 
 export interface UpdateCapabilityPatch {
+  name?: string
+  description?: string
   route?: string
   authMode?: AuthMode
   enabled?: boolean
 }
 
 export interface CapabilityFilter {
-  clientId?: string
   enabled?: boolean
+  /** 名称 / slug / 路由的模糊匹配。 */
+  keyword?: string
   page?: number
   pageSize?: number
+}
+
+export interface PublishCapabilityVersionInput {
+  capabilityId: number
+  version: string
+  artifactVersion?: string | null
+  promptVersion?: string | null
+  note?: string | null
+  createdBy?: string | null
 }
 
 /** 分页结果。 */
@@ -75,16 +107,16 @@ export interface CapabilityStoreOptions {
   now?: () => string
 }
 
-/** 能力路由白名单格式（§3.2）：只允许小写字母、数字、连字符。 */
-export const CAPABILITY_ROUTE_RE = /^\/bizbridge\/cap\/[a-z0-9-]+\/[a-z0-9-]+\/$/
+/** 新能力路由格式：/bizbridge/cap/<slug>/。 */
+export const CAPABILITY_ROUTE_RE = /^\/bizbridge\/cap\/[a-z0-9-]+\/$/
 /** slug 形态：小写字母、数字、连字符，1..64。 */
 export const CAPABILITY_SLUG_RE = /^[a-z0-9-]{1,64}$/
 
 const DEFAULT_PAGE_SIZE = 20
 const MAX_PAGE_SIZE = 100
 
-function defaultRoute(clientId: string, slug: string): string {
-  return `/bizbridge/cap/${clientId}/${slug}/`
+function defaultRoute(slug: string): string {
+  return `/bizbridge/cap/${slug}/`
 }
 
 function assertSlug(slug: string): void {
@@ -109,16 +141,36 @@ function mapRow(row: Record<string, unknown>): CapabilityRow {
   const mode = String(row.auth_mode)
   return {
     id: Number(row.id),
-    client_id: String(row.client_id),
+    client_id: String(row.client_id ?? ''),
     slug: String(row.slug),
+    name: String(row.name ?? ''),
     route: String(row.route),
     auth_mode: mode === 'rsa' ? 'rsa' : 'authorize',
+    description: String(row.description ?? ''),
     enabled: Number(row.enabled) !== 0,
     current_version: row.current_version === null || row.current_version === undefined
       ? null
       : String(row.current_version),
+    version_updated_at: row.version_updated_at === null || row.version_updated_at === undefined
+      ? null
+      : String(row.version_updated_at),
     created_at: String(row.created_at),
     updated_at: String(row.updated_at),
+  }
+}
+
+function mapVersionRow(row: Record<string, unknown>): CapabilityVersionRow {
+  const optional = (value: unknown): string | null =>
+    value === null || value === undefined ? null : String(value)
+  return {
+    id: Number(row.id),
+    capability_id: Number(row.capability_id),
+    version: String(row.version),
+    artifact_version: optional(row.artifact_version),
+    prompt_version: optional(row.prompt_version),
+    note: optional(row.note),
+    created_by: optional(row.created_by),
+    created_at: String(row.created_at),
   }
 }
 
@@ -136,16 +188,17 @@ export class CapabilityStore {
     this.now = options.now ?? nowIso
   }
 
-  /** 新建能力；client+slug 或 route 冲突 → 409。 */
+  /** 新建能力；slug 或 route 冲突 → 409。 */
   create(input: CreateCapabilityInput, context: MutationContext = {}): CapabilityRow {
-    const route = input.route ?? defaultRoute(input.clientId, input.slug)
     assertSlug(input.slug)
+    const route = input.route ?? defaultRoute(input.slug)
     const mode = input.authMode ?? 'authorize'
+    const name = input.name?.trim() || input.slug
     assertAuthMode(mode)
     assertRoute(route)
 
-    if (this.bySlug(input.clientId, input.slug) !== null) {
-      throw new CapabilityExistsError(input.clientId, input.slug)
+    if (this.bySlug(input.slug) !== null) {
+      throw new CapabilityExistsError('', input.slug)
     }
     if (this.byRoute(route) !== null) {
       throw new CapabilityRouteConflictError(`route "${route}" is already taken`, { route })
@@ -154,28 +207,29 @@ export class CapabilityStore {
     const now = this.now()
     const result = this.db
       .prepare(
-        `INSERT INTO biz_capability (client_id, slug, route, auth_mode, enabled, current_version, created_at, updated_at)
-         VALUES (?, ?, ?, ?, 1, NULL, ?, ?)`,
+        `INSERT INTO biz_capability
+           (client_id, slug, name, route, auth_mode, description, enabled, current_version, created_at, updated_at)
+         VALUES ('', ?, ?, ?, ?, ?, 1, NULL, ?, ?)`,
       )
-      .run(input.clientId, input.slug, route, mode, now, now)
+      .run(input.slug, name, route, mode, input.description ?? '', now, now)
     const saved = this.byId(Number(result.lastInsertRowid))
     if (saved === null) throw new Error('capability vanished after insert')
-    this.log(`capability created: ${saved.client_id}/${saved.slug} -> ${saved.route}`)
+    this.log(`capability created: ${saved.slug} -> ${saved.route}`)
     this.audit?.write({
       actor: context.actor ?? 'admin',
       action: 'capability.create',
-      target: `${saved.client_id}/${saved.slug}`,
-      detail: { id: saved.id, route: saved.route, authMode: saved.auth_mode },
+      target: saved.slug,
+      detail: { id: saved.id, route: saved.route, name: saved.name, authMode: saved.auth_mode },
       result: 'ok',
     })
     return saved
   }
 
-  /** 局部更新（route / authMode / enabled）；不存在 → 404。 */
+  /** 局部更新（名称 / 说明 / 路由 / 认证模式 / 启停）；不存在 → 404。 */
   update(id: number, patch: UpdateCapabilityPatch, context: MutationContext = {}): CapabilityRow {
     const existing = this.byId(id)
     if (existing === null) throw new CapabilityNotFoundError(`capability ${id} does not exist`, { id })
-    if (patch.route !== undefined) {
+    if (patch.route !== undefined && patch.route !== existing.route) {
       assertRoute(patch.route)
       const owner = this.byRoute(patch.route)
       if (owner !== null && owner.id !== id) {
@@ -183,29 +237,37 @@ export class CapabilityStore {
       }
     }
     if (patch.authMode !== undefined) assertAuthMode(patch.authMode)
+    if (patch.name !== undefined && patch.name.trim() === '') {
+      throw new InvalidRequestError('name must be non-empty')
+    }
 
+    const nextName = patch.name === undefined ? existing.name : patch.name.trim()
+    const nextDescription = patch.description === undefined ? existing.description : patch.description
     const nextRoute = patch.route ?? existing.route
     const nextMode = patch.authMode ?? existing.auth_mode
     const nextEnabled = patch.enabled === undefined ? existing.enabled : patch.enabled
     this.db
-      .prepare('UPDATE biz_capability SET route = ?, auth_mode = ?, enabled = ?, updated_at = ? WHERE id = ?')
-      .run(nextRoute, nextMode, nextEnabled ? 1 : 0, this.now(), id)
+      .prepare(
+        'UPDATE biz_capability SET name = ?, description = ?, route = ?, auth_mode = ?, enabled = ?, updated_at = ? WHERE id = ?',
+      )
+      .run(nextName, nextDescription, nextRoute, nextMode, nextEnabled ? 1 : 0, this.now(), id)
     const saved = this.byId(id)
     if (saved === null) throw new CapabilityNotFoundError(`capability ${id} vanished after update`, { id })
-    this.log(`capability updated: ${saved.client_id}/${saved.slug}`)
+    this.log(`capability updated: ${saved.slug}`)
     this.audit?.write({
       actor: context.actor ?? 'admin',
       action: 'capability.update',
-      target: `${saved.client_id}/${saved.slug}`,
+      target: saved.slug,
       detail: { id, patch },
       result: 'ok',
     })
     return saved
   }
 
-  /** 按 client + slug 取。 */
-  get(clientId: string, slug: string): CapabilityRow | null {
-    return this.bySlug(clientId, slug)
+  /** 按 slug 取（v3 路由与运行时使用）。 */
+  bySlug(slug: string): CapabilityRow | null {
+    const row = this.db.prepare('SELECT * FROM biz_capability WHERE slug = ?').get(slug)
+    return row === undefined ? null : mapRow(row)
   }
 
   /** 按 id 取。 */
@@ -214,7 +276,7 @@ export class CapabilityStore {
     return row === undefined ? null : mapRow(row)
   }
 
-  /** 分页列出（client / enabled 过滤）。 */
+  /** 分页列出（enabled / 关键字过滤）。 */
   list(filter: CapabilityFilter = {}): Page<CapabilityRow> {
     const page = filter.page ?? 1
     const pageSize = filter.pageSize ?? DEFAULT_PAGE_SIZE
@@ -224,13 +286,14 @@ export class CapabilityStore {
     }
     const conditions: string[] = []
     const params: Array<string | number> = []
-    if (filter.clientId !== undefined) {
-      conditions.push('client_id = ?')
-      params.push(filter.clientId)
-    }
     if (filter.enabled !== undefined) {
       conditions.push('enabled = ?')
       params.push(filter.enabled ? 1 : 0)
+    }
+    if (filter.keyword !== undefined && filter.keyword.trim() !== '') {
+      conditions.push('(name LIKE ? OR slug LIKE ? OR route LIKE ?)')
+      const like = `%${filter.keyword.trim()}%`
+      params.push(like, like, like)
     }
     const where = conditions.length === 0 ? '' : ` WHERE ${conditions.join(' AND ')}`
     const totalRow = this.db.prepare(`SELECT COUNT(*) AS n FROM biz_capability${where}`).get(...params) as
@@ -238,29 +301,82 @@ export class CapabilityStore {
       | undefined
     const total = Number(totalRow?.n ?? 0)
     const rows = this.db
-      .prepare(`SELECT * FROM biz_capability${where} ORDER BY client_id, slug LIMIT ? OFFSET ?`)
+      .prepare(`SELECT * FROM biz_capability${where} ORDER BY slug LIMIT ? OFFSET ?`)
       .all(...params, pageSize, (page - 1) * pageSize) as unknown as Array<Record<string, unknown>>
     return { items: rows.map(mapRow), total, page, pageSize }
   }
 
-  /** 发布指定制品版本（`version` 由 ArtifactStore 校验存在）；同时启用能力。 */
-  publish(id: number, version: string, context: MutationContext = {}): CapabilityRow {
-    const existing = this.byId(id)
-    if (existing === null) throw new CapabilityNotFoundError(`capability ${id} does not exist`, { id })
-    this.db
-      .prepare('UPDATE biz_capability SET current_version = ?, enabled = 1, updated_at = ? WHERE id = ?')
-      .run(version, this.now(), id)
-    const saved = this.byId(id)
-    if (saved === null) throw new CapabilityNotFoundError(`capability ${id} vanished after publish`, { id })
-    this.log(`capability published: ${saved.client_id}/${saved.slug} @ ${version}`)
+  /**
+   * 发布一个能力版本：写版本历史并更新 current_version。
+   * 版本号由使用者填写；同一能力内重复 → 400。
+   */
+  publishVersion(input: PublishCapabilityVersionInput, context: MutationContext = {}): CapabilityVersionRow {
+    const capability = this.byId(input.capabilityId)
+    if (capability === null) {
+      throw new CapabilityNotFoundError(`capability ${input.capabilityId} does not exist`, { id: input.capabilityId })
+    }
+    const version = assertThreePartVersion(input.version, 'version')
+    const artifactVersion = input.artifactVersion === undefined || input.artifactVersion === null
+      ? null
+      : assertThreePartVersion(input.artifactVersion, 'artifactVersion')
+    const promptVersion = input.promptVersion === undefined || input.promptVersion === null
+      ? null
+      : assertThreePartVersion(input.promptVersion, 'promptVersion')
+    if (this.findVersion(input.capabilityId, version) !== null) {
+      throw new InvalidRequestError(`version "${version}" already exists for capability "${capability.slug}"`)
+    }
+    const now = this.now()
+    const actor = context.actor ?? input.createdBy ?? 'admin'
+    this.db.exec('BEGIN')
+    try {
+      this.db
+        .prepare(
+          `INSERT INTO biz_capability_version
+             (capability_id, version, artifact_version, prompt_version, note, created_by, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(input.capabilityId, version, artifactVersion, promptVersion, input.note ?? null, input.createdBy ?? null, now)
+      this.db
+        .prepare(
+          'UPDATE biz_capability SET current_version = ?, version_updated_at = ?, enabled = 1, updated_at = ? WHERE id = ?',
+        )
+        .run(version, now, now, input.capabilityId)
+      this.db.exec('COMMIT')
+    } catch (error) {
+      try {
+        this.db.exec('ROLLBACK')
+      } catch {
+        // 回滚失败不掩盖原始错误。
+      }
+      throw error
+    }
+    const saved = this.findVersion(input.capabilityId, version)
+    if (saved === null) throw new Error('capability version vanished after insert')
+    this.log(`capability published: ${capability.slug} @ ${version}`)
     this.audit?.write({
-      actor: context.actor ?? 'admin',
+      actor,
       action: 'capability.publish',
-      target: `${saved.client_id}/${saved.slug}`,
-      detail: { id, version },
+      target: capability.slug,
+      detail: { id: input.capabilityId, version, artifactVersion, promptVersion },
       result: 'ok',
     })
     return saved
+  }
+
+  /** 版本历史（从新到旧）。 */
+  versions(capabilityId: number): CapabilityVersionRow[] {
+    const rows = this.db
+      .prepare('SELECT * FROM biz_capability_version WHERE capability_id = ? ORDER BY id DESC')
+      .all(capabilityId) as unknown as Array<Record<string, unknown>>
+    return rows.map(mapVersionRow)
+  }
+
+  /** 按能力 + 版本取版本历史。 */
+  findVersion(capabilityId: number, version: string): CapabilityVersionRow | null {
+    const row = this.db
+      .prepare('SELECT * FROM biz_capability_version WHERE capability_id = ? AND version = ?')
+      .get(capabilityId, version)
+    return row === undefined ? null : mapVersionRow(row)
   }
 
   /** 停用（不物理删除）。 */
@@ -268,21 +384,14 @@ export class CapabilityStore {
     const existing = this.byId(id)
     if (existing === null) throw new CapabilityNotFoundError(`capability ${id} does not exist`, { id })
     this.db.prepare('UPDATE biz_capability SET enabled = 0, updated_at = ? WHERE id = ?').run(this.now(), id)
-    this.log(`capability disabled: ${existing.client_id}/${existing.slug}`)
+    this.log(`capability disabled: ${existing.slug}`)
     this.audit?.write({
       actor: context.actor ?? 'admin',
       action: 'capability.disable',
-      target: `${existing.client_id}/${existing.slug}`,
+      target: existing.slug,
       detail: { id },
       result: 'ok',
     })
-  }
-
-  private bySlug(clientId: string, slug: string): CapabilityRow | null {
-    const row = this.db
-      .prepare('SELECT * FROM biz_capability WHERE client_id = ? AND slug = ?')
-      .get(clientId, slug)
-    return row === undefined ? null : mapRow(row)
   }
 
   private byRoute(route: string): CapabilityRow | null {

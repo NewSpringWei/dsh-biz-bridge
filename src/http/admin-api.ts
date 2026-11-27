@@ -10,12 +10,12 @@
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createPublicKey } from 'node:crypto'
-import { ForbiddenError, InvalidRequestError } from '../shared/errors.ts'
+import { ArtifactNotFoundError, ForbiddenError, InvalidRequestError } from '../shared/errors.ts'
 import { parseJsonBody, readBody, writeJson } from './http-util.ts'
 import { INTEGRATION_PREFIX, INTEGRATION_STREAM_PATH, handleIntegrationDispatch } from './integration.ts'
 import { describeApiSurface } from './api-docs.ts'
 import { ADMIN_COOKIE_NAME } from '../biz/admin-auth.ts'
-import { CAPABILITY_ROUTE_RE, CAPABILITY_SLUG_RE } from '../biz/capability-store.ts'
+import { CAPABILITY_SLUG_RE } from '../biz/capability-store.ts'
 import type { BridgeRuntime } from '../shared/runtime.ts'
 import type { AuthScope } from '../shared/types.ts'
 import type { UpsertClientInput } from '../biz/client-registry.ts'
@@ -185,7 +185,6 @@ export async function handleArtifactUpload(
 ): Promise<void> {
   requireAdmin(caller)
   const query = new URL(req.url ?? pathname, 'http://localhost').searchParams
-  const clientId = query.get('clientId') ?? ''
   const slug = query.get('slug') ?? ''
   const version = query.get('version') ?? ''
   if (!CAPABILITY_SLUG_RE.test(slug)) {
@@ -194,14 +193,13 @@ export async function handleArtifactUpload(
   const fileName = (req.headers['x-file-name'] as string | undefined) ?? 'sdk.js'
   const bytes = preRead ?? (await readBody(req, runtime.config.biz.artifactMaxBytes + 1024))
   const row = runtime.artifactStore.upload({
-    clientId,
     slug,
     version,
     fileName,
     bytes,
     uploadedBy: caller.clientId,
   })
-  runtime.fileLogger.info('admin', `artifact uploaded: ${clientId}/${slug}@${version} (${row.size} bytes)`)
+  runtime.fileLogger.info('admin', `artifact uploaded: ${slug}@${version} (${row.size} bytes)`)
   writeJson(res, 200, {
     ok: true,
     artifact: { id: row.id, version: row.version, sha256: row.sha256, size: row.size, published: row.published },
@@ -246,8 +244,8 @@ export async function handleAdminDispatch(
     const action = body.action ?? 'list'
     if (action === 'list') {
       const page = runtime.capabilityStore.list({
-        clientId: optStr(body, 'clientId'),
         enabled: optBool(body, 'enabled'),
+        keyword: optStr(body, 'keyword'),
         page: optInt(body, 'page'),
         pageSize: optInt(body, 'pageSize'),
       })
@@ -255,15 +253,22 @@ export async function handleAdminDispatch(
       return
     }
     if (action === 'get') {
-      const row = runtime.capabilityStore.get(str(body, 'clientId'), str(body, 'slug'))
+      const id = optInt(body, 'id')
+      const slug = optStr(body, 'slug')
+      const row = id !== undefined
+        ? runtime.capabilityStore.byId(id)
+        : slug !== undefined
+          ? runtime.capabilityStore.bySlug(slug)
+          : null
       writeJson(res, 200, { capability: row })
       return
     }
     if (action === 'create') {
       const row = runtime.capabilityStore.create(
         {
-          clientId: str(body, 'clientId'),
           slug: str(body, 'slug'),
+          name: optStr(body, 'name'),
+          description: optStr(body, 'description'),
           route: optStr(body, 'route'),
           authMode: optStr(body, 'authMode') as 'authorize' | 'rsa' | undefined,
         },
@@ -273,22 +278,43 @@ export async function handleAdminDispatch(
       return
     }
     if (action === 'update') {
-      const patch: { route?: string; authMode?: 'authorize' | 'rsa'; enabled?: boolean } = {}
+      const patch: { name?: string; description?: string; route?: string; authMode?: 'authorize' | 'rsa'; enabled?: boolean } = {}
+      const name = optStr(body, 'name')
+      const description = optStr(body, 'description')
       const route = optStr(body, 'route')
-      if (route !== undefined) {
-        if (!CAPABILITY_ROUTE_RE.test(route)) throw new InvalidRequestError(`route must match ${CAPABILITY_ROUTE_RE.source}`)
-        patch.route = route
-      }
       const authMode = optStr(body, 'authMode')
-      if (authMode !== undefined) patch.authMode = authMode as 'authorize' | 'rsa'
       const enabled = optBool(body, 'enabled')
+      if (name !== undefined) patch.name = name
+      if (description !== undefined) patch.description = description
+      if (route !== undefined) patch.route = route
+      if (authMode !== undefined) patch.authMode = authMode as 'authorize' | 'rsa'
       if (enabled !== undefined) patch.enabled = enabled
       writeJson(res, 200, { capability: runtime.capabilityStore.update(int(body, 'id'), patch, { actor }) })
       return
     }
     if (action === 'publish') {
+      const id = int(body, 'id')
+      const version = str(body, 'version')
+      const artifactVersion = optStr(body, 'artifactVersion')
+      const promptVersion = optStr(body, 'promptVersion')
+      if (artifactVersion !== undefined && runtime.artifactStore.findVersion(id, artifactVersion) === null) {
+        throw new InvalidRequestError(`artifact version "${artifactVersion}" does not exist for capability ${id}`)
+      }
+      if (promptVersion !== undefined && runtime.promptTemplate.findVersion(id, promptVersion) === null) {
+        throw new InvalidRequestError(`prompt version "${promptVersion}" does not exist for capability ${id}`)
+      }
+      const record = runtime.capabilityStore.publishVersion(
+        { capabilityId: id, version, artifactVersion, promptVersion, note: optStr(body, 'note'), createdBy: actor },
+        { actor },
+      )
+      writeJson(res, 200, { version: record, capability: runtime.capabilityStore.byId(id) })
+      return
+    }
+    if (action === 'versions') {
+      const capabilityId = int(body, 'capabilityId')
       writeJson(res, 200, {
-        capability: runtime.capabilityStore.publish(int(body, 'id'), str(body, 'version'), { actor }),
+        capability: runtime.capabilityStore.byId(capabilityId),
+        items: runtime.capabilityStore.versions(capabilityId),
       })
       return
     }
@@ -299,6 +325,47 @@ export async function handleAdminDispatch(
       return
     }
     throw new InvalidRequestError(`unknown capabilities action "${String(action)}"`)
+  }
+
+  if (pathname === '/bizbridge/api/v1/admin/capabilities/grants') {
+    const action = body.action ?? 'list'
+    if (action === 'list') {
+      const status = optStr(body, 'status')
+      if (status !== undefined && status !== 'active' && status !== 'revoked') {
+        throw new InvalidRequestError('status filter must be "active" or "revoked"')
+      }
+      writeJson(res, 200, {
+        items: runtime.capabilityGrantStore.list({
+          capabilityId: optInt(body, 'capabilityId'),
+          clientId: optStr(body, 'clientId'),
+          status,
+        }),
+      })
+      return
+    }
+    if (action === 'grant') {
+      const capabilityId = int(body, 'capabilityId')
+      const clientId = str(body, 'clientId')
+      if (runtime.clientRegistry.get(clientId) === null) {
+        throw new InvalidRequestError(`client "${clientId}" does not exist`)
+      }
+      const grant = runtime.capabilityGrantStore.grant({
+        capabilityId,
+        clientId,
+        confirmUrl: optStr(body, 'confirmUrl') ?? null,
+        note: optStr(body, 'note') ?? null,
+        actor,
+      })
+      writeJson(res, 200, { grant })
+      return
+    }
+    if (action === 'revoke') {
+      writeJson(res, 200, {
+        grant: runtime.capabilityGrantStore.revoke(int(body, 'capabilityId'), str(body, 'clientId'), actor),
+      })
+      return
+    }
+    throw new InvalidRequestError(`unknown grants action "${String(action)}"`)
   }
 
   if (pathname === '/bizbridge/api/v1/admin/capabilities/artifact/publish') {
@@ -314,7 +381,7 @@ export async function handleAdminDispatch(
   }
 
   if (pathname === '/bizbridge/api/v1/admin/capabilities/artifact/list') {
-    writeJson(res, 200, { items: runtime.artifactStore.list(str(body, 'clientId'), str(body, 'slug')) })
+    writeJson(res, 200, { items: runtime.artifactStore.list(str(body, 'slug')) })
     return
   }
 
@@ -328,7 +395,16 @@ export async function handleAdminDispatch(
     if (action === 'save') {
       const row = runtime.promptTemplate.save(
         capabilityId,
-        { systemPolicy: str(body, 'systemPolicy'), userTemplate: str(body, 'userTemplate'), createdBy: actor },
+        {
+          version: str(body, 'version'),
+          systemPolicy: optStr(body, 'systemPolicy') ?? '',
+          userTemplate: str(body, 'userTemplate'),
+          description: optStr(body, 'description'),
+          whenToUse: optStr(body, 'whenToUse'),
+          examples: optStr(body, 'examples'),
+          outputContract: optStr(body, 'outputContract'),
+          createdBy: actor,
+        },
         actor,
       )
       writeJson(res, 200, { prompt: row })
@@ -439,6 +515,34 @@ export async function handleAdminDispatch(
   writeJson(res, 404, {
     error: { code: 'NOT_FOUND', message: `admin route not found: ${pathname}`, details: {} },
   })
+}
+
+/** 管理台制品下载端点（GET + admin cookie 会话）。 */
+export const ADMIN_ARTIFACT_DOWNLOAD_PATH = '/bizbridge/api/v1/admin/capabilities/artifact/download'
+
+/** GET 下载一个制品版本；文件名用 <slug>-<version>.js。 */
+export function handleArtifactDownload(runtime: BridgeRuntime, req: IncomingMessage, res: ServerResponse): void {
+  const token = adminTokenFromCookie(req.headers.cookie)
+  if (token === null || runtime.adminAuth.authenticate(token) === null) {
+    writeJson(res, 401, { error: { code: 'UNAUTHORIZED', message: 'admin session required', details: {} } })
+    return
+  }
+  const query = new URL(req.url ?? '/', 'http://localhost').searchParams
+  const id = Number(query.get('id'))
+  if (!Number.isSafeInteger(id) || id < 1) throw new InvalidRequestError('id must be a positive integer')
+  const artifact = runtime.artifactStore.byId(id)
+  if (artifact === null) throw new ArtifactNotFoundError(`artifact ${id} does not exist`, { id })
+  const capability = runtime.capabilityStore.byId(artifact.capability_id)
+  const slug = capability?.slug ?? String(artifact.capability_id)
+  const bytes = runtime.artifactStore.readBytes(artifact)
+  const fileName = `${slug}-${artifact.version}.js`
+  res.writeHead(200, {
+    'content-type': 'application/javascript; charset=utf-8',
+    'content-disposition': `attachment; filename="${fileName}"`,
+    'content-length': String(bytes.length),
+    'cache-control': 'no-store',
+  })
+  res.end(bytes)
 }
 
 /** 入口层：读 body 并转交管理路由（JSON）。 */

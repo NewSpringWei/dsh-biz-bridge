@@ -1,5 +1,5 @@
 import { formatTime } from '../format'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button, Checkbox, Col, Drawer, Form, Input, Popconfirm, Row, Select, Space, Tag, Typography, message } from 'antd'
 import { PlusOutlined, ReloadOutlined } from '@ant-design/icons'
 import { PagedTable } from '../table'
@@ -22,6 +22,7 @@ function statusTag(status) {
 export default function Clients() {
   const [messageApi, holder] = message.useMessage()
   const [form] = Form.useForm()
+  const tableRef = useRef(null)
   const [drawer, setDrawer] = useState({ open: false, mode: 'create' })
   const [saving, setSaving] = useState(false)
   const [catalog, setCatalog] = useState({ providers: [] })
@@ -100,7 +101,7 @@ export default function Clients() {
       await api('/clients', body)
       messageApi.success(`${body.clientId} 已保存`)
       setDrawer({ open: false, mode: drawer.mode })
-      reload()
+      tableRef.current?.reload()
     } catch (cause) {
       messageApi.error(cause instanceof Error ? cause.message : String(cause))
     } finally {
@@ -117,7 +118,7 @@ export default function Clients() {
         status: next,
       })
       messageApi.success(`${record.client_id} 已${next === 'active' ? '启用' : '停用'}`)
-      reload()
+      tableRef.current?.reload()
     } catch (cause) {
       messageApi.error(cause instanceof Error ? cause.message : String(cause))
     }
@@ -203,6 +204,7 @@ export default function Clients() {
     <>
       {holder}
       <PagedTable
+        ref={tableRef}
         rowKey="client_id"
         columns={columns}
         fetchPage={async () => {

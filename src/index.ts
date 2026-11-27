@@ -28,6 +28,7 @@ import { ClientRegistry } from './biz/client-registry.ts'
 import { AdminAuth } from './biz/admin-auth.ts'
 import { AuditLog } from './biz/audit.ts'
 import { CapabilityStore } from './biz/capability-store.ts'
+import { CapabilityGrantStore } from './biz/capability-grant.ts'
 import { ArtifactStore } from './biz/artifact-store.ts'
 import { PromptTemplate } from './biz/prompt-template.ts'
 import { QuotaMeter } from './biz/quota.ts'
@@ -253,6 +254,10 @@ export function apply(ctx: Context, rawConfig: Config): void {
     audit: auditLog,
     log: (message) => logger.info(`capability-store: ${message}`),
   })
+  const capabilityGrantStore = new CapabilityGrantStore(db, {
+    audit: auditLog,
+    log: (message) => logger.info(`capability-grant: ${message}`),
+  })
   const artifactStore = new ArtifactStore(db, {
     rootDir: config.biz.capabilitiesDir,
     maxBytes: config.biz.artifactMaxBytes,
@@ -330,6 +335,7 @@ export function apply(ctx: Context, rawConfig: Config): void {
     adminAuth,
     clientRegistry,
     capabilityStore,
+    capabilityGrantStore,
     artifactStore,
     promptTemplate,
     quotaMeter,

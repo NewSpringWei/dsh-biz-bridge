@@ -15,12 +15,15 @@ import type { CapabilityRow } from '../src/biz/capability-store.ts'
 
 const CAPABILITY: CapabilityRow = {
   id: 1,
-  client_id: 'acme',
+  client_id: '',
   slug: 'hello',
-  route: '/bizbridge/cap/acme/hello/',
+  name: '填表助手',
+  route: '/bizbridge/cap/hello/',
   auth_mode: 'authorize',
+  description: '',
   enabled: true,
   current_version: '1.0.0',
+  version_updated_at: '2026-11-25T00:00:00.000Z',
   created_at: '2026-11-25T00:00:00.000Z',
   updated_at: '2026-11-25T00:00:00.000Z',
 }
@@ -55,7 +58,7 @@ test('确认成功：业务后端收到完整参数，返回 ok 才放行', asyn
     assert.deepEqual(await authorizer.authorize(INPUT), { ok: true })
     assert.deepEqual(seen, {
       clientId: 'acme',
-      capability: { clientId: 'acme', slug: 'hello' },
+      capability: { slug: 'hello', name: '填表助手' },
       sessionId: 'biz-session-1',
       bizId: 'B-1',
       sdkFingerprint: INPUT.sdkFingerprint,

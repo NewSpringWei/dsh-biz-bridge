@@ -1,12 +1,12 @@
 /**
- * P4 SDK 制品存储（exec-capability-core.md §3.3）。
+ * SDK 制品存储（P4 §3.3，v3 重构）。
  *
- * - 只接受单个 `.js`，默认上限 2 MiB；sha256 由服务端计算（不接受客户端声称的哈希）。
- * - 落盘路径由服务端拼：`<rootDir>/<clientId>/<slug>/<version>/sdk.js`，clientId /
- *   slug / version 都先过格式白名单，杜绝路径穿越。
- * - 先写同目录临时文件再 `renameSync`（同分区原子替换），避免读到半截文件。
- * - 发布态在 `biz_artifact.published` 上表达（同一能力至多一行 published=1），
- *   `biz_capability.current_version` 与之同步；回滚即发布历史版本。
+ * - 能力不再绑定 client，制品按能力 slug 归集：
+ *   `<rootDir>/<slug>/<version>/sdk.js`（旧数据的绝对路径仍记在行里，可继续读取）。
+ * - 只接受单个 `.js`，默认上限 2 MiB；sha256 由服务端计算。
+ * - 版本号由使用者填写三段式（0..999），系统只校验格式与唯一性，不比较大小。
+ * - 先写同目录临时文件再 rename（同分区原子替换），避免读到半截文件。
+ * - 发布态在 `biz_artifact.published` 上表达（同一能力至多一行 published=1）。
  */
 
 import { createHash, randomBytes } from 'node:crypto'
@@ -21,6 +21,7 @@ import {
   InvalidRequestError,
 } from '../shared/errors.ts'
 import type { AuditLog } from './audit.ts'
+import { assertThreePartVersion, THREE_PART_VERSION_RE } from './version.ts'
 
 /** 默认制品上限：2 MiB。 */
 export const DEFAULT_ARTIFACT_MAX_BYTES = 2 * 1024 * 1024
@@ -41,7 +42,6 @@ export interface ArtifactRow {
 }
 
 export interface UploadArtifactInput {
-  clientId: string
   slug: string
   version: string
   fileName: string
@@ -70,8 +70,8 @@ export interface ArtifactStoreOptions {
   fs?: ArtifactFs
 }
 
-/** 制品版本号白名单：字母数字开头，字母数字/点/下划线/连字符，1..64。 */
-export const ARTIFACT_VERSION_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
+/** 制品版本号：三段式（0..999），与能力/提示词版本一致。 */
+export const ARTIFACT_VERSION_RE = THREE_PART_VERSION_RE
 
 const NODE_FS: ArtifactFs = {
   mkdirSync: (path, options) => mkdirSync(path, options),
@@ -85,7 +85,7 @@ const NODE_FS: ArtifactFs = {
 function mapRow(row: Record<string, unknown>): ArtifactRow {
   return {
     id: Number(row.id),
-    client_id: String(row.client_id),
+    client_id: String(row.client_id ?? ''),
     capability_id: Number(row.capability_id),
     version: String(row.version),
     sha256: String(row.sha256),
@@ -122,13 +122,11 @@ export class ArtifactStore {
 
   /** 上传一个 SDK 版本（同能力同版本已存在 → 400）。 */
   upload(input: UploadArtifactInput): ArtifactRow {
-    const capability = this.findCapability(input.clientId, input.slug)
+    const capability = this.findCapability(input.slug)
     if (capability === null) {
-      throw new CapabilityNotFoundError(`capability "${input.slug}" does not exist for client "${input.clientId}"`)
+      throw new CapabilityNotFoundError(`capability "${input.slug}" does not exist`)
     }
-    if (!ARTIFACT_VERSION_RE.test(input.version)) {
-      throw new InvalidRequestError(`version "${input.version}" must match ${ARTIFACT_VERSION_RE.source}`)
-    }
+    const version = assertThreePartVersion(input.version)
     if (!/\.js$/i.test(input.fileName)) {
       throw new InvalidRequestError(`artifact "${input.fileName}" must be a .js file`)
     }
@@ -138,13 +136,12 @@ export class ArtifactStore {
     if (input.bytes.byteLength > this.maxBytes) {
       throw new ArtifactTooLargeError(input.bytes.byteLength, this.maxBytes)
     }
-    const existing = this.findVersion(capability.id, input.version)
-    if (existing !== null) {
-      throw new InvalidRequestError(`artifact version "${input.version}" already exists for capability ${capability.id}`)
+    if (this.findVersion(capability.id, version) !== null) {
+      throw new InvalidRequestError(`artifact version "${version}" already exists for capability "${capability.slug}"`)
     }
 
     const sha256 = createHash('sha256').update(input.bytes).digest('hex')
-    const finalPath = join(this.rootDir, capability.client_id, capability.slug, input.version, 'sdk.js')
+    const finalPath = join(this.rootDir, capability.slug, version, 'sdk.js')
     const tmpPath = `${finalPath}.tmp-${process.pid}-${randomBytes(6).toString('hex')}`
     this.fs.mkdirSync(dirname(finalPath), { recursive: true })
     try {
@@ -168,21 +165,21 @@ export class ArtifactStore {
       .run(
         capability.client_id,
         capability.id,
-        input.version,
+        version,
         sha256,
         input.bytes.byteLength,
         finalPath,
         input.uploadedBy ?? null,
         now,
       )
-    const saved = this.findVersion(capability.id, input.version)
+    const saved = this.findVersion(capability.id, version)
     if (saved === null) throw new Error('artifact vanished after insert')
-    this.log(`artifact uploaded: ${capability.client_id}/${capability.slug}@${input.version} (${input.bytes.byteLength} bytes)`)
+    this.log(`artifact uploaded: ${capability.slug}@${version} (${input.bytes.byteLength} bytes)`)
     this.audit?.write({
       actor: input.uploadedBy ?? 'admin',
       action: 'artifact.upload',
-      target: `${capability.client_id}/${capability.slug}`,
-      detail: { artifactId: Number(result.lastInsertRowid), version: input.version, sha256, size: input.bytes.byteLength },
+      target: capability.slug,
+      detail: { artifactId: Number(result.lastInsertRowid), version, sha256, size: input.bytes.byteLength },
       result: 'ok',
     })
     return saved
@@ -199,14 +196,14 @@ export class ArtifactStore {
   }
 
   /** 当前发布版本；能力停用或无发布返回 null。 */
-  resolvePublished(clientId: string, slug: string): ArtifactRow | null {
+  resolvePublished(slug: string): ArtifactRow | null {
     const row = this.db
       .prepare(
         `SELECT a.* FROM biz_artifact a
            JOIN biz_capability c ON c.id = a.capability_id
-          WHERE c.client_id = ? AND c.slug = ? AND a.published = 1`,
+          WHERE c.slug = ? AND a.published = 1`,
       )
-      .get(clientId, slug)
+      .get(slug)
     return row === undefined ? null : mapRow(row)
   }
 
@@ -218,17 +215,23 @@ export class ArtifactStore {
     return this.fs.readFileSync(row.path)
   }
 
-  /** 某能力的全部版本（从新到旧）。 */
-  list(clientId: string, slug: string): ArtifactRow[] {
+  /** 某能力的全部制品版本（从新到旧）。 */
+  list(slug: string): ArtifactRow[] {
     const rows = this.db
       .prepare(
         `SELECT a.* FROM biz_artifact a
            JOIN biz_capability c ON c.id = a.capability_id
-          WHERE c.client_id = ? AND c.slug = ?
+          WHERE c.slug = ?
           ORDER BY a.id DESC`,
       )
-      .all(clientId, slug) as unknown as Array<Record<string, unknown>>
+      .all(slug) as unknown as Array<Record<string, unknown>>
     return rows.map(mapRow)
+  }
+
+  /** 按 id 取（管理台下载使用）。 */
+  byId(id: number): ArtifactRow | null {
+    const row = this.db.prepare('SELECT * FROM biz_artifact WHERE id = ?').get(id)
+    return row === undefined ? null : mapRow(row)
   }
 
   /** 按能力 id + 版本取。 */
@@ -255,8 +258,8 @@ export class ArtifactStore {
       this.db.prepare('UPDATE biz_artifact SET published = 0 WHERE capability_id = ?').run(capabilityId)
       this.db.prepare('UPDATE biz_artifact SET published = 1 WHERE id = ?').run(target.id)
       this.db
-        .prepare('UPDATE biz_capability SET current_version = ?, enabled = 1, updated_at = ? WHERE id = ?')
-        .run(version, now, capabilityId)
+        .prepare('UPDATE biz_capability SET enabled = 1, updated_at = ? WHERE id = ?')
+        .run(now, capabilityId)
       this.db.exec('COMMIT')
     } catch (error) {
       try {
@@ -266,11 +269,11 @@ export class ArtifactStore {
       }
       throw error
     }
-    this.log(`artifact ${action}: ${capability.client_id}/${capability.slug} -> ${version}`)
+    this.log(`artifact ${action}: ${capability.slug} -> ${version}`)
     this.audit?.write({
       actor,
       action,
-      target: `${capability.client_id}/${capability.slug}`,
+      target: capability.slug,
       detail: { capabilityId, version },
       result: 'ok',
     })
@@ -279,19 +282,19 @@ export class ArtifactStore {
     return saved
   }
 
-  private findCapability(clientId: string, slug: string): { id: number; client_id: string; slug: string } | null {
+  private findCapability(slug: string): { id: number; client_id: string; slug: string } | null {
     const row = this.db
-      .prepare('SELECT id, client_id, slug FROM biz_capability WHERE client_id = ? AND slug = ?')
-      .get(clientId, slug)
+      .prepare('SELECT id, client_id, slug FROM biz_capability WHERE slug = ?')
+      .get(slug)
     return row === undefined
       ? null
-      : { id: Number(row.id), client_id: String(row.client_id), slug: String(row.slug) }
+      : { id: Number(row.id), client_id: String(row.client_id ?? ''), slug: String(row.slug) }
   }
 
   private findCapabilityById(id: number): { id: number; client_id: string; slug: string } | null {
     const row = this.db.prepare('SELECT id, client_id, slug FROM biz_capability WHERE id = ?').get(id)
     return row === undefined
       ? null
-      : { id: Number(row.id), client_id: String(row.client_id), slug: String(row.slug) }
+      : { id: Number(row.id), client_id: String(row.client_id ?? ''), slug: String(row.slug) }
   }
 }

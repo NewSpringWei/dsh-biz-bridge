@@ -44,6 +44,7 @@ import { validateSubmitInput } from '../core/submission.ts'
 import { handleStreamSubmit } from './stream.ts'
 import { nowIso } from '../core/db.ts'
 import {
+  ADMIN_ARTIFACT_DOWNLOAD_PATH,
   ADMIN_ARTIFACT_PATH,
   ADMIN_PREFIX,
   ADMIN_SESSION_PATH,
@@ -52,6 +53,7 @@ import {
   handleAdminJson,
   handleAdminLogin,
   handleAdminLogout,
+  handleArtifactDownload,
   handleArtifactUpload,
 } from './admin-api.ts'
 import { cancelTask } from './task-actions.ts'
@@ -263,6 +265,13 @@ export function createBridgeHandler(runtime: BridgeRuntime) {
         const body = parseJsonBody(rawBody)
         runtime.fileLogger.info('http', `<<< POST ${pathname} OK`, { clientId: caller.clientId, scope: caller.scope })
         await handleAttachmentDownloadPost(runtime, caller, body, res)
+        return
+      }
+      // 管理台制品下载（GET + admin cookie 会话）：浏览器「下载 SDK」入口。
+      if (req.method === 'GET' && pathname === ADMIN_ARTIFACT_DOWNLOAD_PATH) {
+        requirePrivateAdminSource(req)
+        assertSameOriginRequest(req.headers, req.headers.host)
+        handleArtifactDownload(runtime, req, res)
         return
       }
       // 管理面 cookie 会话（D5 入口认证二选一）：命中即免 RSA 进管理路由。

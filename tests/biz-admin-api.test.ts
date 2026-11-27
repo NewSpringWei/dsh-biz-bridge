@@ -29,7 +29,7 @@ import {
   handleAdminLogout,
   handleArtifactUpload,
 } from '../src/http/admin-api.ts'
-import { ForbiddenError, InvalidRequestError } from '../src/shared/errors.ts'
+import { ArtifactTooLargeError, ForbiddenError, InvalidRequestError } from '../src/shared/errors.ts'
 import type { BridgeRuntime } from '../src/shared/runtime.ts'
 
 interface FakeResponse {
@@ -169,16 +169,17 @@ test('能力 CRUD：create → list → update → publish → disable，审计�
   try {
     const res = fakeResponse()
     await handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities', {
-      action: 'create', clientId: 'acme', slug: 'hello',
+      action: 'create', slug: 'hello', name: '填表助手',
     }, res as never)
     const created = res.json() as { capability: { id: number; route: string; auth_mode: string; enabled: boolean } }
     assert.equal(res.status, 200)
-    assert.equal(created.capability.route, '/bizbridge/cap/acme/hello/')
+    assert.equal(created.capability.route, '/bizbridge/cap/hello/')
+    assert.equal(created.capability.name, '填表助手')
     assert.equal(created.capability.auth_mode, 'authorize')
 
     const listRes = fakeResponse()
     await handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities', {
-      action: 'list', clientId: 'acme', pageSize: 10,
+      action: 'list', keyword: '填表', pageSize: 10,
     }, listRes as never)
     const page = listRes.json() as { total: number; items: Array<{ slug: string }> }
     assert.equal(page.total, 1)
@@ -226,12 +227,12 @@ test('制品上传：raw body 落盘 + sha256 + 版本发布', async () => {
   const h = makeHarness()
   try {
     await handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities', {
-      action: 'create', clientId: 'acme', slug: 'hello',
+      action: 'create', slug: 'hello', name: '填表助手',
     }, fakeResponse() as never)
     const body = Buffer.from('window.__biz = 1\n')
     const req = {
       headers: { 'x-file-name': 'sdk.js' },
-      url: `${ADMIN_ARTIFACT_PATH}?clientId=acme&slug=hello&version=1.0.0`,
+      url: `${ADMIN_ARTIFACT_PATH}?slug=hello&version=1.0.0`,
       socket: { remoteAddress: '127.0.0.1' },
     }
     const res = fakeResponse()
@@ -240,13 +241,13 @@ test('制品上传：raw body 落盘 + sha256 + 版本发布', async () => {
     assert.equal(payload.artifact.version, '1.0.0')
     assert.equal(payload.artifact.sha256, createHash('sha256').update(body).digest('hex'))
     assert.equal(payload.artifact.size, body.byteLength)
-    assert.deepEqual(h.runtime.artifactStore.readBytes(h.runtime.artifactStore.list('acme', 'hello')[0]!), body)
+    assert.deepEqual(h.runtime.artifactStore.readBytes(h.runtime.artifactStore.list('hello')[0]!), body)
 
-    const tooBig = { ...req, headers: { 'x-file-name': 'sdk.js' } }
+    const tooBig = { ...req, url: `${ADMIN_ARTIFACT_PATH}?slug=hello&version=1.0.1`, headers: { 'x-file-name': 'sdk.js' } }
     const tooBigRes = fakeResponse()
     await assert.rejects(
-      handleArtifactUpload(h.runtime, ADMIN, tooBig as never, ADMIN_ARTIFACT_PATH, tooBigRes as never, Buffer.alloc(2048)),
-      (error: unknown) => error instanceof InvalidRequestError || (error as Error).message.includes('must be a .js file'),
+      handleArtifactUpload(h.runtime, ADMIN, tooBig as never, ADMIN_ARTIFACT_PATH, tooBigRes as never, Buffer.alloc(2 * 1024 * 1024 + 1)),
+      (error: unknown) => error instanceof ArtifactTooLargeError,
     )
   } finally {
     cleanup(h)

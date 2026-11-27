@@ -14,8 +14,10 @@ import { join } from 'node:path'
 import { openBridgeDb, type BridgeDb } from '../src/core/db.ts'
 import { AuditLog } from '../src/biz/audit.ts'
 import { CapabilityStore } from '../src/biz/capability-store.ts'
+import { CapabilityGrantStore } from '../src/biz/capability-grant.ts'
 import { ArtifactStore } from '../src/biz/artifact-store.ts'
 import { PromptTemplate } from '../src/biz/prompt-template.ts'
+import { ClientRegistry } from '../src/biz/client-registry.ts'
 import { Authorizer } from '../src/biz/authorize.ts'
 import { assertFingerprintFormat, assertFingerprintMatches } from '../src/biz/fingerprint.ts'
 import { handleCapabilityChat, parseCapabilityPath } from '../src/http/capability-route.ts'
@@ -61,18 +63,27 @@ function makeHarness(): Harness {
   const db = openBridgeDb({ path: ':memory:', journalMode: 'MEMORY', busyTimeout: 1000 })
   const auditLog = new AuditLog(db)
   const rootDir = mkdtempSync(join(tmpdir(), 'biz-fingerprint-'))
+  const clientRegistry = new ClientRegistry(db)
+  clientRegistry.upsert({
+    clientId: 'acme',
+    publicKey: 'pk',
+    scope: ['stream'],
+    authorizeUrl: 'https://biz.test/authorize',
+  })
   const capabilityStore = new CapabilityStore(db, { audit: auditLog })
+  const capabilityGrantStore = new CapabilityGrantStore(db, { audit: auditLog })
   const artifactStore = new ArtifactStore(db, { rootDir, audit: auditLog })
   const promptTemplate = new PromptTemplate(db, { audit: auditLog })
-  const capability = capabilityStore.create({ clientId: 'acme', slug: 'hello' })
-  artifactStore.upload({ clientId: 'acme', slug: 'hello', version: '1.0.0', fileName: 'sdk.js', bytes: SDK_BYTES })
+  const capability = capabilityStore.create({ slug: 'hello', name: '填表助手' })
+  artifactStore.upload({ slug: 'hello', version: '1.0.0', fileName: 'sdk.js', bytes: SDK_BYTES })
   artifactStore.publish(capability.id, '1.0.0')
-  promptTemplate.save(capability.id, { systemPolicy: 'p', userTemplate: '{{bizId}}' })
-  promptTemplate.publish(capability.id, '1')
+  promptTemplate.save(capability.id, { version: '1.0.0', systemPolicy: 'p', userTemplate: '{{bizId}}' })
+  promptTemplate.publish(capability.id, '1.0.0')
+  capabilityGrantStore.grant({ capabilityId: capability.id, clientId: 'acme' })
 
   const state: Harness = { db, runtime: undefined as unknown as BridgeRuntime, rootDir, authorizeCalls: 0 }
   const authorizer = new Authorizer({
-    clients: { get: () => ({ authorize_url: 'https://biz.test/authorize' }) },
+    clients: clientRegistry,
     audit: auditLog,
     fetchImpl: async () => {
       state.authorizeCalls += 1
@@ -82,10 +93,11 @@ function makeHarness(): Harness {
   state.runtime = {
     config: { biz: { artifactMaxBytes: 1024 * 1024 } },
     auditLog,
+    clientRegistry,
     capabilityStore,
+    capabilityGrantStore,
     artifactStore,
     promptTemplate,
-    clientRegistry: { get: () => null },
     authorizer,
     quotaMeter: { record: () => undefined },
     fileLogger: { info: () => {}, warn: () => {}, error: () => {} },
@@ -103,7 +115,7 @@ function chatRequest(body: unknown): unknown {
   return {
     headers: { cookie: 'sid=abc' },
     socket: { remoteAddress: '127.0.0.1' },
-    url: '/bizbridge/cap/acme/hello/chat',
+    url: '/bizbridge/cap/hello/chat',
     async *[Symbol.asyncIterator]() {
       yield raw
     },
@@ -137,12 +149,12 @@ test('指针比对：未发布与不一致都拒绝，一致才通过', () => {
 test('BFF 指纹不符：403 且没有触达业务后端确认', async () => {
   const h = makeHarness()
   try {
-    const target = parseCapabilityPath('/bizbridge/cap/acme/hello/chat')!
+    const target = parseCapabilityPath('/bizbridge/cap/hello/chat')!
     await assert.rejects(
       handleCapabilityChat(
         h.runtime,
         chatRequest({
-          version: 'bff/req/1', sessionId: 's', bizId: 'b', sdkFingerprint: `sha256:${'c'.repeat(64)}`, payload: {},
+          version: 'bff/req/1', clientId: 'acme', sessionId: 's', bizId: 'b', sdkFingerprint: `sha256:${'c'.repeat(64)}`, payload: {},
         }) as never,
         fakeResponse() as never,
         target,
@@ -154,7 +166,7 @@ test('BFF 指纹不符：403 且没有触达业务后端确认', async () => {
     await assert.rejects(
       handleCapabilityChat(
         h.runtime,
-        chatRequest({ version: 'bff/req/1', sessionId: 's', bizId: 'b', sdkFingerprint: 'not-a-fingerprint', payload: {} }) as never,
+        chatRequest({ version: 'bff/req/1', clientId: 'acme', sessionId: 's', bizId: 'b', sdkFingerprint: 'not-a-fingerprint', payload: {} }) as never,
         fakeResponse() as never,
         target,
       ),
@@ -169,11 +181,11 @@ test('BFF 指纹不符：403 且没有触达业务后端确认', async () => {
 test('BFF 指纹正确：放行到业务后端确认（对照组）', async () => {
   const h = makeHarness()
   try {
-    const target = parseCapabilityPath('/bizbridge/cap/acme/hello/chat')!
+    const target = parseCapabilityPath('/bizbridge/cap/hello/chat')!
     await handleCapabilityChat(
       h.runtime,
       chatRequest({
-        version: 'bff/req/1', sessionId: 's', bizId: 'b', sdkFingerprint: `sha256:${SDK_SHA}`, payload: { a: 1 },
+        version: 'bff/req/1', clientId: 'acme', sessionId: 's', bizId: 'b', sdkFingerprint: `sha256:${SDK_SHA}`, payload: { a: 1 },
       }) as never,
       fakeResponse() as never,
       target,

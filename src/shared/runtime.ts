@@ -15,6 +15,7 @@ import type { ModelSyncOutcome } from '../core/models-sync.ts'
 import type { AdminAuth } from '../biz/admin-auth.ts'
 import type { ClientRegistry } from '../biz/client-registry.ts'
 import type { CapabilityStore } from '../biz/capability-store.ts'
+import type { CapabilityGrantStore } from '../biz/capability-grant.ts'
 import type { ArtifactStore } from '../biz/artifact-store.ts'
 import type { PromptTemplate } from '../biz/prompt-template.ts'
 import type { QuotaMeter } from '../biz/quota.ts'
@@ -156,6 +157,8 @@ export interface BridgeRuntime {
   clientRegistry: ClientRegistry
   /** 能力注册表（P4 S3）。 */
   capabilityStore: CapabilityStore
+  /** 能力分配表（v3）：能力池里的能力分配给哪些 client。 */
+  capabilityGrantStore: CapabilityGrantStore
   /** SDK 制品存储（P4 S3）。 */
   artifactStore: ArtifactStore
   /** 提示词模板（P4 S3）。 */

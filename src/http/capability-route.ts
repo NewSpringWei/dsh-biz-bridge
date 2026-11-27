@@ -1,17 +1,18 @@
 /**
- * 浏览器侧能力路由（`exec-capability-core.md` §4.3 / §4.4 / §5）。
+ * 浏览器侧能力路由（`exec-capability-core.md` §4.3 / §4.4 / §5；v3 能力池 + 分配）。
  *
- *   GET  /bizbridge/cap/<client>/<slug>/sdk.js?fp=<sha256:…>  下发当前发布制品
- *   POST /bizbridge/cap/<client>/<slug>/chat                   BFF：指纹 → authorize →
- *                                                             渲染模板 → 直调 handleStreamSubmit
+ *   GET  /bizbridge/cap/<slug>/sdk.js?fp=<sha256:…>   下发当前发布制品
+ *   POST /bizbridge/cap/<slug>/chat                    BFF：client → 分配 → 指纹 → authorize →
+ *                                                     渲染 skill 提示词 → 直调 handleStreamSubmit
  *
+ * 旧形态 `/bizbridge/cap/<client>/<slug>/…` 仍兼容：路径里的 client 段作为请求的缺省 clientId。
  * 方案 A（用户拍板）：不转发 HTTP，直接进程内调 `handleStreamSubmit`，SSE 一路透传。
  * 前提是同域反代（不做 CORS），SDK 与 bridge 同源。
  */
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { BridgeRuntime } from '../shared/runtime.ts'
-import { CapabilityNotFoundError, BffBodyInvalidError, InvalidRequestError } from '../shared/errors.ts'
+import { CapabilityNotFoundError, BffBodyInvalidError, ForbiddenError, InvalidRequestError } from '../shared/errors.ts'
 import { assertFingerprintFormat, assertFingerprintMatches } from '../biz/fingerprint.ts'
 import { handleStreamSubmit } from './stream.ts'
 import { parseJsonBody, readBody, writeJson } from './http-util.ts'
@@ -21,40 +22,71 @@ export const CAPABILITY_PREFIX = '/bizbridge/cap/'
 /** BFF 请求外层版本（D2-b）。 */
 export const BFF_REQUEST_VERSION = 'bff/req/1'
 
-interface CapabilityTarget {
-  clientId: string
+export interface CapabilityTarget {
   slug: string
   action: 'sdk.js' | 'chat'
+  /** 旧路由 `/cap/<client>/<slug>/` 的 client 段；新路由为 undefined。 */
+  legacyClientId?: string
 }
 
-/** 解析 `/bizbridge/cap/<client>/<slug>/<sdk.js|chat>`；不匹配返回 null。 */
+/**
+ * 解析 `/bizbridge/cap/<slug>/<sdk.js|chat>`（新）与
+ * `/bizbridge/cap/<client>/<slug>/<sdk.js|chat>`（兼容旧形态）；不匹配返回 null。
+ */
 export function parseCapabilityPath(pathname: string): CapabilityTarget | null {
   if (!pathname.startsWith(CAPABILITY_PREFIX)) return null
   const rest = pathname.slice(CAPABILITY_PREFIX.length)
   const parts = rest.split('/').filter((part) => part.length > 0)
-  if (parts.length !== 3) return null
-  const [clientId = '', slug = '', action = ''] = parts
-  if (action !== 'sdk.js' && action !== 'chat') return null
-  return { clientId, slug, action }
+  if (parts.length === 2) {
+    const [slug = '', action = ''] = parts
+    if (action !== 'sdk.js' && action !== 'chat') return null
+    return { slug, action }
+  }
+  if (parts.length === 3) {
+    const [legacyClientId = '', slug = '', action = ''] = parts
+    if (action !== 'sdk.js' && action !== 'chat') return null
+    return { slug, action, legacyClientId }
+  }
+  return null
 }
 
-/** 取当前发布制品；能力不存在 / 停用 / 未发布都按不存在处理（fail closed）。 */
+/** 能力当前版本记录（publishVersion 写入的指针）；没有版本历史时返回 null。 */
+function currentCapabilityVersion(runtime: BridgeRuntime, capability: { id: number; current_version: string }) {
+  if (capability.current_version === '') return null
+  return runtime.capabilityStore.findVersion(capability.id, capability.current_version)
+}
+
+/**
+ * 取当前发布制品：优先按能力当前版本指针（artifact_version）取，
+ * 老数据没有版本历史时回退到制品表的 published 标记；能力不存在 / 停用 / 未发布一律 fail closed。
+ */
 function requirePublishedArtifact(runtime: BridgeRuntime, target: CapabilityTarget) {
-  const capability = runtime.capabilityStore.get(target.clientId, target.slug)
+  const capability = runtime.capabilityStore.bySlug(target.slug)
   if (capability === null || !capability.enabled) {
     throw new CapabilityNotFoundError(
-      `capability "${target.slug}" does not exist or is disabled for client "${target.clientId}"`,
-      { clientId: target.clientId, slug: target.slug },
+      `capability "${target.slug}" does not exist or is disabled`,
+      { slug: target.slug },
     )
   }
-  const artifact = runtime.artifactStore.resolvePublished(target.clientId, target.slug)
+  const current = currentCapabilityVersion(runtime, capability)
+  if (current !== null && current.artifact_version !== '') {
+    const pinned = runtime.artifactStore.findVersion(capability.id, current.artifact_version)
+    if (pinned === null) {
+      throw new CapabilityNotFoundError(
+        `capability "${target.slug}" version ${current.version} references a missing artifact ${current.artifact_version}`,
+        { slug: target.slug, version: current.version },
+      )
+    }
+    return { capability, artifact: pinned, current }
+  }
+  const artifact = runtime.artifactStore.resolvePublished(target.slug)
   if (artifact === null) {
     throw new CapabilityNotFoundError(
       `capability "${target.slug}" has no published artifact yet`,
-      { clientId: target.clientId, slug: target.slug },
+      { slug: target.slug },
     )
   }
-  return { capability, artifact }
+  return { capability, artifact, current }
 }
 
 /** GET sdk.js：指纹校验后下发当前发布制品。 */
@@ -75,9 +107,7 @@ export function handleCapabilitySdk(
     'x-sdk-fingerprint': fingerprint,
   })
   res.end(bytes)
-  runtime.fileLogger.info('capability', `sdk served: ${target.clientId}/${target.slug}@${artifact.version}`, {
-    fingerprint,
-  })
+  runtime.fileLogger.info('capability', `sdk served: ${target.slug}@${artifact.version}`, { fingerprint })
 }
 
 /** 校验 `bff/req/1` 外层；返回规范化字段。 */
@@ -87,6 +117,7 @@ function parseBffBody(body: Record<string, unknown>): {
   sdkFingerprint: string
   payload: unknown
   options: Record<string, unknown> | undefined
+  clientId: string | undefined
 } {
   const version = body.version
   if (version !== BFF_REQUEST_VERSION) {
@@ -105,13 +136,39 @@ function parseBffBody(body: Record<string, unknown>): {
   if (options !== undefined && (options === null || typeof options !== 'object' || Array.isArray(options))) {
     throw new BffBodyInvalidError('options must be an object')
   }
+  const clientId = body.clientId
+  if (clientId !== undefined && (typeof clientId !== 'string' || clientId.length === 0)) {
+    throw new BffBodyInvalidError('clientId must be a non-empty string', { clientId })
+  }
   return {
     sessionId,
     bizId,
     sdkFingerprint,
     payload: body.payload,
     options: options as Record<string, unknown> | undefined,
+    clientId: clientId as string | undefined,
   }
+}
+
+/**
+ * 解析本次调用的 clientId：body.clientId 优先，其次旧路由的 client 段，
+ * 最后接受内部签名通道的 `x-client-id` 头。
+ */
+function resolveClientId(
+  target: CapabilityTarget,
+  request: { clientId: string | undefined },
+  headers: IncomingMessage['headers'],
+): string {
+  const headerValue = headers['x-client-id']
+  const headerClientId = Array.isArray(headerValue) ? headerValue[0] : headerValue
+  const clientId = request.clientId ?? target.legacyClientId ?? headerClientId
+  if (clientId === undefined || clientId === '') {
+    throw new BffBodyInvalidError(
+      'clientId is required: send it in the body or use /bizbridge/cap/<client>/<slug>/chat',
+      { slug: target.slug },
+    )
+  }
+  return clientId
 }
 
 /** 透传给业务后端的凭证头：cookie / authorization / 自定义 x-*（内部头除外）。 */
@@ -155,6 +212,7 @@ export function clientModelLock(
 /** 组装直调 stream 的提交体（复用 `validateSubmitInput` 的既有外形）。 */
 export function buildBffStreamBody(
   target: CapabilityTarget,
+  clientId: string,
   request: { sessionId: string; bizId: string; options?: Record<string, unknown> },
   renderedPrompt: string,
   lockedModel?: ClientModelLock,
@@ -168,7 +226,7 @@ export function buildBffStreamBody(
     prompt: renderedPrompt,
     params: {
       capability: {
-        clientId: target.clientId,
+        clientId,
         slug: target.slug,
         bizId: request.bizId,
         sessionId: request.sessionId,
@@ -201,17 +259,27 @@ export async function handleCapabilityChat(
   const rawBody = await readBody(req)
   const body = parseJsonBody(rawBody)
   const request = parseBffBody(body)
-  const { capability, artifact } = requirePublishedArtifact(runtime, target)
+  const { capability, artifact, current } = requirePublishedArtifact(runtime, target)
+  const clientId = resolveClientId(target, request, req.headers)
 
-  // 1. 指纹先于 authorize（§4.5）：不通过绝不触碰业务后端与 agent。
+  // 1. v3 能力池 + 分配：client 必须启用，且能力已分配给该 client。
+  const client = runtime.clientRegistry.get(clientId)
+  if (client === null || client.status !== 'active') {
+    throw new ForbiddenError(`client "${clientId}" does not exist or is disabled`)
+  }
+  if (runtime.capabilityGrantStore.active(capability.id, clientId) === null) {
+    throw new ForbiddenError(`capability "${capability.slug}" is not granted to client "${clientId}"`)
+  }
+
+  // 2. 指纹先于 authorize（§4.5）：不通过绝不触碰业务后端与 agent。
   assertFingerprintMatches(artifact, request.sdkFingerprint)
 
   // 管理台在 client 层锁定的模型：即使浏览器传了 options，也以这里的配置为准。
-  const lockedModel = clientModelLock(runtime.clientRegistry.get(target.clientId))
+  const lockedModel = clientModelLock(client)
 
-  // 2. 阻断性确认（D2-e）：凭证与业务数据原样交给业务系统判定。
+  // 3. 阻断性确认（D2-e）：凭证与业务数据原样交给业务系统判定。
   await runtime.authorizer.authorize({
-    clientId: target.clientId,
+    clientId,
     capability,
     sessionId: request.sessionId,
     bizId: request.bizId,
@@ -220,8 +288,10 @@ export async function handleCapabilityChat(
     payload: request.payload,
   })
 
-  // 3. 渲染用户模板（能力当前发布版本）。
-  const prompt = runtime.promptTemplate.resolvePublished(capability.id)
+  // 4. 渲染 skill 提示词（能力当前版本指向的模板）：能力说明/场景/契约/示例 + 用户模板。
+  const prompt = current !== null && current.prompt_version !== ''
+    ? runtime.promptTemplate.findVersion(capability.id, current.prompt_version)
+    : runtime.promptTemplate.resolvePublished(capability.id)
   if (prompt === null) {
     throw new InvalidRequestError(`capability "${target.slug}" has no published prompt template`)
   }
@@ -231,21 +301,19 @@ export async function handleCapabilityChat(
     payload: request.payload,
     options: request.options,
   })
-  // systemPolicy 与 userTemplate 一起构成模型指令：两者都来自能力的发布模板。
-  // 只渲染 userTemplate 会把系统侧约束丢掉，模型就会回「审计建议」而不是回填 JSON。
-  const composedPrompt =
-    prompt.system_policy.trim() === '' ? rendered : `${prompt.system_policy.trim()}\n\n${rendered}`
+  const systemText = runtime.promptTemplate.systemText(prompt)
+  const composedPrompt = systemText === '' ? rendered : `${systemText}\n\n${rendered}`
 
-  // 4. 直调 stream（方案 A）：会话命名隔离，任务照常进 tasks。
-  runtime.quotaMeter.record(target.clientId, capability.id, { calls: 1 })
-  runtime.fileLogger.info('capability', `bff → stream: ${target.clientId}/${target.slug} biz=${request.bizId}`, {
+  // 5. 直调 stream（方案 A）：会话命名隔离，任务照常进 tasks。
+  runtime.quotaMeter.record(clientId, capability.id, { calls: 1 })
+  runtime.fileLogger.info('capability', `bff → stream: ${clientId}/${target.slug} biz=${request.bizId}`, {
     sessionId: request.sessionId,
     fingerprint: request.sdkFingerprint,
   })
   await handleStreamSubmit(
     runtime,
-    { clientId: target.clientId, scope: ['stream'] },
-    buildBffStreamBody(target, request, composedPrompt, lockedModel),
+    { clientId, scope: ['stream'] },
+    buildBffStreamBody(target, clientId, request, composedPrompt, lockedModel),
     res,
   )
 }

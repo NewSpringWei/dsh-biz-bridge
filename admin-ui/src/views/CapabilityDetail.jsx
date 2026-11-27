@@ -1,7 +1,7 @@
 import { formatLocalTime } from '../format'
 import { useCallback, useEffect, useState } from 'react'
 import {
-  Button, Empty, Form, Input, Modal, Popconfirm, Select, Space, Table, Tag, Typography, Upload, message,
+  Button, Empty, Form, Input, Modal, Popconfirm, Select, Space, Table, Tabs, Tag, Typography, Upload, message,
 } from 'antd'
 import { InboxOutlined } from '@ant-design/icons'
 import { api, downloadArtifact, uploadArtifact } from '../api'
@@ -16,7 +16,7 @@ function versionTag(value) {
   return value ? <span className="biz-mono">{value}</span> : <Text type="secondary">—</Text>
 }
 
-export default function CapabilityDetail({ capability, onChanged }) {
+export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
   const [messageApi, holder] = message.useMessage()
   const [artifacts, setArtifacts] = useState([])
   const [grants, setGrants] = useState([])
@@ -122,6 +122,18 @@ export default function CapabilityDetail({ capability, onChanged }) {
     }
   }
 
+  const removeCapability = async () => {
+    setBusy(true)
+    try {
+      await api('/capabilities', { action: 'delete', id: capability.id })
+      messageApi.success('能力 ' + capability.slug + ' 已删除')
+      onDeleted?.()
+    } catch (cause) {
+      messageApi.error(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      setBusy(false)
+    }
+  }
   const publishVersion = async () => {
     const values = await publishForm.validateFields()
     setBusy(true)
@@ -202,8 +214,21 @@ export default function CapabilityDetail({ capability, onChanged }) {
   return (
     <>
       {holder}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
-        <Section title="能力信息" hint="能力池中的注册信息；运行中的请求按「当前版本」指针取制品与模板">
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}><Section
+          title="能力信息"
+          hint="能力池中的注册信息；运行中的请求按「当前版本」指针取制品与模板"
+          extra={
+            <Popconfirm
+              title={`删除能力 ${capability.slug}？`}
+              description="制品、模板、版本与分配记录会一并删除，不可恢复。"
+              okText="删除"
+              cancelText="取消"
+              onConfirm={removeCapability}
+            >
+              <Button danger size="small" loading={busy}>删除能力</Button>
+            </Popconfirm>
+          }
+        >
           <Space direction="vertical" size={4} style={{ width: '100%' }}>
             <Space wrap>
               <Text type="secondary">slug</Text>
@@ -221,301 +246,327 @@ export default function CapabilityDetail({ capability, onChanged }) {
           </Space>
         </Section>
 
-        <Section
-          title="分配给客户端"
-          hint="未分配的能力对任何 client 都不可用；确认地址留空时沿用 client 自己的 authorize_url"
-          extra={<Text type="secondary">{grants.filter((item) => item.status === 'active').length} 个生效</Text>}
-        >
-          <Space direction="vertical" size={12} style={{ width: '100%' }}>
-            <Form form={grantForm} layout="inline" requiredMark={false}>
-              <Form.Item name="clientId" rules={[{ required: true, message: '选择客户端' }]}>
-                <Select
-                  style={{ width: 180 }}
-                  placeholder="客户端"
-                  showSearch
-                  options={clients.map((item) => ({ label: item.client_id, value: item.client_id }))}
-                />
-              </Form.Item>
-              <Form.Item name="confirmUrl">
-                <Input style={{ width: 280 }} placeholder="确认接口地址（可选）" />
-              </Form.Item>
-              <Form.Item name="note">
-                <Input style={{ width: 160 }} placeholder="备注（可选）" />
-              </Form.Item>
-              <Form.Item>
-                <Button type="primary" loading={busy} onClick={saveGrant}>分配</Button>
-              </Form.Item>
-            </Form>
-            <Table
-              size="small"
-              rowKey="id"
-              pagination={false}
-              dataSource={grants}
-              locale={{ emptyText: <Empty description="还没有分配" /> }}
-              columns={[
-                {
-                  title: '客户端',
-                  dataIndex: 'client_id',
-                  width: 160,
-                  render: (v) => <span className="biz-mono">{v}</span>,
-                },
-                {
-                  title: '确认地址',
-                  dataIndex: 'confirm_url',
-                  ellipsis: true,
-                  render: (v) => (v ? <span className="biz-mono">{v}</span> : <Text type="secondary">沿用 client 配置</Text>),
-                },
-                {
-                  title: '状态',
-                  dataIndex: 'status',
-                  width: 90,
-                  render: (v) => (v === 'active' ? <Tag color="green">生效</Tag> : <Tag>已撤销</Tag>),
-                },
-                {
-                  title: '分配时间',
-                  dataIndex: 'granted_at',
-                  width: 170,
-                  render: (v) => <span className="biz-mono">{formatLocalTime(v)}</span>,
-                },
-                {
-                  title: '备注',
-                  dataIndex: 'note',
-                  width: 140,
-                  ellipsis: true,
-                  render: (v) => v ?? '—',
-                },
-                {
-                  title: '操作',
-                  key: 'actions',
-                  width: 80,
-                  render: (_, record) => (
-                    record.status === 'active' ? (
-                      <Popconfirm
-                        title={`撤销对 ${record.client_id} 的分配`}
-                        okText="撤销"
-                        cancelText="取消"
-                        onConfirm={() => revokeGrant(record)}
+      <Tabs
+        defaultActiveKey="grants"
+        items={[
+          {
+            key: 'grants',
+            label: '分配',
+            children: (
+              <Section
+                        title="分配给客户端"
+                        hint="未分配的能力对任何 client 都不可用；确认地址留空时沿用 client 自己的 authorize_url"
+                        extra={<Text type="secondary">{grants.filter((item) => item.status === 'active').length} 个生效</Text>}
                       >
-                        <Button type="link" size="small" danger>撤销</Button>
-                      </Popconfirm>
-                    ) : <Text type="secondary">—</Text>
-                  ),
-                },
-              ]}
-            />
-          </Space>
-        </Section>
-
-        <Section
-          title="SDK 制品"
-          hint="上传后需在「版本历史」里发布成能力版本，SDK 指纹随发布切换"
-        >
-          <Space direction="vertical" size={12} style={{ width: '100%' }}>
-            <Form form={artifactForm} layout="inline" requiredMark={false}>
-              <Form.Item name="version" rules={[VERSION_RULE]}>
-                <Input style={{ width: 150 }} placeholder="制品版本，如 1.0.0" />
-              </Form.Item>
-              <Form.Item>
-                <Upload
-                  accept=".js"
-                  maxCount={1}
-                  beforeUpload={(next) => {
-                    setFile(next)
-                    return false
-                  }}
-                  onRemove={() => setFile(null)}
-                  fileList={file === null ? [] : [{ uid: '-1', name: file.name, status: 'done' }]}
-                >
-                  <Button icon={<InboxOutlined />}>选择 .js</Button>
-                </Upload>
-              </Form.Item>
-              <Form.Item>
-                <Button type="primary" loading={busy} onClick={doUpload}>上传</Button>
-              </Form.Item>
-            </Form>
-            <Table
-              size="small"
-              rowKey="id"
-              pagination={false}
-              dataSource={artifacts}
-              locale={{ emptyText: <Empty description="还没有制品" /> }}
-              columns={[
-                {
-                  title: '版本',
-                  dataIndex: 'version',
-                  width: 100,
-                  render: (v) => <span className="biz-mono">{v}</span>,
-                },
-                { title: '大小', dataIndex: 'size', width: 90 },
-                {
-                  title: 'sha256',
-                  dataIndex: 'sha256',
-                  width: 150,
-                  render: (v) => <span className="biz-mono">{(v ?? '').slice(0, 12)}…</span>,
-                },
-                {
-                  title: '上传时间',
-                  dataIndex: 'uploaded_at',
-                  width: 170,
-                  render: (v) => <span className="biz-mono">{formatLocalTime(v)}</span>,
-                },
-                {
-                  title: '操作',
-                  key: 'actions',
-                  width: 80,
-                  render: (_, record) => (
-                    <Button type="link" size="small" onClick={() => download(record)}>下载</Button>
-                  ),
-                },
-              ]}
-            />
-          </Space>
-        </Section>
-
-        <Section
-          title="提示词模板"
-          hint="skill 化：能力说明 / 适用场景 / 输出契约 / 示例 + 硬约束 + 用户模板；保存为新版本时填写版本号"
-        >
-          <Space direction="vertical" size={12} style={{ width: '100%' }}>
-            <Form form={promptForm} layout="vertical" requiredMark={false}>
-              <Space wrap align="start">
-                <Form.Item label="版本号" name="version" rules={[{ required: true, message: '填写版本号' }, VERSION_RULE]}>
-                  <Input style={{ width: 130 }} placeholder="1.0.0" />
-                </Form.Item>
-              </Space>
-              <Form.Item label="能力说明" name="description">
-                <Input.TextArea rows={2} placeholder="这个能力做什么、何时使用" />
-              </Form.Item>
-              <Form.Item label="适用场景" name="whenToUse">
-                <Input.TextArea rows={2} placeholder="用户在什么场景下调用它" />
-              </Form.Item>
-              <Form.Item label="输出契约" name="outputContract">
-                <Input.TextArea rows={2} placeholder="模型必须返回的结构（如 JSON 形状）" />
-              </Form.Item>
-              <Form.Item label="示例" name="examples">
-                <Input.TextArea rows={3} placeholder="输入 → 输出示例" />
-              </Form.Item>
-              <Form.Item label="硬约束（system policy）" name="systemPolicy">
-                <Input.TextArea rows={3} placeholder="不可违反的规则" />
-              </Form.Item>
-              <Form.Item label="用户模板（user template）" name="userTemplate" extra="变量用 {{payload.xxx}} 形式；渲染失败会直接报错">
-                <Input.TextArea rows={5} placeholder={'请按页面数据填写表单：{{payload.fields}}'} />
-              </Form.Item>
-              <Button type="primary" loading={busy} onClick={savePrompt}>保存为新版本</Button>
-            </Form>
-            <Table
-              size="small"
-              rowKey="id"
-              pagination={false}
-              dataSource={prompts}
-              locale={{ emptyText: <Empty description="还没有模板" /> }}
-              columns={[
-                {
-                  title: '版本',
-                  dataIndex: 'version',
-                  width: 100,
-                  render: (v) => <span className="biz-mono">{v}</span>,
-                },
-                {
-                  title: '说明',
-                  dataIndex: 'description',
-                  ellipsis: true,
-                  render: (v) => v || <Text type="secondary">—</Text>,
-                },
-                {
-                  title: '创建者',
-                  dataIndex: 'created_by',
-                  width: 100,
-                  render: (v) => v ?? '—',
-                },
-                {
-                  title: '创建时间',
-                  dataIndex: 'created_at',
-                  width: 170,
-                  render: (v) => <span className="biz-mono">{formatLocalTime(v)}</span>,
-                },
-                {
-                  title: '操作',
-                  key: 'actions',
-                  width: 80,
-                  render: (_, record) => (
-                    <Button type="link" size="small" onClick={() => setViewPrompt(record)}>查看</Button>
-                  ),
-                },
-              ]}
-            />
-          </Space>
-        </Section>
-
-        <Section
-          title="版本历史"
-          hint="能力版本独立递增，发布时记录指向的制品与模板版本；系统不限制大小"
-          extra={
-            <Button
-              type="primary"
-              onClick={() => {
-                publishForm.resetFields()
-                setPublishOpen(true)
-              }}
-            >
-              发布新版本
-            </Button>
-          }
-        >
-          <Table
-            size="small"
-            rowKey="id"
-            pagination={false}
-            dataSource={versions}
-            locale={{ emptyText: <Empty description="还没有发布过版本" /> }}
-            columns={[
-              {
-                title: '能力版本',
-                dataIndex: 'version',
-                width: 100,
-                render: (v) => <span className="biz-mono">{v}</span>,
-              },
-              {
-                title: '制品版本',
-                dataIndex: 'artifact_version',
-                width: 110,
-                render: versionTag,
-              },
-              {
-                title: '模板版本',
-                dataIndex: 'prompt_version',
-                width: 110,
-                render: versionTag,
-              },
-              {
-                title: '备注',
-                dataIndex: 'note',
-                ellipsis: true,
-                render: (v) => v || '—',
-              },
-              {
-                title: '操作者',
-                dataIndex: 'created_by',
-                width: 100,
-                render: (v) => v ?? '—',
-              },
-              {
-                title: '发布时间',
-                dataIndex: 'created_at',
-                width: 170,
-                render: (v) => <span className="biz-mono">{formatLocalTime(v)}</span>,
-              },
-              {
-                title: '操作',
-                key: 'actions',
-                width: 80,
-                render: (_, record) => (
-                  <Button type="link" size="small" onClick={() => setViewVersion(record)}>查看</Button>
-                ),
-              },
-            ]}
-          />
-        </Section>
+                        <Space direction="vertical" size={12} style={{ width: '100%' }}>
+                          <Form form={grantForm} layout="inline" requiredMark={false}>
+                            <Form.Item name="clientId" rules={[{ required: true, message: '选择客户端' }]}>
+                              <Select
+                                style={{ width: 180 }}
+                                placeholder="客户端"
+                                showSearch
+                                options={clients.map((item) => ({ label: item.client_id, value: item.client_id }))}
+                              />
+                            </Form.Item>
+                            <Form.Item name="confirmUrl">
+                              <Input style={{ width: 280 }} placeholder="确认接口地址（可选）" />
+                            </Form.Item>
+                            <Form.Item name="note">
+                              <Input style={{ width: 160 }} placeholder="备注（可选）" />
+                            </Form.Item>
+                            <Form.Item>
+                              <Button type="primary" loading={busy} onClick={saveGrant}>分配</Button>
+                            </Form.Item>
+                          </Form>
+                          <Table
+                            size="small"
+                            rowKey="id"
+                            pagination={false}
+                            dataSource={grants}
+                            locale={{ emptyText: <Empty description="还没有分配" /> }}
+                            columns={[
+                              {
+                                title: '客户端',
+                                dataIndex: 'client_id',
+                                width: 160,
+                                render: (v) => <span className="biz-mono">{v}</span>,
+                              },
+                              {
+                                title: '确认地址',
+                                dataIndex: 'confirm_url',
+                                ellipsis: true,
+                                render: (v) => (v ? <span className="biz-mono">{v}</span> : <Text type="secondary">沿用 client 配置</Text>),
+                              },
+                              {
+                                title: '状态',
+                                dataIndex: 'status',
+                                width: 90,
+                                render: (v) => (v === 'active' ? <Tag color="green">生效</Tag> : <Tag>已撤销</Tag>),
+                              },
+                              {
+                                title: '分配时间',
+                                dataIndex: 'granted_at',
+                                width: 170,
+                                render: (v) => <span className="biz-mono">{formatLocalTime(v)}</span>,
+                              },
+                              {
+                                title: '备注',
+                                dataIndex: 'note',
+                                width: 140,
+                                ellipsis: true,
+                                render: (v) => v ?? '—',
+                              },
+                              {
+                                title: '操作',
+                                key: 'actions',
+                                width: 80,
+                                render: (_, record) => (
+                                  record.status === 'active' ? (
+                                    <Popconfirm
+                                      title={`撤销对 ${record.client_id} 的分配`}
+                                      okText="撤销"
+                                      cancelText="取消"
+                                      onConfirm={() => revokeGrant(record)}
+                                    >
+                                      <Button type="link" size="small" danger>撤销</Button>
+                                    </Popconfirm>
+                                  ) : <Text type="secondary">—</Text>
+                                ),
+                              },
+                            ]}
+                          />
+                        </Space>
+                      </Section>
+            ),
+          },
+          {
+            key: 'artifacts',
+            label: 'SDK 制品',
+            children: (
+              <Section
+                        title="SDK 制品"
+                        hint="上传后需在「版本历史」里发布成能力版本，SDK 指纹随发布切换"
+                      >
+                        <Space direction="vertical" size={12} style={{ width: '100%' }}>
+                          <Form form={artifactForm} layout="inline" requiredMark={false}>
+                            <Form.Item name="version" rules={[VERSION_RULE]}>
+                              <Input style={{ width: 150 }} placeholder="制品版本，如 1.0.0" />
+                            </Form.Item>
+                            <Form.Item>
+                              <Upload
+                                accept=".js"
+                                maxCount={1}
+                                beforeUpload={(next) => {
+                                  setFile(next)
+                                  return false
+                                }}
+                                onRemove={() => setFile(null)}
+                                fileList={file === null ? [] : [{ uid: '-1', name: file.name, status: 'done' }]}
+                              >
+                                <Button icon={<InboxOutlined />}>选择 .js</Button>
+                              </Upload>
+                            </Form.Item>
+                            <Form.Item>
+                              <Button type="primary" loading={busy} onClick={doUpload}>上传</Button>
+                            </Form.Item>
+                          </Form>
+                          <Table
+                            size="small"
+                            rowKey="id"
+                            pagination={false}
+                            dataSource={artifacts}
+                            locale={{ emptyText: <Empty description="还没有制品" /> }}
+                            columns={[
+                              {
+                                title: '版本',
+                                dataIndex: 'version',
+                                width: 100,
+                                render: (v) => <span className="biz-mono">{v}</span>,
+                              },
+                              { title: '大小', dataIndex: 'size', width: 90 },
+                              {
+                                title: 'sha256',
+                                dataIndex: 'sha256',
+                                width: 150,
+                                render: (v) => <span className="biz-mono">{(v ?? '').slice(0, 12)}…</span>,
+                              },
+                              {
+                                title: '上传时间',
+                                dataIndex: 'uploaded_at',
+                                width: 170,
+                                render: (v) => <span className="biz-mono">{formatLocalTime(v)}</span>,
+                              },
+                              {
+                                title: '操作',
+                                key: 'actions',
+                                width: 80,
+                                render: (_, record) => (
+                                  <Button type="link" size="small" onClick={() => download(record)}>下载</Button>
+                                ),
+                              },
+                            ]}
+                          />
+                        </Space>
+                      </Section>
+            ),
+          },
+          {
+            key: 'prompts',
+            label: '提示词模板',
+            children: (
+              <Section
+                        title="提示词模板"
+                        hint="skill 化：能力说明 / 适用场景 / 输出契约 / 示例 + 硬约束 + 用户模板；保存为新版本时填写版本号"
+                      >
+                        <Space direction="vertical" size={12} style={{ width: '100%' }}>
+                          <Form form={promptForm} layout="vertical" requiredMark={false}>
+                            <Space wrap align="start">
+                              <Form.Item label="版本号" name="version" rules={[{ required: true, message: '填写版本号' }, VERSION_RULE]}>
+                                <Input style={{ width: 130 }} placeholder="1.0.0" />
+                              </Form.Item>
+                            </Space>
+                            <Form.Item label="能力说明" name="description">
+                              <Input.TextArea rows={2} placeholder="这个能力做什么、何时使用" />
+                            </Form.Item>
+                            <Form.Item label="适用场景" name="whenToUse">
+                              <Input.TextArea rows={2} placeholder="用户在什么场景下调用它" />
+                            </Form.Item>
+                            <Form.Item label="输出契约" name="outputContract">
+                              <Input.TextArea rows={2} placeholder="模型必须返回的结构（如 JSON 形状）" />
+                            </Form.Item>
+                            <Form.Item label="示例" name="examples">
+                              <Input.TextArea rows={3} placeholder="输入 → 输出示例" />
+                            </Form.Item>
+                            <Form.Item label="硬约束（system policy）" name="systemPolicy">
+                              <Input.TextArea rows={3} placeholder="不可违反的规则" />
+                            </Form.Item>
+                            <Form.Item label="用户模板（user template）" name="userTemplate" extra="变量用 {{payload.xxx}} 形式；渲染失败会直接报错">
+                              <Input.TextArea rows={5} placeholder={'请按页面数据填写表单：{{payload.fields}}'} />
+                            </Form.Item>
+                            <Button type="primary" loading={busy} onClick={savePrompt}>保存为新版本</Button>
+                          </Form>
+                          <Table
+                            size="small"
+                            rowKey="id"
+                            pagination={false}
+                            dataSource={prompts}
+                            locale={{ emptyText: <Empty description="还没有模板" /> }}
+                            columns={[
+                              {
+                                title: '版本',
+                                dataIndex: 'version',
+                                width: 100,
+                                render: (v) => <span className="biz-mono">{v}</span>,
+                              },
+                              {
+                                title: '说明',
+                                dataIndex: 'description',
+                                ellipsis: true,
+                                render: (v) => v || <Text type="secondary">—</Text>,
+                              },
+                              {
+                                title: '创建者',
+                                dataIndex: 'created_by',
+                                width: 100,
+                                render: (v) => v ?? '—',
+                              },
+                              {
+                                title: '创建时间',
+                                dataIndex: 'created_at',
+                                width: 170,
+                                render: (v) => <span className="biz-mono">{formatLocalTime(v)}</span>,
+                              },
+                              {
+                                title: '操作',
+                                key: 'actions',
+                                width: 80,
+                                render: (_, record) => (
+                                  <Button type="link" size="small" onClick={() => setViewPrompt(record)}>查看</Button>
+                                ),
+                              },
+                            ]}
+                          />
+                        </Space>
+                      </Section>
+            ),
+          },
+          {
+            key: 'versions',
+            label: '版本历史',
+            children: (
+              <Section
+                        title="版本历史"
+                        hint="能力版本独立递增，发布时记录指向的制品与模板版本；系统不限制大小"
+                        extra={
+                          <Button
+                            type="primary"
+                            onClick={() => {
+                              publishForm.resetFields()
+                              setPublishOpen(true)
+                            }}
+                          >
+                            发布新版本
+                          </Button>
+                        }
+                      >
+                        <Table
+                          size="small"
+                          rowKey="id"
+                          pagination={false}
+                          dataSource={versions}
+                          locale={{ emptyText: <Empty description="还没有发布过版本" /> }}
+                          columns={[
+                            {
+                              title: '能力版本',
+                              dataIndex: 'version',
+                              width: 100,
+                              render: (v) => <span className="biz-mono">{v}</span>,
+                            },
+                            {
+                              title: '制品版本',
+                              dataIndex: 'artifact_version',
+                              width: 110,
+                              render: versionTag,
+                            },
+                            {
+                              title: '模板版本',
+                              dataIndex: 'prompt_version',
+                              width: 110,
+                              render: versionTag,
+                            },
+                            {
+                              title: '备注',
+                              dataIndex: 'note',
+                              ellipsis: true,
+                              render: (v) => v || '—',
+                            },
+                            {
+                              title: '操作者',
+                              dataIndex: 'created_by',
+                              width: 100,
+                              render: (v) => v ?? '—',
+                            },
+                            {
+                              title: '发布时间',
+                              dataIndex: 'created_at',
+                              width: 170,
+                              render: (v) => <span className="biz-mono">{formatLocalTime(v)}</span>,
+                            },
+                            {
+                              title: '操作',
+                              key: 'actions',
+                              width: 80,
+                              render: (_, record) => (
+                                <Button type="link" size="small" onClick={() => setViewVersion(record)}>查看</Button>
+                              ),
+                            },
+                          ]}
+                        />
+                      </Section>
+            ),
+          },
+        ]}
+      />
       </div>
 
       <Modal

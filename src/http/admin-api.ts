@@ -324,6 +324,11 @@ export async function handleAdminDispatch(
       writeJson(res, 200, { capability: runtime.capabilityStore.byId(id) })
       return
     }
+    if (action === 'delete') {
+      runtime.capabilityStore.delete(int(body, 'id'), { actor })
+      writeJson(res, 200, { ok: true })
+      return
+    }
     throw new InvalidRequestError(`unknown capabilities action "${String(action)}"`)
   }
 

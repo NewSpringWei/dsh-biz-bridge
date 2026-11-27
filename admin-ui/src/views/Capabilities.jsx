@@ -9,12 +9,12 @@ import CapabilityDetail from './CapabilityDetail'
 const { Text } = Typography
 
 const AUTH_MODES = [
-  { label: '浏览器确认（authorize）', value: 'authorize' },
+  { label: '业务系统确认（authorize）', value: 'authorize' },
   { label: '服务端签名（rsa）', value: 'rsa' },
 ]
 
 function authTag(mode) {
-  return mode === 'authorize' ? <Tag color="blue">浏览器确认</Tag> : <Tag color="purple">服务端签名</Tag>
+  return mode === 'authorize' ? <Tag color="blue">业务系统确认</Tag> : <Tag color="purple">服务端签名</Tag>
 }
 
 export default function Capabilities() {
@@ -209,6 +209,10 @@ export default function Capabilities() {
           <CapabilityDetail
             capability={detail}
             onChanged={() => {
+              reload()
+            }}
+            onDeleted={() => {
+              setDetail(null)
               reload()
             }}
           />

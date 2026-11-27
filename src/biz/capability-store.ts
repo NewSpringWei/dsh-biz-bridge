@@ -379,6 +379,36 @@ export class CapabilityStore {
     return row === undefined ? null : mapVersionRow(row)
   }
 
+  /** 物理删除能力及其制品、模板、版本与分配记录（不可恢复）。 */
+  delete(id: number, context: MutationContext = {}): void {
+    const existing = this.byId(id)
+    if (existing === null) throw new CapabilityNotFoundError(`capability ${id} does not exist`, { id })
+    this.db.exec('BEGIN')
+    try {
+      this.db.prepare('DELETE FROM biz_artifact WHERE capability_id = ?').run(id)
+      this.db.prepare('DELETE FROM biz_prompt WHERE capability_id = ?').run(id)
+      this.db.prepare('DELETE FROM biz_capability_version WHERE capability_id = ?').run(id)
+      this.db.prepare('DELETE FROM biz_capability_grant WHERE capability_id = ?').run(id)
+      this.db.prepare('DELETE FROM biz_capability WHERE id = ?').run(id)
+      this.db.exec('COMMIT')
+    } catch (error) {
+      try {
+        this.db.exec('ROLLBACK')
+      } catch {
+        // 回滚失败不掩盖原始错误。
+      }
+      throw error
+    }
+    this.log(`capability deleted: ${existing.slug}`)
+    this.audit?.write({
+      actor: context.actor ?? 'admin',
+      action: 'capability.delete',
+      target: existing.slug,
+      detail: { id, slug: existing.slug },
+      result: 'ok',
+    })
+  }
+
   /** 停用（不物理删除）。 */
   disable(id: number, context: MutationContext = {}): void {
     const existing = this.byId(id)

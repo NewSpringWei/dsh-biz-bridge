@@ -41,6 +41,7 @@ import { openBridgeDb } from './core/db.ts'
 import { createAttachmentAdmission, createSessionGateway, createUserMessageFactory } from './dsh/gateway.ts'
 import { applyAgentSecurityPolicy } from './core/agent-policy.ts'
 import { createHttpAttachmentFetcher } from './core/attachments.ts'
+import { BridgeUploadStore } from './core/upload-store.ts'
 import { createBridgeHandler } from './http/http-api.ts'
 import { rescueProcessing } from './core/rescue.ts'
 import type { LoggerLike } from './shared/runtime.ts'
@@ -315,6 +316,8 @@ export function apply(ctx: Context, rawConfig: Config): void {
       denyInternalHosts: config.attachments.denyInternalHosts,
       maxRedirects: config.attachments.maxRedirects,
     }),
+    // 方案 A：SDK 直传的附件按 client 归属暂存在进程内，chat 只带引用 id。
+    uploadStore: new BridgeUploadStore(),
     readWorkspaceFile: async (absolutePath: string) => new Uint8Array(await readFile(absolutePath)),
     workspaceOf: (clientId: string) => clientWorkspaceDir(layout.workspaceDir, clientId),
     newAttachmentId: () => randomUUID(),

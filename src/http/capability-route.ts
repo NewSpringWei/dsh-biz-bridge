@@ -4,6 +4,7 @@
  *   GET  /bizbridge/cap/<slug>/sdk.js?fp=<sha256:…>   下发当前发布制品
  *   POST /bizbridge/cap/<slug>/chat                    BFF：client → 分配 → 指纹 → authorize →
  *                                                     渲染 skill 提示词 → 直调 handleStreamSubmit
+ *   POST /bizbridge/cap/<slug>/upload?name=<文件名>    SDK 直传附件：暂存桥接进程内，chat 用 id 引用
  *
  * 旧形态 `/bizbridge/cap/<client>/<slug>/…` 仍兼容：路径里的 client 段作为请求的缺省 clientId。
  * 方案 A（用户拍板）：不转发 HTTP，直接进程内调 `handleStreamSubmit`，SSE 一路透传。
@@ -17,8 +18,15 @@ import {
   BffBodyInvalidError,
   ForbiddenError,
   InvalidRequestError,
+  PayloadTooLargeError,
   SdkFingerprintMismatchError,
 } from '../shared/errors.ts'
+import {
+  BRIDGE_UPLOAD_URI_PREFIX,
+  bridgeUploadIdFromUri,
+  normalizeMime,
+  safeAttachmentFileName,
+} from '../core/attachments.ts'
 import { assertFingerprintFormat, assertFingerprintMatches } from '../biz/fingerprint.ts'
 import { handleStreamSubmit } from './stream.ts'
 import { parseJsonBody, readBody, writeJson } from './http-util.ts'
@@ -30,7 +38,7 @@ export const BFF_REQUEST_VERSION = 'bff/req/1'
 
 export interface CapabilityTarget {
   slug: string
-  action: 'sdk.js' | 'chat'
+  action: 'sdk.js' | 'chat' | 'upload'
   /** 旧路由 `/cap/<client>/<slug>/` 的 client 段；新路由为 undefined。 */
   legacyClientId?: string
 }
@@ -45,12 +53,12 @@ export function parseCapabilityPath(pathname: string): CapabilityTarget | null {
   const parts = rest.split('/').filter((part) => part.length > 0)
   if (parts.length === 2) {
     const [slug = '', action = ''] = parts
-    if (action !== 'sdk.js' && action !== 'chat') return null
+    if (action !== 'sdk.js' && action !== 'chat' && action !== 'upload') return null
     return { slug, action }
   }
   if (parts.length === 3) {
     const [legacyClientId = '', slug = '', action = ''] = parts
-    if (action !== 'sdk.js' && action !== 'chat') return null
+    if (action !== 'sdk.js' && action !== 'chat' && action !== 'upload') return null
     return { slug, action, legacyClientId }
   }
   return null
@@ -161,6 +169,63 @@ export function handleCapabilitySdk(
   })
   res.end(bytes)
   runtime.fileLogger.info('capability', `sdk served: ${target.slug}@${artifact.version}`, { fingerprint })
+}
+
+/** POST upload：SDK 直传附件（方案 A）。先做与 chat 相同的准入检查，再把字节暂存在进程内。 */
+export async function handleCapabilityUpload(
+  runtime: BridgeRuntime,
+  req: IncomingMessage,
+  res: ServerResponse,
+  target: CapabilityTarget,
+): Promise<void> {
+  if (!runtime.config.attachments.enabled) {
+    throw new InvalidRequestError('attachments are disabled by configuration (attachments.enabled=false)')
+  }
+  const { capability, artifact } = requirePublishedArtifact(runtime, target)
+  const query = new URL(req.url ?? '/', 'http://localhost').searchParams
+  const clientId = resolveClientId(target, { clientId: query.get('clientId') ?? undefined }, req.headers)
+
+  // client 必须启用，且能力已分配给该 client。
+  const client = runtime.clientRegistry.get(clientId)
+  if (client === null || client.status !== 'active') {
+    throw new ForbiddenError(`client "${clientId}" does not exist or is disabled`)
+  }
+  if (runtime.capabilityGrantStore.active(capability.id, clientId) === null) {
+    throw new ForbiddenError(`capability "${capability.slug}" is not granted to client "${clientId}"`)
+  }
+  const headerFingerprint = req.headers['x-sdk-fingerprint']
+  const fingerprint = assertFingerprintFormat(
+    query.get('fp') ?? (typeof headerFingerprint === 'string' ? headerFingerprint : undefined),
+  )
+  assertFingerprintMatches(artifact, fingerprint)
+
+  // 体积上限：先看声明的 Content-Length，再让 readBody 在读取过程中兜底。
+  const maxBytes = runtime.config.attachments.maxFileBytes
+  const declared = Number.parseInt(String(req.headers['content-length'] ?? ''), 10)
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    throw new PayloadTooLargeError(`upload exceeds the ${maxBytes}-byte attachment limit`)
+  }
+  const data = await readBody(req, maxBytes)
+  if (data.byteLength === 0) {
+    throw new InvalidRequestError('upload body must not be empty')
+  }
+
+  const name = safeAttachmentFileName(query.get('name') ?? 'attachment')
+  const mime = normalizeMime(req.headers['content-type'])
+  const blob = runtime.uploadStore.create({ clientId, name, mime, data })
+  runtime.fileLogger.info('capability', `upload stored: ${clientId}/${target.slug}`, {
+    id: blob.id,
+    bytes: blob.bytes,
+    mime: blob.mime,
+  })
+  writeJson(res, 200, {
+    ok: true,
+    id: blob.id,
+    name: blob.name,
+    mime: blob.mime ?? '',
+    bytes: blob.bytes,
+    sha256: blob.sha256,
+  })
 }
 
 /** 用户输入的文字上限（字符数）；防止把整页内容塞进提示词。 */
@@ -350,8 +415,9 @@ export function buildBffStreamBody(
 }
 
 /**
- * 把 SDK 上报的附件元数据（`{name,mime,uri,…}`）归一化成 stream 的入站附件声明。
- * 只保留业务系统真正能拉回的三类字段；缺 uri 的条目直接丢弃（SDK 侧已提示失败）。
+ * 把 SDK 上报的附件元数据归一化成 stream 的入站附件声明。
+ * 两种来源：业务系统上传的 `uri`（HTTP 拉取），或 SDK 直传桥接后的 `id`
+ * （编码成 `bridge-upload:<id>`，由进程内上传暂存读取）；缺地址的条目直接丢弃。
  */
 export function chatAttachmentRequests(value: unknown[] | undefined): Array<Record<string, string>> {
   if (value === undefined) return []
@@ -360,11 +426,21 @@ export function chatAttachmentRequests(value: unknown[] | undefined): Array<Reco
     if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) continue
     const raw = entry as Record<string, unknown>
     const uri = raw.uri
-    if (typeof uri !== 'string' || uri.trim() === '') continue
+    const uploadId = raw.id
+    let resolved: string | null = null
+    if (typeof uri === 'string' && uri.trim() !== '') {
+      resolved = uri.trim()
+    } else if (
+      typeof uploadId === 'string'
+      && bridgeUploadIdFromUri(BRIDGE_UPLOAD_URI_PREFIX + uploadId.trim()) !== null
+    ) {
+      resolved = BRIDGE_UPLOAD_URI_PREFIX + uploadId.trim()
+    }
+    if (resolved === null) continue
     const mime = typeof raw.mime === 'string' ? raw.mime.trim().toLowerCase() : ''
     const request: Record<string, string> = {
       type: mime.startsWith('image/') ? 'image' : 'file',
-      uri: uri.trim(),
+      uri: resolved,
     }
     const name = raw.name
     if (typeof name === 'string' && name.trim() !== '') request.name = name.trim()

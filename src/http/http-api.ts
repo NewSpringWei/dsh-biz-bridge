@@ -63,6 +63,7 @@ import { handleCallbackTestReceive, handleCallbackTestStatus } from './callback-
 import {
   handleCapabilityChat,
   handleCapabilitySdk,
+  handleCapabilityUpload,
   parseCapabilityPath,
   rejectCapabilityMethod,
 } from './capability-route.ts'
@@ -215,6 +216,11 @@ export function createBridgeHandler(runtime: BridgeRuntime) {
         }
         if (req.method === 'POST' && capabilityTarget.action === 'chat') {
           await handleCapabilityChat(runtime, req, res, capabilityTarget)
+          return
+        }
+        // SDK 直传附件（方案 A）：字节存进程内，chat 只带 id 引用，不经业务系统后端。
+        if (req.method === 'POST' && capabilityTarget.action === 'upload') {
+          await handleCapabilityUpload(runtime, req, res, capabilityTarget)
           return
         }
         rejectCapabilityMethod(runtime, res, pathname, req.method)

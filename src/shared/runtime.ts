@@ -21,6 +21,7 @@ import type { PromptTemplate } from '../biz/prompt-template.ts'
 import type { QuotaMeter } from '../biz/quota.ts'
 import type { AuditLog } from '../biz/audit.ts'
 import type { Authorizer } from '../biz/authorize.ts'
+import type { BridgeUploadStore } from '../core/upload-store.ts'
 
 /** 日志最小面（真实实现 ctx.logger）。 */
 export interface LoggerLike {
@@ -169,6 +170,8 @@ export interface BridgeRuntime {
   auditLog: AuditLog
   /** 业务后端阻断性确认（P4 S5）。 */
   authorizer: Authorizer
+  /** 能力通道直传附件暂存（方案 A：SDK 直接上传桥接，chat 只带引用 id，不回拉 URL）。 */
+  uploadStore: BridgeUploadStore
 }
 
 /** 认证产物（http 层验签后传入 handler）。 */

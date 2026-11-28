@@ -52,6 +52,8 @@ export async function downloadInbound(
     workspaceDir: runtime.workspaceOf(input.clientId),
     taskId: input.taskId,
     fetch: runtime.attachmentFetcher,
+    // 方案 A：bridge-upload 引用从桥接上传暂存直接读字节，不走 HTTP 回拉，也没有 SSRF 面。
+    readUpload: (id: string) => runtime.uploadStore.readForClient(input.clientId, id),
   })
 }
 

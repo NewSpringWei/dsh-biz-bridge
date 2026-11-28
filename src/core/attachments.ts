@@ -132,6 +132,22 @@ export function normalizeMime(value: string | null | undefined): string | null {
   return mime === '' ? null : mime
 }
 
+/** 桥接直传附件的 URI 前缀：`bridge-upload:<id>`，id 指向桥接进程内的上传暂存。 */
+export const BRIDGE_UPLOAD_URI_PREFIX = 'bridge-upload:'
+
+/** 上传暂存 id 的合法形状（randomUUID 去横线后 32 位十六进制，留足余量）。 */
+const BRIDGE_UPLOAD_ID_PATTERN = /^[A-Za-z0-9_-]{8,128}$/
+
+/**
+ * 从 `bridge-upload:<id>` 取出暂存 id；不是该前缀或 id 形状不合法时返回 null。
+ * 这类附件不走 HTTP 回拉，按 id 直接读桥接上传暂存的字节（方案 A：SDK 直传桥接）。
+ */
+export function bridgeUploadIdFromUri(uri: string): string | null {
+  if (!uri.startsWith(BRIDGE_UPLOAD_URI_PREFIX)) return null
+  const id = uri.slice(BRIDGE_UPLOAD_URI_PREFIX.length).trim()
+  return BRIDGE_UPLOAD_ID_PATTERN.test(id) ? id : null
+}
+
 /**
  * 校验并归一化请求体的 `attachments` 字段（§6.4.4）。
  * @param value 原始字段值（undefined / null 视为无附件）
@@ -161,7 +177,10 @@ export function parseAttachmentRequests(
     if (typeof uri !== 'string' || uri.trim() === '') {
       throw new InvalidRequestError(`attachments[${index}].uri must be a non-empty string`)
     }
-    assertAttachmentUri(uri, limits.allowedHosts, index, limits.denyInternalHosts)
+    // 桥接直传附件（bridge-upload:<id>）不走 HTTP 拉取，无需 host 白名单/SSRF 校验。
+    if (bridgeUploadIdFromUri(uri) === null) {
+      assertAttachmentUri(uri, limits.allowedHosts, index, limits.denyInternalHosts)
+    }
     if (raw.name !== undefined && typeof raw.name !== 'string') {
       throw new InvalidRequestError(`attachments[${index}].name must be a string`)
     }
@@ -416,6 +435,8 @@ export async function prepareInboundAttachments(input: {
   workspaceDir: string
   taskId: string
   fetch: AttachmentFetcher
+  /** 桥接直传附件的读取端口：按 bridge-upload 的 id 返回字节；未配置视为不可用。 */
+  readUpload?: (id: string) => { data: Uint8Array; mime: string | null } | null
 }): Promise<PreparedInbound[]> {
   const { requests, limits, workspaceDir, taskId } = input
   if (requests.length === 0) return []
@@ -424,10 +445,13 @@ export async function prepareInboundAttachments(input: {
   const prepared: PreparedInbound[] = []
   let total = 0
   for (const [index, request] of requests.entries()) {
-    const fetched = await input.fetch(request.uri, {
-      timeoutSeconds: limits.fetchTimeout,
-      maxBytes: limits.maxFileBytes,
-    })
+    const bridgeId = bridgeUploadIdFromUri(request.uri)
+    const fetched = bridgeId === null
+      ? await input.fetch(request.uri, {
+          timeoutSeconds: limits.fetchTimeout,
+          maxBytes: limits.maxFileBytes,
+        })
+      : readBridgeUpload(input.readUpload, bridgeId, index, request.uri)
     // 拉取器可能只按 maxBytes 提前中断读取，这里再独立兜底一次：上限由本层负责。
     if (fetched.data.byteLength > limits.maxFileBytes) {
       throw new InvalidRequestError(
@@ -440,7 +464,10 @@ export async function prepareInboundAttachments(input: {
         `attachments exceed the total limit of ${limits.maxTotalBytes} bytes per request`,
       )
     }
-    const name = await uniqueName(dir, attachmentNameFrom(request.uri, request.name))
+    const baseName = bridgeId !== null && (request.name === undefined || request.name.trim() === '')
+      ? `upload-${bridgeId.slice(0, 8)}`
+      : attachmentNameFrom(request.uri, request.name)
+    const name = await uniqueName(dir, baseName)
     const mime = resolveAttachmentMime(request, fetched.mime, name, index)
     const absolute = join(dir, name)
     await writeFileAtomically(absolute, fetched.data)
@@ -453,6 +480,22 @@ export async function prepareInboundAttachments(input: {
     })
   }
   return prepared
+}
+
+/** 读取桥接直传附件；未配置读取端口、条目不存在或已过期时给出明确错误。 */
+function readBridgeUpload(
+  readUpload: ((id: string) => { data: Uint8Array; mime: string | null } | null) | undefined,
+  id: string,
+  index: number,
+  uri: string,
+): FetchedAttachment {
+  const blob = readUpload?.(id) ?? null
+  if (blob === null) {
+    throw new InvalidRequestError(
+      `attachments[${index}].uri does not reference a live bridge upload: ${uri}`,
+    )
+  }
+  return { data: blob.data, mime: blob.mime }
 }
 
 /** 同目录重名时追加 `-1`、`-2`…（避免后一个附件覆盖前一个）。 */

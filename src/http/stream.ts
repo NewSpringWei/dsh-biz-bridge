@@ -101,15 +101,11 @@ async function runStreamTask(
     taskId,
     requests: input.attachmentRequests,
   })
-  // 同一页面的多轮对话（biz_id 固定）不是重复提交：首个提交用 0，之后按当前最大 replay_seq + 1
-  // 递增，避免撞 UNIQUE(client_id, biz_id, replay_seq) 被当成重复提交返回 409（§6.3.1 幂等键）。
-  const firstRound = db.getTaskByBizKey(input.clientId, input.bizId, 0) === undefined
-  const replaySeq = firstRound ? 0 : db.maxReplaySeq(input.clientId, input.bizId) + 1
   const row = db.createTask({
     id: taskId,
     clientId: input.clientId,
     bizId: input.bizId,
-    replaySeq,
+    replaySeq: 0,
     sessionId: sid,
     prompt: input.prompt,
     type: 'stream',

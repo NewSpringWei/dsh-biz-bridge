@@ -95,7 +95,6 @@ export function describeApiSurface(): ApiDocGroup[] {
               bizId: '业务单据 id',
               sdkFingerprint: 'sha256:...',
               credentials: { 浏览器带来的凭证: '原样透传' },
-              payload: { 业务数据: '原样透传' },
             },
             null,
             2,
@@ -106,6 +105,7 @@ export function describeApiSurface(): ApiDocGroup[] {
       notes: [
         '指纹规则：^sha256:[0-9a-f]{64}$；与已发布制品不一致直接 403，不触达业务系统',
         'authorize 超时 2 秒，网络错误 / 非 2xx / ok!==true 一律 fail closed（403）',
+        'authorize 回调不下发业务数据（payload）：只带定位信息，业务系统可凭 bizId / sessionId 自行取用',
         '同一会话复用同一条 agent 会话，会话名为 client:cap:slug:bizId，不会与业务 stream 串台',
         '前端接入：<script src="/bizbridge/cap/acme/demo/sdk.js?fp=sha256:...">，同域反代，不开放跨域',
       ],

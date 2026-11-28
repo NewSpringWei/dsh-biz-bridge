@@ -412,7 +412,7 @@ export async function handleCapabilityChat(
   // 管理台在 client 层锁定的模型：即使浏览器传了 options，也以这里的配置为准。
   const lockedModel = clientModelLock(client)
 
-  // 3. 阻断性确认（D2-e）：凭证与业务数据原样交给业务系统判定。
+  // 3. 阻断性确认（D2-e）：凭证与定位信息交给业务系统判定；业务数据不随确认请求下发。
   await runtime.authorizer.authorize({
     clientId,
     capability,
@@ -420,7 +420,6 @@ export async function handleCapabilityChat(
     bizId: request.bizId,
     sdkFingerprint: request.sdkFingerprint,
     credentials: credentialHeaders(req.headers),
-    payload: request.payload,
   })
 
   // 4. 渲染 skill 提示词：手动选择的 active_prompt_version 优先，其次能力当前版本的

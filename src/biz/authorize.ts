@@ -1,11 +1,13 @@
 /**
  * 浏览器侧阻断性确认（`exec-capability-core.md` §3.6 / D2-e）。
  *
- * BFF 收到请求后、组装 agent 请求前，把「凭证 + 能力 + 会话 + 业务数据」原样交给
- * 业务系统的 `authorize_url` 确认；只有业务后端明确回 `{ ok: true }` 才继续。
+ * BFF 收到请求后、组装 agent 请求前，把「凭证 + 能力 + 会话定位」交给业务系统的
+ * `authorize_url` 确认；只有业务后端明确回 `{ ok: true }` 才继续。
  * 网络错误、超时、非 2xx、`ok !== true` 一律 fail closed（403 + 审计）。
  *
- * 凭证只用于发给业务后端，不落日志、不落审计、不落库。
+ * 业务数据（BFF 外层 `payload`）不随确认请求下发：确认只依赖定位信息，业务系统
+ * 若要核对数据可凭 bizId / sessionId 自行取用。凭证只用于发给业务后端，
+ * 不落日志、不落审计、不落库。
  */
 
 import type { AuditLog } from './audit.ts'
@@ -23,8 +25,6 @@ export interface AuthorizeInput {
   sdkFingerprint: string
   /** 透传的凭证头（cookie / authorization / x-*），只发给业务后端。 */
   credentials: Record<string, string>
-  /** 业务数据（BFF 外层 `payload`，结构随业务变化）。 */
-  payload: unknown
 }
 
 export interface AuthorizeResult {
@@ -102,7 +102,6 @@ export class Authorizer {
           bizId: input.bizId,
           sdkFingerprint: input.sdkFingerprint,
           credentials: input.credentials,
-          payload: input.payload,
         }),
         signal: AbortSignal.timeout(this.timeoutMs),
       })

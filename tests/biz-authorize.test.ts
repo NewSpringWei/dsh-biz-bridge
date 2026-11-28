@@ -2,7 +2,7 @@
  * 业务后端阻断性确认（`exec-capability-core.md` §3.6 / D2-e）。
  *
  * 只要业务后端没有明确回 `{ ok: true }`，就一律拒绝（403）并留审计；
- * 透传的凭证与业务数据必须原样送到业务后端，但绝不落日志/审计。
+ * 透传的凭证必须原样送到业务后端，但绝不落日志/审计；业务数据不随确认请求下发。
  */
 
 import { test } from 'node:test'
@@ -35,7 +35,6 @@ const INPUT = {
   bizId: 'B-1',
   sdkFingerprint: `sha256:${'d'.repeat(64)}`,
   credentials: { cookie: 'sid=secret', authorization: 'Bearer token-xyz' },
-  payload: { formId: 'F-9', rows: [1, 2, 3] },
 }
 
 function makeAudit(): { db: BridgeDb; audit: AuditLog } {
@@ -43,7 +42,7 @@ function makeAudit(): { db: BridgeDb; audit: AuditLog } {
   return { db, audit: new AuditLog(db) }
 }
 
-test('确认成功：业务后端收到完整参数，返回 ok 才放行', async () => {
+test('确认成功：业务后端收到定位参数（不含业务数据），返回 ok 才放行', async () => {
   const { db, audit } = makeAudit()
   try {
     let seen: unknown
@@ -63,8 +62,8 @@ test('确认成功：业务后端收到完整参数，返回 ok 才放行', asyn
       bizId: 'B-1',
       sdkFingerprint: INPUT.sdkFingerprint,
       credentials: INPUT.credentials,
-      payload: INPUT.payload,
     })
+    assert.equal('payload' in (seen as Record<string, unknown>), false, '业务数据不得随确认请求下发')
     assert.equal(audit.tail(10).filter((row) => row.action === 'authorize.ok').length, 1)
   } finally {
     db.close()
@@ -95,12 +94,11 @@ test('fail closed：网络错误 / 非 2xx / 非法 JSON / ok!==true 全部拒�
     }
     const denies = audit.tail(20).filter((row) => row.action === 'authorize.deny')
     assert.equal(denies.length, cases.length)
-    // 审计里不允许出现凭证值与业务数据。
+    // 审计里不允许出现凭证值。
     for (const row of denies) {
       const text = JSON.stringify(row.detail)
       assert.ok(!text.includes('sid=secret'), '凭证不得进审计')
       assert.ok(!text.includes('token-xyz'), '凭证不得进审计')
-      assert.ok(!text.includes('F-9'), '业务数据不得进审计')
     }
   } finally {
     db.close()

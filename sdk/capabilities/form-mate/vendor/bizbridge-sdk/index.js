@@ -223,7 +223,21 @@ export function create(options) {
     const outgoing = attachments.slice()
     attachments = []
     refreshAttachments()
-    void send({ text, attachments: outgoing })
+    // biz_id 由业务系统在每次请求时提供（同一次提交重试才复用），页面没给就沿用实例值。
+    // 多轮对话的会话由 session_id 决定：同一页面内不变，刷新页面才换。
+    let roundBizId = bizId
+    if (typeof hooks.getBizId === 'function') {
+      try {
+        const next = hooks.getBizId()
+        if (typeof next === 'string' && next.trim() !== '') roundBizId = next.trim()
+      } catch (error) {
+        const failed = new SdkError('E_HOOK_FAILED', { detail: String(error?.message ?? error) })
+        ui?.showError(failed.message)
+        emit('error', failed.toJSON())
+        return
+      }
+    }
+    void send({ text, attachments: outgoing, bizId: roundBizId })
   }
 
   async function send(input = {}) {
@@ -439,6 +453,9 @@ export function create(options) {
     },
     get sessionId() {
       return sessionId
+    },
+    get bizId() {
+      return bizId
     },
     get chatUrl() {
       return chatUrl

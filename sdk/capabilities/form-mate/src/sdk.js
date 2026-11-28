@@ -6,13 +6,18 @@
  *
  * 引入即挂接（最小用法，只看输出不回填）：
  *   <script src="https://<桥接地址>/bizbridge/cap/<client>/form-mate/sdk.js?fp=sha256:..."
- *           data-biz-id="BIZ-123"
+ *           data-biz-id="BIZ-123"        ← 初始 biz_id（每轮由页面换新，见 getBizId）
+ *           data-session-id="SESSION-1"  ← 页面会话（刷新页面换新，页面内多轮复用）
  *           data-upload-url="api/upload"></script>
  *
  * 悬浮入口只负责开窗；对话输入与附件在窗口里完成（附件先上传到业务系统，再随请求带给桥接）。
  *
- * 需要回填时提供两个钩子（B1）：
+ * biz_id 与 session_id 都由业务系统提供：biz_id 每次请求都不同（同一次提交重试才复用），
+ * session_id 刷新页面后更新、页面内多轮保持不变，桥接靠 session_id 串多轮上下文。
+ *
+ * 需要回填时提供钩子（B1）：
  *   window.__bbFormMateHooks = {
+ *     getBizId: () => 'BIZ-' + Date.now(),       // 每次提交前现取一个 biz_id（必须唯一）
  *     getContext: () => ({ fields: { ... } }),   // 发送前现抓页面状态，作为 payload
  *     applyResult: (text, { taskId }) => ({ note: '已回填 4 个字段' }), // 收尾后回填
  *   }

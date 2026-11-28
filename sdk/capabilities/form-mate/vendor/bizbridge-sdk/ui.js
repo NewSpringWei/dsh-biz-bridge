@@ -2,9 +2,12 @@
  * 触发器 + 对话面板（视觉对齐 jsxmsp 填表助手窗口）。
  *
  * 用 Shadow DOM 把样式关在内部，宿主只有一个 <div>，不碰业务页面的 CSS。
- * 本文件只负责「长什么样」：圆形入口、右侧抽屉、标题栏、消息气泡、等待动画、状态条；
- * 抓取页面、请求、回填都在内核里，对外接口保持不变：
- *   setState / appendText / showError / showNote / clearNote / clear / open / destroy
+ * 本文件只负责「长什么样」与「输入怎么收集」：圆形入口、右侧抽屉、标题栏、消息气泡、
+ * 附件条、输入区、等待动画；抓页面、上传、请求、回填都在内核里。
+ *
+ * 兼容旧内核的接口：setState / appendText / showError / showNote / clearNote / clear / open / destroy
+ * 对话交互接口：say(role, text) / setAttachments(list) / onSend(fn) / onPickFiles(fn) /
+ *              onRemoveAttachment(fn) / setValue(v) / value() / focus()
  */
 
 const STYLE = `
@@ -44,15 +47,20 @@ const STYLE = `
 }
 .msgs { flex: 1; overflow: auto; padding: 12px; background: #f7fafd; }
 .msg { display: flex; gap: 8px; margin-bottom: 12px; }
+.msg.user { flex-direction: row-reverse; }
 .who {
   flex: 0 0 28px; height: 28px; border-radius: 50%; color: #fff; font-size: 11px;
   display: flex; align-items: center; justify-content: center; background: #2b7fd8;
 }
+.msg.user .who { background: #5b7a9d; }
 .bubble {
   background: #fff; border: 1px solid #dbe5ef; border-radius: 6px; padding: 8px 10px;
   font-size: 12.5px; white-space: pre-wrap; word-break: break-word; flex: 1; min-width: 0;
+  max-width: 86%;
 }
+.msg.user .bubble { flex: 0 1 auto; background: #eaf3fd; border-color: #cfe2f7; }
 .bubble.err { border-color: #f3c2bd; background: #fef3f2; color: #b42318; }
+.bubble .files-line { margin-top: 5px; color: #4d6a8a; font-size: 11.5px; }
 .wait { display: flex; align-items: center; gap: 7px; color: #7b8794; font-size: 12px; }
 .wait .dots { display: inline-flex; gap: 3px; flex: 0 0 auto; }
 .wait .dots i {
@@ -65,12 +73,56 @@ const STYLE = `
   0%, 80%, 100% { opacity: .25; transform: translateY(0); }
   40% { opacity: 1; transform: translateY(-2px); }
 }
+.files {
+  display: none; flex-wrap: wrap; gap: 6px; padding: 8px 12px 0; background: #fff;
+  border-top: 1px solid #e6eef7;
+}
+.files.show { display: flex; }
+.chip {
+  display: inline-flex; align-items: center; gap: 5px; max-width: 100%;
+  background: #eef4fb; border: 1px solid #cfe2f7; border-radius: 12px; padding: 2px 8px;
+  font-size: 11.5px; color: #33506d;
+}
+.chip b { font-weight: 600; max-width: 210px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip span { color: #7b8794; }
+.chip button {
+  border: 0; background: transparent; color: #7b8794; cursor: pointer;
+  font-size: 14px; line-height: 1; padding: 0 1px;
+}
+.chip button:hover { color: #b42318; }
+.composer { border-top: 1px solid #dbe5ef; padding: 10px; background: #fff; }
+.composer textarea {
+  width: 100%; box-sizing: border-box; min-height: 86px; max-height: 200px; resize: vertical;
+  border: 1px solid #cfdcea; border-radius: 6px; padding: 8px 10px; font: inherit;
+  font-size: 12.5px; color: #333; outline: none; background: #fbfdff;
+}
+.composer textarea:focus { border-color: #2b7fd8; background: #fff; }
+.composer textarea:disabled { background: #f2f5f9; color: #98a4b3; }
+.row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.row .grow { flex: 1; }
+.btn {
+  border: 1px solid #2b7fd8; background: #2b7fd8; color: #fff; border-radius: 4px;
+  padding: 5px 14px; font: inherit; font-size: 12.5px; cursor: pointer;
+}
+.btn:hover { background: #246cb8; }
+.btn:disabled { opacity: .55; cursor: default; }
+.btn.ghost { background: #fff; color: #2b7fd8; }
+.btn.ghost:hover { background: #eef4fb; }
+.hint { color: #98a4b3; font-size: 11.5px; }
 .stat {
   display: none; padding: 8px 12px; border-top: 1px solid #dbe5ef; background: #fff;
   color: #7b8794; font-size: 11.5px;
 }
 .stat.show { display: block; }
 `
+
+function formatBytes(bytes) {
+  const n = Number(bytes)
+  if (!Number.isFinite(n) || n <= 0) return '0 B'
+  if (n < 1024) return `${n} B`
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`
+}
 
 export function mount(options) {
   const { container, labels, onClick } = options
@@ -111,10 +163,40 @@ export function mount(options) {
   const msgs = document.createElement('div')
   msgs.className = 'msgs'
 
+  const files = document.createElement('div')
+  files.className = 'files'
+
+  const composer = document.createElement('div')
+  composer.className = 'composer'
+  const input = document.createElement('textarea')
+  input.placeholder = '描述你要填的内容，或粘贴申报资料正文…'
+  input.rows = 3
+  const row = document.createElement('div')
+  row.className = 'row'
+  const attachBtn = document.createElement('button')
+  attachBtn.className = 'btn ghost'
+  attachBtn.type = 'button'
+  attachBtn.textContent = '📎 添加附件'
+  const grow = document.createElement('span')
+  grow.className = 'grow'
+  const hint = document.createElement('span')
+  hint.className = 'hint'
+  hint.textContent = 'Enter 发送 · Shift+Enter 换行'
+  const sendBtn = document.createElement('button')
+  sendBtn.className = 'btn'
+  sendBtn.type = 'button'
+  sendBtn.textContent = '发送'
+  row.append(attachBtn, grow, hint, sendBtn)
+  const fileInput = document.createElement('input')
+  fileInput.type = 'file'
+  fileInput.multiple = true
+  fileInput.style.display = 'none'
+  composer.append(input, row, fileInput)
+
   const stat = document.createElement('div')
   stat.className = 'stat'
 
-  drawer.append(hd, msgs, stat)
+  drawer.append(hd, msgs, files, composer, stat)
   root.append(style, fab, drawer)
   ;(container ?? document.body).appendChild(host)
 
@@ -123,6 +205,12 @@ export function mount(options) {
   let stream = null
   /** 等待指示器节点与文案节点。 */
   let wait = null
+  /** 已挂着的附件（渲染用）。 */
+  let attachmentList = []
+  /** 回调。 */
+  let onSendHandler = null
+  let onPickFilesHandler = null
+  let onRemoveAttachmentHandler = null
 
   const scroll = () => {
     msgs.scrollTop = msgs.scrollHeight
@@ -132,21 +220,24 @@ export function mount(options) {
   function setOpen(value) {
     drawer.classList.toggle('open', value)
     drawer.setAttribute('aria-hidden', String(!value))
-    if (value) scroll()
+    if (value) {
+      scroll()
+      if (!busy) input.focus()
+    }
   }
 
-  function addBubble(text, isError) {
+  function addBubble(text, kind) {
     const stick = atBottom()
-    const row = document.createElement('div')
-    row.className = 'msg'
+    const rowEl = document.createElement('div')
+    rowEl.className = 'msg' + (kind === 'user' ? ' user' : '')
     const who = document.createElement('div')
     who.className = 'who'
-    who.textContent = 'AI'
+    who.textContent = kind === 'user' ? '我' : 'AI'
     const bubble = document.createElement('div')
-    bubble.className = 'bubble' + (isError ? ' err' : '')
+    bubble.className = 'bubble' + (kind === 'error' ? ' err' : '')
     if (text) bubble.textContent = text
-    row.append(who, bubble)
-    msgs.appendChild(row)
+    rowEl.append(who, bubble)
+    msgs.appendChild(rowEl)
     if (stick) scroll()
     return bubble
   }
@@ -159,8 +250,8 @@ export function mount(options) {
 
   function showWait(text) {
     removeWait()
-    const row = document.createElement('div')
-    row.className = 'msg'
+    const rowEl = document.createElement('div')
+    rowEl.className = 'msg'
     const who = document.createElement('div')
     who.className = 'who'
     who.textContent = 'AI'
@@ -176,9 +267,9 @@ export function mount(options) {
     label.textContent = text
     line.append(dots, label)
     bubble.appendChild(line)
-    row.append(who, bubble)
-    msgs.appendChild(row)
-    wait = { row, label }
+    rowEl.append(who, bubble)
+    msgs.appendChild(rowEl)
+    wait = { row: rowEl, label }
     scroll()
   }
 
@@ -187,21 +278,77 @@ export function mount(options) {
     stat.textContent = ''
   }
 
-  addBubble('我是填表助手：点右下角的按钮，我会读取当前表单，把缺的字段补上。')
+  function setBusy(value) {
+    busy = value
+    sendBtn.disabled = value
+    attachBtn.disabled = value
+    input.disabled = value
+    fab.dataset.busy = value ? '1' : '0'
+    fab.disabled = value
+    if (!value) input.focus()
+  }
+
+  function renderAttachments() {
+    files.textContent = ''
+    files.classList.toggle('show', attachmentList.length > 0)
+    for (const item of attachmentList) {
+      const chip = document.createElement('span')
+      chip.className = 'chip'
+      const name = document.createElement('b')
+      name.textContent = item.name ?? '附件'
+      name.title = item.name ?? '附件'
+      const size = document.createElement('span')
+      size.textContent = formatBytes(item.bytes)
+      const remove = document.createElement('button')
+      remove.type = 'button'
+      remove.textContent = '×'
+      remove.title = '移除附件'
+      remove.addEventListener('click', () => {
+        if (typeof onRemoveAttachmentHandler === 'function') onRemoveAttachmentHandler(item.id, item)
+      })
+      chip.append(name, size, remove)
+      files.appendChild(chip)
+    }
+  }
+
+  function submit() {
+    if (busy) return
+    const text = input.value.trim()
+    if (text === '' && attachmentList.length === 0) {
+      input.focus()
+      return
+    }
+    input.value = ''
+    if (typeof onSendHandler === 'function') onSendHandler(text)
+  }
+
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+      event.preventDefault()
+      submit()
+    }
+  })
+  sendBtn.addEventListener('click', submit)
+  attachBtn.addEventListener('click', () => fileInput.click())
+  fileInput.addEventListener('change', () => {
+    const picked = Array.from(fileInput.files ?? [])
+    fileInput.value = ''
+    if (picked.length > 0 && typeof onPickFilesHandler === 'function') onPickFilesHandler(picked)
+  })
+
+  addBubble('我是填表助手：把申报资料贴进来或添加附件，我看完就帮你填；也可以直接说「帮我补全表单」。')
 
   fab.addEventListener('click', () => {
-    if (busy) return
     setOpen(true)
-    onClick()
+    if (typeof onClick === 'function') onClick()
   })
 
   return {
     /** @param {'idle'|'sending'|'streaming'} state */
     setState(state) {
-      busy = state !== 'idle'
-      fab.dataset.busy = busy ? '1' : '0'
-      fab.disabled = busy
-      if (busy) {
+      const nextBusy = state !== 'idle'
+      setBusy(nextBusy)
+      if (nextBusy) {
         setOpen(true)
         stream = null
         showWait(state === 'sending' ? '正在读取页面表单…' : '模型处理中…')
@@ -218,7 +365,7 @@ export function mount(options) {
     showError(message) {
       removeWait()
       stream = null
-      addBubble(String(message ?? '出错了'), true)
+      addBubble(String(message ?? '出错了'), 'error')
       setOpen(true)
       scroll()
     },
@@ -236,6 +383,35 @@ export function mount(options) {
     },
     open() {
       setOpen(true)
+    },
+    close() {
+      setOpen(false)
+    },
+    say(role, text) {
+      addBubble(String(text ?? ''), role === 'user' ? 'user' : 'bot')
+    },
+    setBusy,
+    setAttachments(list) {
+      attachmentList = Array.isArray(list) ? list.slice() : []
+      renderAttachments()
+    },
+    onSend(fn) {
+      onSendHandler = typeof fn === 'function' ? fn : null
+    },
+    onPickFiles(fn) {
+      onPickFilesHandler = typeof fn === 'function' ? fn : null
+    },
+    onRemoveAttachment(fn) {
+      onRemoveAttachmentHandler = typeof fn === 'function' ? fn : null
+    },
+    setValue(value) {
+      input.value = String(value ?? '')
+    },
+    value() {
+      return input.value
+    },
+    focus() {
+      input.focus()
     },
     destroy() {
       host.remove()

@@ -6,7 +6,10 @@
  *
  * 引入即挂接（最小用法，只看输出不回填）：
  *   <script src="https://<桥接地址>/bizbridge/cap/<client>/form-mate/sdk.js?fp=sha256:..."
- *           data-biz-id="BIZ-123"></script>
+ *           data-biz-id="BIZ-123"
+ *           data-upload-url="api/upload"></script>
+ *
+ * 悬浮入口只负责开窗；对话输入与附件在窗口里完成（附件先上传到业务系统，再随请求带给桥接）。
  *
  * 需要回填时提供两个钩子（B1）：
  *   window.__bbFormMateHooks = {
@@ -34,6 +37,8 @@ function readScriptData(script) {
   const out = {}
   if (script.dataset.bizId) out.bizId = script.dataset.bizId
   if (script.dataset.sessionId) out.sessionId = script.dataset.sessionId
+  // 附件上传地址由业务页面给出（相对路径可以，按页面 baseURI 解析）
+  if (script.dataset.uploadUrl) out.uploadUrl = script.dataset.uploadUrl
   if (script.dataset.payload) {
     try {
       out.payload = JSON.parse(script.dataset.payload)

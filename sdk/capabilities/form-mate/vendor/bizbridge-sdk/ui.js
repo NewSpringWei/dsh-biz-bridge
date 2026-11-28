@@ -110,7 +110,6 @@ const STYLE = `
 .btn:disabled { opacity: .55; cursor: default; }
 .btn.ghost { background: #fff; color: #2b7fd8; }
 .btn.ghost:hover { background: #eef4fb; }
-.btn.icon { padding: 4px 8px; display: inline-flex; align-items: center; justify-content: center; }
 .hint { color: #98a4b3; font-size: 11.5px; }
 .stat {
   display: none; padding: 8px 12px; border-top: 1px solid #dbe5ef; background: #fff;
@@ -193,17 +192,6 @@ export function mount(options) {
   attachBtn.className = 'btn ghost'
   attachBtn.type = 'button'
   attachBtn.textContent = '📎 添加附件'
-  // 语音输入入口：本轮只有图标与点击位，不接麦克风能力。
-  const voiceBtn = document.createElement('button')
-  voiceBtn.className = 'btn ghost icon'
-  voiceBtn.type = 'button'
-  voiceBtn.title = '语音输入（暂未接入）'
-  voiceBtn.setAttribute('aria-label', '语音输入（暂未接入）')
-  voiceBtn.innerHTML =
-    '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg>'
-  voiceBtn.addEventListener('click', () => {
-    // 语音输入占位：点击不触发任何行为。
-  })
   const grow = document.createElement('span')
   grow.className = 'grow'
   const hint = document.createElement('span')
@@ -213,7 +201,7 @@ export function mount(options) {
   sendBtn.className = 'btn'
   sendBtn.type = 'button'
   sendBtn.textContent = '发送'
-  row.append(attachBtn, voiceBtn, grow, hint, sendBtn)
+  row.append(attachBtn, grow, hint, sendBtn)
   const fileInput = document.createElement('input')
   fileInput.type = 'file'
   fileInput.multiple = true

@@ -122,6 +122,11 @@ export function handleCapabilitySdk(
   runtime.fileLogger.info('capability', `sdk served: ${target.slug}@${artifact.version}`, { fingerprint })
 }
 
+/** 用户输入的文字上限（字符数）；防止把整页内容塞进提示词。 */
+const MAX_CHAT_TEXT_LENGTH = 20000
+/** 一次对话最多携带的附件条数。 */
+const MAX_CHAT_ATTACHMENTS = 20
+
 /** 校验 `bff/req/1` 外层；返回规范化字段。 */
 function parseBffBody(body: Record<string, unknown>): {
   sessionId: string
@@ -130,6 +135,8 @@ function parseBffBody(body: Record<string, unknown>): {
   payload: unknown
   options: Record<string, unknown> | undefined
   clientId: string | undefined
+  text: string | undefined
+  attachments: unknown[] | undefined
 } {
   const version = body.version
   if (version !== BFF_REQUEST_VERSION) {
@@ -152,6 +159,30 @@ function parseBffBody(body: Record<string, unknown>): {
   if (clientId !== undefined && (typeof clientId !== 'string' || clientId.length === 0)) {
     throw new BffBodyInvalidError('clientId must be a non-empty string', { clientId })
   }
+  // 对话输入：可选，但要给就非空，且限制长度（防止把整页内容塞进提示词）。
+  const text = body.text
+  if (text !== undefined) {
+    if (typeof text !== 'string' || text.trim() === '') {
+      throw new BffBodyInvalidError('text must be a non-empty string', { text: typeof text })
+    }
+    if (text.length > MAX_CHAT_TEXT_LENGTH) {
+      throw new BffBodyInvalidError(`text is too long (max ${MAX_CHAT_TEXT_LENGTH} characters)`, {
+        length: text.length,
+      })
+    }
+  }
+  // 附件元数据：桥接不解析内容，只按 uri 回拉；限制条数。
+  const attachments = body.attachments
+  if (attachments !== undefined) {
+    if (!Array.isArray(attachments)) {
+      throw new BffBodyInvalidError('attachments must be an array')
+    }
+    if (attachments.length > MAX_CHAT_ATTACHMENTS) {
+      throw new BffBodyInvalidError(`attachments must contain at most ${MAX_CHAT_ATTACHMENTS} items`, {
+        length: attachments.length,
+      })
+    }
+  }
   return {
     sessionId,
     bizId,
@@ -159,6 +190,8 @@ function parseBffBody(body: Record<string, unknown>): {
     payload: body.payload,
     options: options as Record<string, unknown> | undefined,
     clientId: clientId as string | undefined,
+    text: text as string | undefined,
+    attachments: attachments as unknown[] | undefined,
   }
 }
 
@@ -225,13 +258,20 @@ export function clientModelLock(
 export function buildBffStreamBody(
   target: CapabilityTarget,
   clientId: string,
-  request: { sessionId: string; bizId: string; options?: Record<string, unknown> },
+  request: {
+    sessionId: string
+    bizId: string
+    options?: Record<string, unknown>
+    text?: string
+    attachments?: unknown[]
+  },
   renderedPrompt: string,
   lockedModel?: ClientModelLock,
 ): Record<string, unknown> {
   // 会话命名：能力路由的会话与业务 stream 隔离（同名 bizId 不撞车）。
   // 注意 assertWireId 只允许 [A-Za-z0-9_-]，不能用冒号；超长按 128 截断。
   const sessionId = `cap-${target.slug}-${request.bizId}`
+  const attachmentRequests = chatAttachmentRequests(request.attachments)
   return {
     session_id: sessionId.length > 128 ? sessionId.slice(0, 128) : sessionId,
     biz_id: request.bizId,
@@ -248,7 +288,34 @@ export function buildBffStreamBody(
       ...pickAgentParams(request.options),
       ...(lockedModel ?? {}),
     },
+    // 附件声明交给 stream 的入站附件机制（回拉、落盘、DSH 准入）；没有就不带。
+    ...(attachmentRequests.length > 0 ? { attachments: attachmentRequests } : {}),
   }
+}
+
+/**
+ * 把 SDK 上报的附件元数据（`{name,mime,uri,…}`）归一化成 stream 的入站附件声明。
+ * 只保留业务系统真正能拉回的三类字段；缺 uri 的条目直接丢弃（SDK 侧已提示失败）。
+ */
+export function chatAttachmentRequests(value: unknown[] | undefined): Array<Record<string, string>> {
+  if (value === undefined) return []
+  const out: Array<Record<string, string>> = []
+  for (const entry of value) {
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) continue
+    const raw = entry as Record<string, unknown>
+    const uri = raw.uri
+    if (typeof uri !== 'string' || uri.trim() === '') continue
+    const mime = typeof raw.mime === 'string' ? raw.mime.trim().toLowerCase() : ''
+    const request: Record<string, string> = {
+      type: mime.startsWith('image/') ? 'image' : 'file',
+      uri: uri.trim(),
+    }
+    const name = raw.name
+    if (typeof name === 'string' && name.trim() !== '') request.name = name.trim()
+    if (mime !== '') request.mime = mime
+    out.push(request)
+  }
+  return out
 }
 
 /** 只放行 AgentOptions 的四个字段，其余 options 不下传（防止污染 params）。 */
@@ -318,7 +385,12 @@ export async function handleCapabilityChat(
     options: request.options,
   })
   const systemText = runtime.promptTemplate.systemText(prompt)
-  const composedPrompt = systemText === '' ? rendered : `${systemText}\n\n${rendered}`
+  // 用户这次说的话单独成段，放在 skill 提示词之后。
+  const sections = [systemText, rendered]
+  if (request.text !== undefined && request.text.trim() !== '') {
+    sections.push(`## 用户输入\n${request.text.trim()}`)
+  }
+  const composedPrompt = sections.filter((part) => part !== '').join('\n\n')
 
   // 5. 直调 stream（方案 A）：会话命名隔离，任务照常进 tasks。
   runtime.quotaMeter.record(clientId, capability.id, { calls: 1 })

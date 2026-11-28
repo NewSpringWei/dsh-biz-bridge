@@ -280,7 +280,13 @@ test('BFF：能力未发布 → no published artifact；authMode rsa → AuthMod
 test('buildBffStreamBody：会话隔离命名与 capability 标记', () => {
   const target = { slug: 'hello', action: 'chat' as const }
   const body = buildBffStreamBody(target, 'acme', { sessionId: 'biz-s', bizId: 'B-1' }, 'hi')
-  assert.equal(body.session_id, 'cap-hello-B-1')
+  assert.equal(body.session_id, 'cap-hello-biz-s')
+  // 同一页面多轮：sessionId 不变、bizId 每轮不同 → 会话键不变，上下文连续
+  const round2 = buildBffStreamBody(target, 'acme', { sessionId: 'biz-s', bizId: 'B-2' }, 'hi')
+  assert.equal(round2.session_id, body.session_id)
+  // 刷新页面：sessionId 换了 → 会话键跟着换
+  const refreshed = buildBffStreamBody(target, 'acme', { sessionId: 'biz-s2', bizId: 'B-3' }, 'hi')
+  assert.notEqual(refreshed.session_id, body.session_id)
   assert.match(String(body.session_id), /^[A-Za-z0-9_-]{1,128}$/)
   assert.equal(body.biz_id, 'B-1')
   assert.equal(body.prompt, 'hi')
@@ -288,8 +294,11 @@ test('buildBffStreamBody：会话隔离命名与 capability 标记', () => {
     clientId: 'acme', slug: 'hello', bizId: 'B-1', sessionId: 'biz-s',
   })
 
-  const long = buildBffStreamBody(target, 'acme', { sessionId: 's', bizId: 'x'.repeat(120) }, 'hi')
+  const long = buildBffStreamBody(target, 'acme', { sessionId: 's'.repeat(200), bizId: 'x'.repeat(120) }, 'hi')
   assert.ok(String(long.session_id).length <= 128, 'session_id 超长要截断')
+  // 业务系统给的 sessionId 可能带任意字符，归一化后仍要合法
+  const dirty = buildBffStreamBody(target, 'acme', { sessionId: 'a b:c/中文', bizId: 'B-4' }, 'hi')
+  assert.match(String(dirty.session_id), /^[A-Za-z0-9_-]{1,128}$/)
 })
 
 test('buildBffStreamBody：client 锁定的模型覆盖请求 options，未锁定字段照旧', () => {

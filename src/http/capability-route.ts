@@ -295,6 +295,19 @@ export function clientModelLock(
   return Object.keys(lock).length === 0 ? undefined : lock
 }
 
+/**
+ * 把业务系统给的会话标识归一化成 DSH 的 wire-safe 片段。
+ *
+ * 只保留 `[A-Za-z0-9_-]`，其余字符换成 `-`；清洗后为空时回退到 fallback（bizId）；
+ * 最后截到 96 字符，给 `cap-<slug>-` 前缀留出余量，整体不超 128。
+ */
+function safeWireSegment(value: string, fallback: string): string {
+  const cleanup = (input: string): string =>
+    input.replace(/[^A-Za-z0-9_-]/g, '-').replace(/-{2,}/g, '-').replace(/^-+|-+$/g, '')
+  const base = cleanup(value) !== '' ? cleanup(value) : cleanup(fallback)
+  return base.slice(0, 96)
+}
+
 /** 组装直调 stream 的提交体（复用 `validateSubmitInput` 的既有外形）。 */
 export function buildBffStreamBody(
   target: CapabilityTarget,
@@ -309,9 +322,11 @@ export function buildBffStreamBody(
   renderedPrompt: string,
   lockedModel?: ClientModelLock,
 ): Record<string, unknown> {
-  // 会话命名：能力路由的会话与业务 stream 隔离（同名 bizId 不撞车）。
-  // 注意 assertWireId 只允许 [A-Za-z0-9_-]，不能用冒号；超长按 128 截断。
-  const sessionId = `cap-${target.slug}-${request.bizId}`
+  // 会话命名：能力路由的会话与业务 stream 隔离（同名 sessionId 不撞车）。
+  // 会话键取自业务系统给的 sessionId：同一页面内的多轮对话复用同一个会话，
+  // 刷新页面换 sessionId 即开新会话。bizId 每轮都变，只做幂等键与追溯标记，不参与命名。
+  // 注意 assertWireId 只允许 [A-Za-z0-9_-]，业务系统给的 sessionId 要先归一化。
+  const sessionId = `cap-${target.slug}-${safeWireSegment(request.sessionId, request.bizId)}`
   const attachmentRequests = chatAttachmentRequests(request.attachments)
   return {
     session_id: sessionId.length > 128 ? sessionId.slice(0, 128) : sessionId,

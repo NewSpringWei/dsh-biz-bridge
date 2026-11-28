@@ -192,7 +192,7 @@ export function mount(options) {
   const attachBtn = document.createElement('button')
   attachBtn.className = 'btn ghost'
   attachBtn.type = 'button'
-  attachBtn.textContent = '📎 添加附件'
+  attachBtn.textContent = '添加附件'
   // 语音输入入口：本轮只有图标与点击位，不接麦克风能力。
   const voiceBtn = document.createElement('button')
   voiceBtn.className = 'btn ghost icon'

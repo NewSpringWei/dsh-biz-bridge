@@ -12,7 +12,13 @@
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { BridgeRuntime } from '../shared/runtime.ts'
-import { CapabilityNotFoundError, BffBodyInvalidError, ForbiddenError, InvalidRequestError } from '../shared/errors.ts'
+import {
+  CapabilityNotFoundError,
+  BffBodyInvalidError,
+  ForbiddenError,
+  InvalidRequestError,
+  SdkFingerprintMismatchError,
+} from '../shared/errors.ts'
 import { assertFingerprintFormat, assertFingerprintMatches } from '../biz/fingerprint.ts'
 import { handleStreamSubmit } from './stream.ts'
 import { parseJsonBody, readBody, writeJson } from './http-util.ts'
@@ -101,7 +107,30 @@ function requirePublishedArtifact(runtime: BridgeRuntime, target: CapabilityTarg
   return { capability, artifact, current }
 }
 
-/** GET sdk.js：指纹校验后下发当前发布制品。 */
+/**
+ * 页面带着旧指纹来取 SDK 时（例如发布新版本后没刷新页面），不要把 403 直接暴露给业务页面：
+ * 回一段极小的自愈脚本，让页面重新加载并从业务系统拿到当前指纹；带次数上限防死循环。
+ */
+const STALE_SDK_RELOAD_SCRIPT = `(function () {
+  try {
+    var key = 'bizbridge:sdk-stale-at';
+    var last = Number(window.sessionStorage.getItem(key) || '0');
+    var now = Date.now();
+    console.warn('[bizbridge] SDK fingerprint is stale; reloading the page');
+    if (now - last > 10000) {
+      window.sessionStorage.setItem(key, String(now));
+      window.location.reload();
+    } else {
+      window.sessionStorage.removeItem(key);
+      console.error('[bizbridge] SDK is still stale after reloads; update the business system page');
+    }
+  } catch (error) {
+    window.location.reload();
+  }
+})();
+`
+
+/** GET sdk.js：指纹校验后下发当前发布制品；旧指纹回自愈脚本。 */
 export function handleCapabilitySdk(
   runtime: BridgeRuntime,
   req: IncomingMessage,
@@ -111,7 +140,19 @@ export function handleCapabilitySdk(
   const { artifact } = requirePublishedArtifact(runtime, target)
   const query = new URL(req.url ?? '/', 'http://localhost').searchParams
   const fingerprint = assertFingerprintFormat(query.get('fp'))
-  assertFingerprintMatches(artifact, fingerprint)
+  try {
+    assertFingerprintMatches(artifact, fingerprint)
+  } catch (error) {
+    if (!(error instanceof SdkFingerprintMismatchError)) throw error
+    runtime.fileLogger.warn('capability', `sdk stale: ${target.slug}@${artifact.version}`, { fingerprint })
+    res.writeHead(200, {
+      'content-type': 'application/javascript; charset=utf-8',
+      'cache-control': 'no-store',
+      'x-sdk-stale': '1',
+    })
+    res.end(STALE_SDK_RELOAD_SCRIPT)
+    return
+  }
   const bytes = runtime.artifactStore.readBytes(artifact)
   res.writeHead(200, {
     'content-type': 'application/javascript; charset=utf-8',

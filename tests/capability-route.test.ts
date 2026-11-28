@@ -171,15 +171,18 @@ test('SDK 下发：指纹匹配返回字节；格式错/不匹配/未发布各�
       () => handleCapabilitySdk(h.runtime, { url: '/bizbridge/cap/hello/sdk.js' } as never, fakeResponse() as never, target),
       (error: unknown) => error instanceof SdkFingerprintInvalidError,
     )
-    assert.throws(
-      () => handleCapabilitySdk(
-        h.runtime,
-        { url: `/bizbridge/cap/hello/sdk.js?fp=sha256:${'b'.repeat(64)}` } as never,
-        fakeResponse() as never,
-        target,
-      ),
-      (error: unknown) => error instanceof SdkFingerprintMismatchError,
+    // 旧指纹不再把 403 直接暴露给业务页面：回 200 自愈脚本，页面刷新后重新取当前指纹。
+    const stale = fakeResponse()
+    handleCapabilitySdk(
+      h.runtime,
+      { url: `/bizbridge/cap/hello/sdk.js?fp=sha256:${'b'.repeat(64)}` } as never,
+      stale as never,
+      target,
     )
+    assert.equal(stale.status, 200)
+    assert.equal(stale.headers['content-type'], 'application/javascript; charset=utf-8')
+    assert.equal(stale.headers['x-sdk-stale'], '1')
+    assert.ok(stale.body.includes('location.reload()'))
 
     const unpub = makeHarness({ published: false })
     try {

@@ -6,10 +6,14 @@
  *
  * 交互形态：悬浮入口只负责开窗；用户在窗口里输入文字、添加附件，点「发送」才发起请求。
  * 附件先在业务系统上传（uploadUrl），拿到 id 与 uri 后随 BFF 请求带给桥接。
+ *
+ * 回复分三段（思考 / 自然语言 / 结构化数据）：前两段实时显示在窗口里，
+ * 数据段不显示，仅解析后交给业务页面的 applyResult 回填表单。
  */
 
 import { SdkError } from './errors.js'
 import { buildBody, requestChat, FINGERPRINT_PATTERN } from './request.js'
+import { createSectionParser } from './format.js'
 import { mount } from './ui.js'
 
 export { SdkError } from './errors.js'
@@ -285,8 +289,18 @@ export function create(options) {
     controller = new AbortController()
     ui?.setState(state)
 
-    let text = ''
     let taskId = null
+    /** 三段回复的增量解析：思考与回复实时展示，数据段只收集不显示。 */
+    const parser = createSectionParser({
+      onThinking(piece) {
+        ui?.appendThinking(piece)
+        emit('thinking', { text: piece })
+      },
+      onReply(piece) {
+        ui?.appendReply(piece)
+        emit('chunk', { text: piece })
+      },
+    })
     try {
       await requestChat({
         url: chatUrl,
@@ -300,11 +314,7 @@ export function create(options) {
             emit('start', { taskId })
           } else if (name === 'chunk') {
             const piece = typeof data?.content === 'string' ? data.content : ''
-            if (piece) {
-              text += piece
-              ui?.appendText(piece)
-              emit('chunk', { text: piece })
-            }
+            if (piece) parser.push(piece)
           } else if (name === 'error') {
             const reason = data?.reason ?? {}
             const detail = reason.error ?? reason
@@ -315,9 +325,23 @@ export function create(options) {
           }
         },
       })
-      const applied = applyHooks(text, taskId)
-      emit('done', { text, taskId, applied })
-      return { ok: true, text, taskId, applied }
+      const sections = parser.finish()
+      const applied = applyHooks(sections, taskId)
+      emit('done', {
+        text: sections.reply,
+        thinking: sections.thinking,
+        payload: sections.payload,
+        taskId,
+        applied,
+      })
+      return {
+        ok: true,
+        text: sections.reply,
+        thinking: sections.thinking,
+        payload: sections.payload,
+        taskId,
+        applied,
+      }
     } catch (error) {
       const normalized =
         error instanceof SdkError
@@ -334,13 +358,19 @@ export function create(options) {
   }
 
   /**
-   * B1：收尾后把正文交给业务页面回填。异常隔离——回填失败只提示，不改本次结果。
+   * B1：收尾后把结构化数据交给业务页面回填。
+   * 只交出「【数据】」段：思考与自然语言回复留在对话框里，不参与页面解析。
+   * 异常隔离——回填失败只提示，不改本次结果。
    * 返回值约定：false = 未应用；string = 提示文案；{ note } = 提示文案；其它 = 已应用。
    */
-  function applyHooks(text, taskId) {
+  function applyHooks(sections, taskId) {
     if (typeof hooks.applyResult !== 'function') return undefined
     try {
-      const result = hooks.applyResult(text, { taskId })
+      const result = hooks.applyResult(sections.payload, {
+        taskId,
+        thinking: sections.thinking,
+        reply: sections.reply,
+      })
       const note =
         typeof result === 'string'
           ? result

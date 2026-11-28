@@ -8,6 +8,8 @@
  * 兼容旧内核的接口：setState / appendText / showError / showNote / clearNote / clear / open / destroy
  * 对话交互接口：say(role, text) / setAttachments(list) / onSend(fn) / onPickFiles(fn) /
  *              onRemoveAttachment(fn) / setValue(v) / value() / focus()
+ * 三段回复接口：appendThinking(text) 写可折叠的思考块，appendReply(text) 写自然语言气泡；
+ *              appendText 是 appendReply 的兼容别名。
  */
 
 const STYLE = `
@@ -115,6 +117,19 @@ const STYLE = `
   color: #7b8794; font-size: 11.5px;
 }
 .stat.show { display: block; }
+.think { display: none; margin: 0 0 6px; border-left: 3px solid #c9dcef; background: #f3f8fd; border-radius: 0 4px 4px 0; }
+.think.has { display: block; }
+.think-hd {
+  width: 100%; text-align: left; border: 0; background: transparent; color: #4d6a8a;
+  font: inherit; font-size: 11.5px; padding: 4px 8px; cursor: pointer;
+}
+.think-hd::before { content: '▸'; display: inline-block; margin-right: 4px; transition: transform .15s; }
+.think.open .think-hd::before { transform: rotate(90deg); }
+.think-body {
+  display: none; padding: 0 8px 6px; color: #5d7288; font-size: 11.8px;
+  white-space: pre-wrap; word-break: break-word; max-height: 220px; overflow: auto;
+}
+.think.open .think-body { display: block; }
 `
 
 function formatBytes(bytes) {
@@ -254,6 +269,59 @@ export function mount(options) {
     return bubble
   }
 
+  /**
+   * 流式回答消息：一条消息里先放「思考过程」折叠块，再放自然语言气泡。
+   * 结构化数据段不进界面（由内核解析后交给业务页面回填）。
+   */
+  function ensureAnswer() {
+    if (stream !== null) return stream
+    const stick = atBottom()
+    const rowEl = document.createElement('div')
+    rowEl.className = 'msg'
+    const who = document.createElement('div')
+    who.className = 'who'
+    who.textContent = 'AI'
+    const bubble = document.createElement('div')
+    bubble.className = 'bubble'
+    const think = document.createElement('div')
+    think.className = 'think'
+    const thinkHd = document.createElement('button')
+    thinkHd.className = 'think-hd'
+    thinkHd.type = 'button'
+    thinkHd.textContent = '思考过程'
+    const thinkBody = document.createElement('div')
+    thinkBody.className = 'think-body'
+    think.append(thinkHd, thinkBody)
+    const reply = document.createElement('div')
+    reply.className = 'reply'
+    bubble.append(think, reply)
+    rowEl.append(who, bubble)
+    msgs.appendChild(rowEl)
+    thinkHd.addEventListener('click', () => {
+      think.classList.toggle('open')
+      scroll()
+    })
+    stream = { row: rowEl, bubble, think, thinkBody, reply }
+    if (stick) scroll()
+    return stream
+  }
+
+  function appendThinking(text) {
+    if (text === '') return
+    removeWait()
+    const answer = ensureAnswer()
+    answer.think.classList.add('has', 'open')
+    answer.thinkBody.textContent += text
+    scroll()
+  }
+
+  function appendReply(text) {
+    if (text === '') return
+    removeWait()
+    ensureAnswer().reply.textContent += text
+    scroll()
+  }
+
   function removeWait() {
     if (wait === null) return
     wait.row.remove()
@@ -366,14 +434,16 @@ export function mount(options) {
         showWait(state === 'sending' ? '正在读取页面表单…' : '模型处理中…')
       } else {
         removeWait()
+        // 收尾后把思考过程折叠起来（回复保持展开），用户可点开回看
+        if (stream !== null) stream.think.classList.remove('open')
       }
     },
+    /** 兼容旧内核：没有三段标记时，正文全部当自然语言回复。 */
     appendText(text) {
-      removeWait()
-      if (stream === null) stream = addBubble('')
-      stream.textContent += text
-      scroll()
+      appendReply(text)
     },
+    appendThinking,
+    appendReply,
     showError(message) {
       removeWait()
       stream = null

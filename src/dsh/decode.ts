@@ -113,3 +113,36 @@ export function decodeSessionEvent(event: SessionEventLike): TurnEvent[] {
       return []
   }
 }
+
+/** DSH 进程内 assistant 流帧的窄视图（结构型，对齐 SessionAssistantStreamFrame）。 */
+export interface AssistantStreamFrameLike {
+  type: string
+  turn?: number
+  step?: number
+  chunk?: unknown
+}
+
+/**
+ * 一条 DSH 实时 assistant 流帧 → 0..N 条增量 TurnEvent。
+ *
+ * 实时帧来自 'agent/assistant-stream'（DSH 在模型生成过程中逐条发布，与 session-controller
+ * 的 Web 实时通道同源）。帧有三种：start（attemptId/revision/turn/step）、chunk（index/time/
+ * chunk: StreamChunk）、end（结算 outcome）——注意 **只有 start 帧带 turn**，chunk 帧不带，
+ * 所以调用方要先用 start 帧记下会话当前 turn，再把它传进来。
+ *
+ * 只把可见文本增量（StreamChunk 的 text-delta / reasoning-delta）翻成归一化 TurnEvent；
+ * block-start / block-end / tool-call-delta / usage / finish 等结构帧桥接不消费（block-end
+ * 里虽有整块文本，但 text-delta 已经覆盖，取它反而会重复）。
+ */
+export function decodeAssistantStreamFrame(frame: AssistantStreamFrameLike, turn: number): TurnEvent[] {
+  if (frame.type !== 'chunk') return []
+  const chunk = asObject(frame.chunk)
+  if (chunk === null) return []
+  if (chunk.type === 'text-delta' && typeof chunk.text === 'string') {
+    return [{ type: 'text-delta', turn, text: chunk.text }]
+  }
+  if (chunk.type === 'reasoning-delta' && typeof chunk.text === 'string') {
+    return [{ type: 'reasoning-delta', turn, text: chunk.text }]
+  }
+  return []
+}

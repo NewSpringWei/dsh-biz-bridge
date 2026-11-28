@@ -8,7 +8,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { decodeSessionEvent, extractTextContent, unfoldStream } from '../src/dsh/decode.ts'
+import { decodeAssistantStreamFrame, decodeSessionEvent, extractTextContent, unfoldStream } from '../src/dsh/decode.ts'
 import type { SessionEventLike } from '../src/dsh/decode.ts'
 
 function textChunks(texts: string[], index = 0) {
@@ -105,4 +105,24 @@ test('unknown / malformed events decode defensively to empty', () => {
   assert.deepEqual(decodeSessionEvent({ type: 'assistant/message', data: { message: {} } }), []) // 缺 turn
   assert.deepEqual(decodeSessionEvent({ type: 'assistant/message' }), [])
   assert.deepEqual(decodeSessionEvent({ type: 'assistant/chunk', data: { turn: 1, chunk: { type: 'text-delta', text: '旧版事件' } } }), [])
+})
+
+test('assistant-stream frames: only chunk frames with turn produce deltas', () => {
+  // start/end 帧不带文本；chunk 帧本身不带 turn，turn 由调用方从 start 帧记忆后传入
+  assert.deepEqual(decodeAssistantStreamFrame({ type: 'start', turn: 7, step: 1 }, 7), [])
+  assert.deepEqual(decodeAssistantStreamFrame({ type: 'end' }, 7), [])
+  assert.deepEqual(decodeAssistantStreamFrame({ type: 'chunk', chunk: { type: 'text-delta', index: 0, text: '你' } }, 7), [
+    { type: 'text-delta', turn: 7, text: '你' },
+  ])
+  assert.deepEqual(decodeAssistantStreamFrame({ type: 'chunk', chunk: { type: 'reasoning-delta', index: 1, text: '想想' } }, 7), [
+    { type: 'reasoning-delta', turn: 7, text: '想想' },
+  ])
+})
+
+test('assistant-stream frames ignore structural chunks and malformed payloads', () => {
+  assert.deepEqual(decodeAssistantStreamFrame({ type: 'chunk', chunk: { type: 'block-end', index: 0, block: { type: 'text', text: '整块' } } }, 1), [])
+  assert.deepEqual(decodeAssistantStreamFrame({ type: 'chunk', chunk: { type: 'tool-call-delta', index: 0, id: 'c', argumentsDelta: '{}' } }, 1), [])
+  assert.deepEqual(decodeAssistantStreamFrame({ type: 'chunk', chunk: { type: 'text-delta', index: 0, text: 42 } }, 1), [])
+  assert.deepEqual(decodeAssistantStreamFrame({ type: 'chunk', chunk: null }, 1), [])
+  assert.deepEqual(decodeAssistantStreamFrame({ type: 'chunk' }, 1), [])
 })

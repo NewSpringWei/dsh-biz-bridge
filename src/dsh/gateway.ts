@@ -35,8 +35,8 @@ import type {
   AgentParamOverrides, FileAttachmentRefLike, ImageAttachmentRefLike, UserContentBlock, UserMessageFactory, UserMessageLike,
 } from '../shared/types.ts'
 
-export { decodeSessionEvent, extractTextContent, unfoldStream } from './decode.ts'
-export type { SessionEventLike } from './decode.ts'
+export { decodeAssistantStreamFrame, decodeSessionEvent, extractTextContent, unfoldStream } from './decode.ts'
+export type { AssistantStreamFrameLike, SessionEventLike } from './decode.ts'
 
 /**
  * 内部 session id（clientId:type:sessionId 三段式）→ 所属业务 client。

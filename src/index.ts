@@ -48,7 +48,7 @@ import { AgentPool } from './core/session-bridge.ts'
 import { RunHub } from './core/runner.ts'
 import { CallbackScheduler } from './core/scheduler.ts'
 import { FileLogger } from './core/logger.ts'
-import { decodeSessionEvent, type SessionEventLike } from './dsh/gateway.ts'
+import { decodeAssistantStreamFrame, decodeSessionEvent, type AssistantStreamFrameLike, type SessionEventLike } from './dsh/gateway.ts'
 import { modelCatalogSummary } from './core/models-config.ts'
 import { syncModelProviders, type ModelSyncOutcome, type ModelSyncSource, type ModelSyncState } from './core/models-sync.ts'
 import { createRuntimeControl, HEALTH_PATH, SHUTDOWN_PATH } from './service/runtime-endpoint.ts'
@@ -400,10 +400,41 @@ export function apply(ctx: Context, rawConfig: Config): void {
   //    会话串行（§5.8）保证同一 session 至多一个 ActiveRun，事件天然不串流。
   //    session/event 先经 gateway 的 decode 归一化（DSH 0.1.7 / 会话日志 v4；内嵌 stream 模型未变），
   //    runner 只消费与 DSH 版本解耦的 TurnEvent。
+  // 6b. 实时 token 增量：DSH 在模型生成过程中用 'agent/assistant-stream' 逐帧（start/chunk/end）
+  //     发布 assistant 增量——session-controller 的 Web 实时通道同源。session/event 里的
+  //     assistant/message 与 assistant/attempt 要等消息完成才带内嵌 stream，只靠它 SSE 只能事后
+  //     回放（实测首包 17.5s、之后 0.23s 全到）；接上实时帧后 chunk 即刻进 hub → SSE 逐块转发。
+  //
+  //     去重：实时帧已把增量发过一遍，完成事件再展开 stream 会重复同一段文本。按会话记
+  //     "本轮有实时帧"标记：有标记时丢弃解码自消息/attempt 的 text-delta/reasoning-delta
+  //     （只保留 assistant-message 的全文与 usage 作 result 兜底），turn/end 时清标记。
+  //     agent 作用域事件需要 global 监听（与 session-controller 的全局监听一致）。
+  const liveStreamSessions = new Set<string>()
+  const liveStreamTurns = new Map<string, number>()
+  ctx.on('agent/assistant-stream', ({ agent, frame }: { agent: { session: { id: string } }; frame: AssistantStreamFrameLike }) => {
+    const sessionId = agent.session.id
+    // start 帧声明本轮 turn（chunk 帧不带 turn，得靠它记住）
+    if (frame.type === 'start') {
+      if (typeof frame.turn === 'number') liveStreamTurns.set(sessionId, frame.turn)
+      liveStreamSessions.add(sessionId)
+      return
+    }
+    if (frame.type !== 'chunk') return
+    const turn = liveStreamTurns.get(sessionId)
+    if (turn === undefined) return
+    liveStreamSessions.add(sessionId)
+    for (const turnEvent of decodeAssistantStreamFrame(frame, turn)) hub.onSessionEvent(sessionId, turnEvent)
+  }, { global: true })
   ctx.on('session/event', (session, event: SessionEventLike) => {
     const sessionId = session.header.id
+    const live = liveStreamSessions.has(sessionId)
     for (const turnEvent of decodeSessionEvent(event)) {
+      if (live && (turnEvent.type === 'text-delta' || turnEvent.type === 'reasoning-delta')) continue
       hub.onSessionEvent(sessionId, turnEvent)
+    }
+    if (event.type === 'turn/end') {
+      liveStreamSessions.delete(sessionId)
+      liveStreamTurns.delete(sessionId)
     }
   })
   ctx.on('agent/inbox/claimed', ({ agent, message, turn }: { agent: { session: { id: string } }; message: { id: string }; turn: number }) => {

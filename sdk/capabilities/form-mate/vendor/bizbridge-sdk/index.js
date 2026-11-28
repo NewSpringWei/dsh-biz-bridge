@@ -77,6 +77,7 @@ export function create(options) {
     container,
     labels,
     uploadUrl: uploadUrlOption,
+    uploadMode: uploadModeOption,
     autoMount = true,
   } = options
 
@@ -88,6 +89,10 @@ export function create(options) {
   let sessionId = options.sessionId
   let agentOptions = options.agentOptions
   const uploadUrl = typeof uploadUrlOption === 'string' && uploadUrlOption !== '' ? uploadUrlOption : ''
+  /** 附件上传方式：business = 业务系统上传接口；bridge = 直传桥接（方案 A）。 */
+  const uploadMode = uploadModeOption === 'bridge' ? 'bridge' : 'business'
+  /** bridge 模式的上传端点：与 chat 一样走旧形态路径，路径里的 client 段由桥接识别。 */
+  const uploadEndpoint = `${origin}/bizbridge/cap/${encodeURIComponent(client)}/${encodeURIComponent(slug)}/upload`
   /** 已上传、待随下一次请求带走的能力附件。 */
   let attachments = []
   let state = 'idle'
@@ -142,12 +147,13 @@ export function create(options) {
    */
   async function uploadFile(file) {
     if (!file || typeof file.size !== 'number') return null
-    if (!uploadUrl) {
-      ui?.showError('页面没有配置附件上传地址，暂时无法添加附件。')
-      return null
-    }
     if (file.size > MAX_ATTACHMENT_BYTES) {
       ui?.showError(`附件过大：${file.name || '未命名文件'}（上限 20 MB）`)
+      return null
+    }
+    if (uploadMode === 'bridge') return uploadFileDirect(file)
+    if (!uploadUrl) {
+      ui?.showError('页面没有配置附件上传地址，暂时无法添加附件。')
       return null
     }
     let endpoint
@@ -178,6 +184,44 @@ export function create(options) {
         bytes: data.bytes ?? file.size,
         mime: data.mime ?? file.type ?? '',
         uri: data.uri,
+      }
+    } catch (error) {
+      ui?.showError(`附件上传失败：${error?.message ?? error}`)
+      return null
+    } finally {
+      ui?.clearNote()
+    }
+  }
+
+  /**
+   * 方案 A：不经业务系统后端，直接把文件 POST 给桥接上传端点；
+   * 返回 { id, name, bytes, mime }，chat 时只带 id 引用（桥接按 client 归属暂存）。
+   */
+  async function uploadFileDirect(file) {
+    const endpoint = new URL(uploadEndpoint)
+    endpoint.searchParams.set('name', file.name || 'file')
+    ui?.showNote(`正在上传 ${file.name || '附件'}…`)
+    try {
+      const response = await fetch(endpoint.toString(), {
+        method: 'POST',
+        headers: {
+          'Content-Type': file.type || 'application/octet-stream',
+          'x-sdk-fingerprint': fingerprint,
+        },
+        body: file,
+        credentials: 'same-origin',
+      })
+      const data = await response.json().catch(() => null)
+      if (!response.ok || !data || data.ok !== true) {
+        const reason = data?.error?.message ?? data?.message
+        ui?.showError(typeof reason === 'string' ? reason : `附件上传失败（HTTP ${response.status}）`)
+        return null
+      }
+      return {
+        id: data.id,
+        name: data.name ?? file.name ?? '附件',
+        bytes: data.bytes ?? file.size,
+        mime: data.mime ?? file.type ?? '',
       }
     } catch (error) {
       ui?.showError(`附件上传失败：${error?.message ?? error}`)

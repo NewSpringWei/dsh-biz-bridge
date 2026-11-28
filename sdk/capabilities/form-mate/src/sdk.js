@@ -44,6 +44,8 @@ function readScriptData(script) {
   if (script.dataset.sessionId) out.sessionId = script.dataset.sessionId
   // 附件上传地址由业务页面给出（相对路径可以，按页面 baseURI 解析）
   if (script.dataset.uploadUrl) out.uploadUrl = script.dataset.uploadUrl
+  // 附件上传方式：business（默认，走业务系统上传接口）或 bridge（SDK 直传桥接）
+  if (script.dataset.uploadMode) out.uploadMode = script.dataset.uploadMode
   if (script.dataset.payload) {
     try {
       out.payload = JSON.parse(script.dataset.payload)

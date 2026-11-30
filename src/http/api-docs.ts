@@ -68,6 +68,7 @@ export function describeApiSurface(): ApiDocGroup[] {
       routes: [
         { method: 'GET', path: `${CAP_PREFIX}/{client}/{capability}/sdk.js?fp=sha256:...`, auth: '免签', note: '下发当前已发布制品（application/javascript），fp 必须与制品 sha256 一致' },
         { method: 'POST', path: `${CAP_PREFIX}/{client}/{capability}/chat`, auth: '指纹 + 业务确认', note: 'BFF 入口：校验指纹 → 调业务系统 authorize → 渲染模板 → 直调流式链路' },
+        { method: 'POST', path: `${CAP_PREFIX}/{client}/{capability}/upload?name=...`, auth: '指纹', note: '浏览器直传附件（bridge 模式）：校验 client / 能力 / 授权 / 指纹后暂存在桥接进程内，返回临时 id；chat 用 {type,id,name,mime} 引用，不经业务后端' },
       ],
       samples: [
         {
@@ -117,7 +118,8 @@ export function describeApiSurface(): ApiDocGroup[] {
       routes: [
         { method: 'POST', path: `${ADMIN_PREFIX}/session`, auth: '密码', note: '管理员登录，写入 HttpOnly cookie（DELETE 登出）' },
         { method: 'POST', path: `${ADMIN_PREFIX}/clients`, auth: 'cookie', note: 'list / create / update / setStatus（publicKey 支持粘贴 PEM）' },
-        { method: 'POST', path: `${ADMIN_PREFIX}/capabilities`, auth: 'cookie', note: 'list / create / get / update / publish / disable' },
+        { method: 'POST', path: `${ADMIN_PREFIX}/capabilities`, auth: 'cookie', note: 'list / create / get / update / publish / activate / versions / disable / delete' },
+        { method: 'POST', path: `${ADMIN_PREFIX}/capabilities/grants`, auth: 'cookie', note: 'list / grant / revoke：把某个能力授权给指定 client（未授权的能力 chat/upload 直接 403）' },
         { method: 'POST', path: `${ADMIN_PREFIX}/capabilities/artifact`, auth: 'cookie', note: '上传制品（原始字节 + x-file-name，服务端算 sha256）' },
         { method: 'POST', path: `${ADMIN_PREFIX}/capabilities/artifact/publish`, auth: 'cookie', note: 'publish / rollback（切换 current_version）' },
         { method: 'POST', path: `${ADMIN_PREFIX}/capabilities/artifact/list`, auth: 'cookie', note: '某能力的制品版本列表' },

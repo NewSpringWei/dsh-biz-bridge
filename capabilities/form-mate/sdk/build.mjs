@@ -1,7 +1,7 @@
 /**
  * 构建 form-mate 的 SDK 产物：dist/sdk.js（IIFE，可被 <script> 直接引入）。
  *
- * 用法：node sdk/capabilities/form-mate/build.mjs
+ * 用法：node capabilities/form-mate/sdk/build.mjs（或由 capabilities 发布脚本调用）
  * 依赖：esbuild（复用 admin-ui 已装的那份，不额外引入依赖）。
  */
 

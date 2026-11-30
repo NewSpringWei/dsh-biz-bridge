@@ -2,19 +2,21 @@
 
 浏览器端制品，引入一个 `<script>` 即在页面上挂一个「填表助手」按钮：点击后把业务上下文发给桥接系统，流式把模型返回的内容显示出来。
 
-当前是**主干 + B1 钩子**（v0.2.0）：点按钮 → 流式出字 → **回填页面**。页面只需提供两个钩子函数，抓取与回填都不用碰 SDK 内部。面板、消息流、中止/重试仍在后续分支（见根目录 `sdk/README.md` 的分支队列）。
+当前是**主干 + 附件直传 + B1 钩子**（v0.2.0，制品 2.12.0）：点按钮 → 流式出字 → **回填页面**；附件由 SDK 直接上传桥接，不经业务系统后端。页面只需提供两个钩子函数，抓取与回填都不用碰 SDK 内部。面板、消息流、中止/重试仍在后续分支（见 `capabilities/README.md` 的分支队列）。
 
 ## 引入
 
 ```html
 <script
   src="https://<桥接地址>/bizbridge/cap/<client>/form-mate/sdk.js?fp=sha256:<指纹>"
-  data-biz-id="BIZ-123"></script>
+  data-biz-id="BIZ-123"
+  data-upload-mode="bridge"></script>
 ```
 
 - `?fp=` 必填，必须与该能力**当前已发布制品**的 sha256 一致，否则 403
 - `data-biz-id` 可选；页面里也能在调用时再给
 - `data-payload` 可选，JSON 字符串，作为初始 payload
+- `data-upload-mode` 可选：`bridge` 表示附件由 SDK 直传桥接（推荐，见下节）；缺省 `business` 沿用页面 `data-upload-url` 的旧上传方式
 
 挂载后：
 
@@ -28,6 +30,16 @@ sdk.instance.on('done', ({ text }) => console.log(text))
 const one = sdk.create({ bizId: 'BIZ-456', container: document.querySelector('#box') })
 await one.send({ payload: { formId: 'leave', values: { days: '3' } } })
 ```
+
+## 附件：bridge 直传
+
+页面选中的文件由 SDK 自己上传，业务后端不参与：
+
+- 上传端点：`POST /bizbridge/cap/<client>/<slug>/upload?name=<文件名>`，请求头带 `x-sdk-fingerprint`；响应 `{ ok, id, name, mime, bytes, sha256 }`
+- 上传 id 在桥接进程内存暂存（TTL 30 分钟、最多 200 条），只对**同一 client** 的 `chat` 有效；跨 client 引用会被拒（400），超时后需重新上传
+- `chat` 的 BFF 里附件用 `{ type, id, name, mime }` 引用上传 id；`business` 模式则用 `{ type, uri, name, mime }` 引用业务系统的地址
+
+业务后端因此无需实现上传接口，页面只要给用户一个选文件的入口（SDK 内置输入框）。
 
 ## 回填：两个钩子（B1）
 
@@ -99,24 +111,34 @@ SDK 自动推导：`origin`、`client`、`slug`、`sdkFingerprint`（全部来�
 ## 构建
 
 ```bash
-node sdk/capabilities/form-mate/build.mjs
+# 只构建 SDK 产物（开发时快速验证）
+node capabilities/form-mate/sdk/build.mjs
+
+# 构建 + 发布到桥接（构建、上传制品、保存提示词、发布版本一次完成）
+node scripts/publish-capability.mjs --slug form-mate
 ```
 
-产物 `dist/sdk.js`（IIFE，es2018，minified，约 10 KB / gzip ≈ 3.5 KB）。esbuild 复用 `admin-ui/node_modules` 里那份，不额外引依赖。
+产物 `capabilities/form-mate/sdk/dist/sdk.js`（IIFE，es2018，minified，约 10 KB / gzip ≈ 3.5 KB）。esbuild 复用 `admin-ui/node_modules` 里那份，不额外引依赖。版本口径与发布参数见 `capabilities/README.md`。
 
 ## 目录
 
 ```
-form-mate/
-├── vendor/bizbridge-sdk/   # 本能力自己的一份内核副本，可任意改，不影响其它能力
-│   ├── index.js            # 自举 + 实例 + 事件
-│   ├── request.js          # bff/req/1 组包 + fetch + SSE 解析
-│   ├── ui.js               # Shadow DOM 触发器与输出区
-│   └── errors.js           # 错误码与后端码映射
-├── src/sdk.js              # 本能力入口：全局名、按钮文案、script data 读取
-├── build.mjs               # esbuild 打包
-├── dist/sdk.js             # 产物（上传到桥接系统）
-└── README.md
+capabilities/form-mate/
+├── capability.json         # 能力元数据：slug / 名称 / 认证模式 / 版本 / 构建入口 / 提示词文件
+├── prompt/                 # 提示词源，对应 biz_prompt 六列
+│   ├── system.md           #   systemPolicy
+│   ├── user.md             #   userTemplate（{{bizId}} / {{payload}}）
+│   └── skill.json          #   description / whenToUse / outputContract / examples
+├── README.md               # 本文件
+└── sdk/
+    ├── vendor/bizbridge-sdk/   # 本能力自己的一份内核副本，可任意改，不影响其它能力
+    │   ├── index.js            # 自举 + 实例 + 事件
+    │   ├── request.js          # bff/req/1 组包 + fetch + SSE 解析
+    │   ├── ui.js               # Shadow DOM 触发器与输出区
+    │   └── errors.js           # 错误码与后端码映射
+    ├── src/sdk.js              # 本能力入口：全局名、按钮文案、script data 读取
+    ├── build.mjs               # esbuild 打包
+    └── dist/sdk.js             # 产物（发布脚本上传到桥接系统）
 ```
 
 `vendor/` 是从上层模板复制来的，复制之后归本能力所有：改这里只影响 form-mate。

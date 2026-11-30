@@ -1,45 +1,81 @@
-# SDK 目录
+# 能力源（capabilities）
 
-浏览器端制品（`sdk.js`）的源码。**每个能力一份，互不共享。**
+本目录是**能力的源**：一个能力一个包，包内是它的元数据、提示词和浏览器端 SDK 源码。
 
-## 结构
+桥接系统运行时只认识**实例**：SQLite 里的 `biz_capability` / `biz_capability_version` /
+`biz_artifact` / `biz_prompt`。源在这里统一管理，发布后成为运行时实例——所以升级、回滚、
+换提示词都从本目录发起，而不是直接改数据库。
+
+能力源**不随插件 tgz 分发**，也不参与插件构建（`package.json` 的 `files` 白名单不含本目录）。
+私有文档（`plugins/dsh-biz-bridge/docs`）与 POC 可以引用本目录；本目录不引用私有内容，保持开源可独立使用。
+
+## 一个能力包
 
 ```
-sdk/
-├── capabilities/
-│   └── <slug>/
-│       ├── vendor/bizbridge-sdk/   # 内核副本（自举 / 请求 / 流式 / UI / 错误）
-│       ├── src/sdk.js              # 该能力的入口：全局名、文案、业务默认值
-│       ├── build.mjs               # 打成 IIFE 单文件
-│       ├── dist/sdk.js             # 产物，上传到桥接系统的「能力 → 制品」
-│       └── README.md
-└── README.md
+capabilities/
+├── README.md                      # 本文件
+├── form-mate/                     # 能力包：一个目录 = 一个能力
+│   ├── capability.json            # 元数据：slug / 名称 / 认证模式 / 版本 / 构建入口
+│   ├── README.md                  # 接入文档（给业务系统看）
+│   ├── prompt/                    # 提示词源，对应 biz_prompt 的六列
+│   │   ├── system.md              #   systemPolicy：角色、规则、输出契约
+│   │   ├── user.md                #   userTemplate：{{bizId}} / {{payload}} 渲染
+│   │   └── skill.json             #   description / whenToUse / outputContract / examples
+│   └── sdk/                       # 浏览器端源码与构建
+│       ├── src/sdk.js             #   能力入口：全局名、文案、script data 读取
+│       ├── vendor/bizbridge-sdk/  #   内核副本（自举 / 请求 / 流式 / UI / 错误）
+│       ├── build.mjs              #   esbuild 打包成 IIFE 单文件
+│       └── dist/sdk.js            #   产物（gitignore，构建产生）
+└── demo/                          # 演示站（节点进程，见 demo/README.md）
 ```
 
-## 分支队列（一次一条）
+能力包内的目录按需增加：SDK 的内核副本、脚本工具、MCP server 配置、RAG 素材、静态资源都可以放在
+能力目录下，按包自身的方式组织。**包里有什么，能力就能做什么**——发布脚本只认识 `capability.json`
+声明的构建入口与提示词文件。
 
-主干是「点按钮 -> 流式出字」，之后按这条队列逐步加。**已落地**：主干 v0（`1.0.x`）、**B1 回填钩子**（`0.2.0`，`getContext` / `applyResult`）。
+## 发布
 
-| 编号 | 内容 | 状态 |
-|---|---|---|
-| B1 | 回填钩子：`getContext` 取上下文、`applyResult` 回填、返回 false 阻断、异常隔离 | 已落地（form-mate v0.2.0，真机 9/9） |
-| B2 | 面板：消息流、输入框、停止 | 待做 |
-| B3 | 中止 + 超时 + 重试 | 待做 |
-| B4 | 错误细分与文案 | 待做 |
-| B5 | 主题 / 进度 / 无障碍 | 待做 |
-| B6 | SPA 重扫 + 多实例 | 待做 |
-| B7 | `.d.ts` + 制品模板 + 示例页 | 待做 |
-| B8 | debug 与脱敏 | 待做 |
+```bash
+node scripts/publish-capability.mjs --slug form-mate
+```
+
+一步完成：读能力包 → 构建 SDK → 登录管理 API → 确保能力存在并对齐元数据 → 上传制品 →
+保存并发布提示词 → 发布能力版本（记录制品 / 提示词两个版本指针）。
+
+常用参数：
+
+| 参数 | 说明 |
+|---|---|
+| `--slug <slug>` | 能力包目录名，必填 |
+| `--version <版本>` | 同时覆盖能力 / 制品 / 提示词三个版本 |
+| `--capability-version` / `--artifact-version` / `--prompt-version` | 分别指定版本 |
+| `--bridge <url>` | 桥接地址，默认 `http://127.0.0.1:42731` |
+| `--password <密码>` | 管理 API 密码，默认 `bridge-admin` |
+| `--skip-build` / `--skip-artifact` / `--skip-prompt` | 跳过对应步骤（只补某一步时用） |
+| `--dry-run` | 只打印计划，不发请求 |
+
+缺省版本取 `capability.json` 的 `versions` 字段——它记录「当前已发布」的那一组版本；
+发布新版本时用 `--version` 显式指定，发布成功后再把 `versions` 更新为这一组。
+
+页面仍按制品指纹锁定版本：
+
+```html
+<script src="https://<桥接地址>/bizbridge/cap/<client>/form-mate/sdk.js?fp=sha256:<指纹>"></script>
+```
+
+`fp` 必须与**当前已发布制品**的 sha256 一致，否则 403 `E_SDK_FINGERPRINT_MISMATCH`；
+制品过期时返回 200 + `x-sdk-stale: 1`，SDK 会触发页面重拉。
 
 ## 三条原则
 
-1. **SDK 可有可无**。能力可以只提供 RSA 接口（服务端调 `/api/v1/callback`），不需要浏览器端代码。
+1. **SDK 可有可无**。能力可以只提供 RSA 接口（服务端调 `/bizbridge/api/v1/callback`），不需要浏览器端代码。
 2. **一旦有，就独享**。一个 SDK 只服务一个能力，产物一对一。
 3. **可以拿走一份，不能完全复用**。允许把内核源码复制到 `vendor/` 后各自演化；禁止多个能力 `import` 同一份产物或同一份源码。
 
 ## 为什么复制而不是共享
 
-共享内核意味着改动会同时打到所有能力：A 能力升级了流式解析，B 能力的产物行为跟着变，回归成本落在谁身上都不公平。复制的代价是重复——但重复是**显式**的，升级哪个能力由人决定。
+共享内核意味着改动会同时打到所有能力：A 能力升级了流式解析，B 能力的产物行为跟着变，回归成本落在谁身上都不公平。
+复制的代价是重复——但重复是**显式**的，升级哪个能力由人决定。
 
 ## 隔离点
 
@@ -50,22 +86,30 @@ sdk/
 | 全局命名空间 | 每个能力用独立名（如 `window.__bb_formMate`），不共用 `window.BizBridge` |
 | Shadow DOM | 每个实例自建 host，`data-bizbridge` 带 slug |
 | 存储键 | 若用到位置记忆等状态，键名带 slug |
-| 请求 | 各自打到自己的 `/bizbridge/cap/<client>/<slug>/chat` |
+| 请求 | 各自打到自己的 `/bizbridge/cap/<client>/<slug>/chat` 与 `/upload` |
 
-## 产物怎么上线
+## 分支队列（内核演进）
 
-1. `node sdk/capabilities/<slug>/build.mjs`
-2. 管理台「配置 → 能力」选中该能力 →「制品 / 模板」→ 上传 `dist/sdk.js`，版本如 `1.0.0`
-3. 发布该版本 → 页面引用 `/bizbridge/cap/<client>/<slug>/sdk.js?fp=sha256:<发布后的 sha256>`
+主干是「点按钮 → 流式出字」，之后按这条队列逐步加。
+
+| 编号 | 内容 | 状态 |
+|---|---|---|
+| — | 主干 v0 + 附件直传（`data-upload-mode="bridge"`，不经业务后端） | 已落地（form-mate 2.12.0） |
+| B1 | 回填钩子：`getContext` 取上下文、`applyResult` 回填、返回 false 阻断、异常隔离 | 已落地（form-mate 真机 9/9） |
+| B2 | 面板：消息流、输入框、停止 | 待做 |
+| B3 | 中止 + 超时 + 重试 | 待做 |
+| B4 | 错误细分与文案 | 待做 |
+| B5 | 主题 / 进度 / 无障碍 | 待做 |
+| B6 | SPA 重扫 + 多实例 | 待做 |
+| B7 | `.d.ts` + 制品模板 + 示例页 | 待做 |
+| B8 | debug 与脱敏 | 待做 |
 
 ## 回填能力（B1）
 
 内核接受 `hooks: { getContext?, applyResult? }`，业务侧通过全局 `window.__bbFormMateHooks` 或 `setHooks()` 注册：
 
 - `getContext()` 在组包前调用，返回值作为 `payload`（显式 `send({ payload })` 时以显式值为准）；抛错则**不发请求**，报 `E_HOOK_FAILED`
-- `applyResult(text, { taskId })` 在 `done` 前调用，返回值决定面板提示：`false` -> 「未应用到页面」、字符串或 `{note}` -> 该文案、其它 -> 「已应用到页面」；抛错只提示失败，**本次仍算成功**
+- `applyResult(text, { taskId })` 在 `done` 前调用，返回值决定面板提示：`false` → 「未应用到页面」、字符串或 `{note}` → 该文案、其它 → 「已应用到页面」；抛错只提示失败，**本次仍算成功**
 - 面板下方灰条显示这条 note；`done` 事件载荷带 `applied`（`{ ok, note }`）
 
-契约细节见 `capabilities/form-mate/README.md` 的「回填：两个钩子」一节。
-
-指纹不一致会 403（`E_SDK_FINGERPRINT_MISMATCH`），发布新版本后页面需刷新。
+契约细节见 `form-mate/README.md` 的「回填：两个钩子」一节。

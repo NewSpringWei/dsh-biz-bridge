@@ -1,5 +1,5 @@
 /**
- * 填表助手 SDK（主干 v0）。
+ * 填表助手 SDK（主干 + 附件直传 + B1 回填）。
  *
  * 这个文件属于「form-mate」这个能力，里面的 vendor/bizbridge-sdk 是本能力自己的一份副本，
  * 改它不会影响其它能力。用法见同目录 README。
@@ -8,9 +8,10 @@
  *   <script src="https://<桥接地址>/bizbridge/cap/<client>/form-mate/sdk.js?fp=sha256:..."
  *           data-biz-id="BIZ-123"        ← 初始 biz_id（每轮由页面换新，见 getBizId）
  *           data-session-id="SESSION-1"  ← 页面会话（刷新页面换新，页面内多轮复用）
- *           data-upload-url="api/upload"></script>
+ *           data-upload-mode="bridge"></script>
  *
- * 悬浮入口只负责开窗；对话输入与附件在窗口里完成（附件先上传到业务系统，再随请求带给桥接）。
+ * 悬浮入口只负责开窗；对话输入与附件在窗口里完成。附件默认由 SDK 直传桥接（data-upload-mode="bridge"），
+ * 也可沿用业务系统上传接口（缺省 business，配合 data-upload-url）。
  *
  * biz_id 与 session_id 都由业务系统提供：biz_id 每次请求都不同（同一次提交重试才复用），
  * session_id 刷新页面后更新、页面内多轮保持不变，桥接靠 session_id 串多轮上下文。

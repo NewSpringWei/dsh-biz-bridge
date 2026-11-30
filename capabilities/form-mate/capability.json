@@ -1,0 +1,24 @@
+{
+  "slug": "form-mate",
+  "name": "填表助手",
+  "description": "读取业务页面表单快照，结合提示词补全应填未填字段；回复分思考、自然语言、结构化数据三段。",
+  "authMode": "authorize",
+  "versions": {
+    "capability": "2.9.0",
+    "artifact": "2.12.0",
+    "prompt": "2.5.0"
+  },
+  "artifact": {
+    "build": "sdk/build.mjs",
+    "out": "sdk/dist/sdk.js",
+    "fileName": "sdk.js"
+  },
+  "prompt": {
+    "system": "prompt/system.md",
+    "user": "prompt/user.md",
+    "skill": "prompt/skill.json"
+  },
+  "demo": {
+    "scenario": "form-mate"
+  }
+}

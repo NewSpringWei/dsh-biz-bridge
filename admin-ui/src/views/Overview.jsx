@@ -28,7 +28,7 @@ export default function Overview() {
         api('/clients', { action: 'list' }),
         api('/capabilities', { action: 'list', page: 1, pageSize: 1 }),
         api('/audit', { action: 'tail', limit: 8 }),
-        api('/quota', { action: 'list', limit: 500 }),
+        api('/quota', { action: 'summary' }),
       ])
       if (!alive) return
       const usageRows = Array.isArray(quota?.items) ? quota.items : []

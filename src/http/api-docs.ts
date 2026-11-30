@@ -125,7 +125,7 @@ export function describeApiSurface(): ApiDocGroup[] {
         { method: 'POST', path: `${ADMIN_PREFIX}/capabilities/artifact/list`, auth: 'cookie', note: '某能力的制品版本列表' },
         { method: 'POST', path: `${ADMIN_PREFIX}/capabilities/prompt`, auth: 'cookie', note: 'list / save / publish / resolve（提示词模板）' },
         { method: 'POST', path: `${ADMIN_PREFIX}/audit`, auth: 'cookie', note: 'tail 审计（只追加，detail 已脱敏）' },
-        { method: 'POST', path: `${ADMIN_PREFIX}/quota`, auth: 'cookie', note: 'snapshot / list 用量' },
+        { method: 'POST', path: `${ADMIN_PREFIX}/quota`, auth: 'cookie', note: 'summary（按客户端+日聚合，from/to 或全量）/ requests（某日请求明细）/ snapshot / list 用量' },
         { method: 'POST', path: `${ADMIN_PREFIX}/tasks`, auth: 'cookie', note: '运行区：list / detail / logs / cancel / replay / redeliver / priority' },
         { method: 'POST', path: `${ADMIN_PREFIX}/stats`, auth: 'cookie', note: '运行统计' },
         { method: 'POST', path: `${ADMIN_PREFIX}/session-msgs`, auth: 'cookie', note: '按 task_id（推荐）或内部 session_id 查会话消息' },

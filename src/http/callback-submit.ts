@@ -71,6 +71,8 @@ export async function enqueueCallback(
       attachments: inbound.map(toAttachmentEntry),
     }, now)
   }
+  // 用量计量：入队即记 1 次平台调用（token 待调度器执行完成时回填）。
+  runtime.quotaMeter.record(input.clientId, 0, { calls: 1 }, new Date(now))
   runtime.db.addLog(taskId, 'received', '回调任务已入队', { biz_id: input.bizId, session_id: sid }, now)
   writeJson(res, 200, {
     task_id: taskId,

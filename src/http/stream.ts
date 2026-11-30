@@ -25,6 +25,7 @@ import {
 import { toAttachmentEntry } from '../core/attachments.ts'
 import { validateSubmitInput, type ValidatedSubmit } from '../core/submission.ts'
 import { internalSessionId } from '../shared/session-id.ts'
+import { recordUsageTokens } from '../biz/quota.ts'
 import type { AttachmentEntry, TaskAttachmentRow, TaskRow } from '../shared/types.ts'
 
 const SSE_KEEPALIVE_MS = 15_000
@@ -48,10 +49,13 @@ function finalizePreExecutionFailure(
   }
 }
 
-/** handleStreamSubmit 的可选收尾钩子（能力调用用量计量等；抛错只记日志、不阻断收尾）。 */
+/** handleStreamSubmit 的可选参数（用量归属等）。 */
 export interface StreamSubmitOptions {
-  /** 任务正常完成时回调，参数为最后一次 assistant/message 的 usage 与任务 ID。 */
-  onCompleted?: (usage: Record<string, unknown> | null, taskId: string) => void
+  /**
+   * 用量归属的能力 ID：能力对话 = 能力 ID；一代平台 API（RSA 流式）与管理台
+   * 接入测试 = 0。调用次数在任务入库后即记，token 在任务完成时按模型 usage 记。
+   */
+  capabilityId?: number
 }
 
 /**
@@ -122,6 +126,9 @@ async function runStreamTask(
     scheduledAt: now,
     now,
   })
+  // 2a. 用量计量：任务入库即记 1 次调用（token 待完成时回填）；平台 API 的能力维度记为 0。
+  const capabilityId = options.capabilityId ?? 0
+  runtime.quotaMeter.record(input.clientId, capabilityId, { calls: 1 }, new Date(now))
   let inbound: TaskAttachmentRow[]
   try {
     inbound = recordInbound(runtime, { clientId: input.clientId, taskId, prepared })
@@ -255,13 +262,14 @@ async function runStreamTask(
       db.completeTask(taskId, { result: outcome.result, usage: outcome.usage, isCallback: false, now: endTime })
       db.addLog(taskId, 'completed', '任务完成', { usage: outcome.usage ?? undefined }, endTime)
       runtime.fileLogger.info('stream', `task ${taskId} completed`, { usage: outcome.usage ?? undefined })
-      if (options.onCompleted !== undefined) {
-        try {
-          options.onCompleted(outcome.usage ?? null, taskId)
-        } catch (error: unknown) {
-          const detail = error instanceof Error ? error.message : String(error)
-          runtime.fileLogger.warn('stream', `task ${taskId} onCompleted hook failed`, { error: detail })
-        }
+      // 完成时按模型 usage 回填 token 计量（没有 usage 时不产生空行）。
+      const usageRow = recordUsageTokens(runtime.quotaMeter, input.clientId, capabilityId, outcome.usage)
+      if (usageRow !== null) {
+        runtime.fileLogger.info('stream', `task ${taskId} token usage recorded`, {
+          clientId: input.clientId,
+          capabilityId,
+          tokens: usageRow.tokens,
+        })
       }
       if (!clientGone) {
         sseData(res, { event: 'done', task_id: taskId, usage: outcome.usage ?? null, attachments: artifacts })

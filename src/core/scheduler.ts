@@ -19,6 +19,7 @@ import { CALLBACK_TEST_TOKEN_HEADER, isCallbackTestReceiver } from '../shared/ca
 import { CwdMismatchError, SessionBusyError } from '../shared/errors.ts'
 import { externalSessionId } from '../shared/session-id.ts'
 import { nowIso } from './db.ts'
+import { recordUsageTokens } from '../biz/quota.ts'
 import type { BridgeRuntime } from '../shared/runtime.ts'
 import type { RunOutcome, TaskRow } from '../shared/types.ts'
 
@@ -230,6 +231,14 @@ export class CallbackScheduler {
       db.completeTask(row.id, { result: outcome.result, usage: outcome.usage, isCallback: true, now })
       db.addLog(row.id, 'completed', '任务完成', { usage: outcome.usage ?? undefined }, now)
       fileLogger.info('scheduler', `callback task ${row.id} completed`, { usage: outcome.usage ?? undefined })
+      // 完成时按模型 usage 回填 token 计量（回调任务不归属能力，能力维度记 0）。
+      const usageRow = recordUsageTokens(this.runtime.quotaMeter, row.client_id, 0, outcome.usage)
+      if (usageRow !== null) {
+        fileLogger.info('scheduler', `callback task ${row.id} token usage recorded`, {
+          clientId: row.client_id,
+          tokens: usageRow.tokens,
+        })
+      }
     } else if (outcome.kind === 'failed') {
       db.failTask(row.id, outcome.message, now)
       db.addLog(row.id, 'failed', outcome.message, { reason: outcome.reason }, now)

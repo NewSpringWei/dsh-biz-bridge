@@ -577,13 +577,35 @@ export async function handleAdminDispatch(
 
   if (pathname === '/bizbridge/api/v1/admin/quota') {
     const clientId = optStr(body, 'clientId')
-    const day = optStr(body, 'day')
     if (body.action === 'snapshot') {
       writeJson(res, 200, {
-        usage: runtime.quotaMeter.snapshot(str(body, 'clientId'), int(body, 'capabilityId'), day),
+        usage: runtime.quotaMeter.snapshot(str(body, 'clientId'), int(body, 'capabilityId'), optStr(body, 'day')),
       })
       return
     }
+    // 管理台用量页：按客户端 + UTC 日聚合（默认近 10 天，不传 from/to 即全量）。
+    if (body.action === 'summary') {
+      writeJson(res, 200, {
+        items: runtime.quotaMeter.summary({
+          clientId,
+          from: optStr(body, 'from'),
+          to: optStr(body, 'to'),
+        }),
+      })
+      return
+    }
+    // 每日展开：该 client 指定 UTC 日内每次请求的计量明细（来自 tasks）。
+    if (body.action === 'requests') {
+      writeJson(res, 200, {
+        items: runtime.quotaMeter.requests({
+          clientId,
+          day: str(body, 'day'),
+          limit: optInt(body, 'limit'),
+        }),
+      })
+      return
+    }
+    const day = optStr(body, 'day')
     writeJson(res, 200, { items: runtime.quotaMeter.list({ clientId, day, limit: optInt(body, 'limit') }) })
     return
   }

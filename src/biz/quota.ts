@@ -71,6 +71,63 @@ function mapRow(row: Record<string, unknown>): UsageRow {
   }
 }
 
+/** 按客户端 + UTC 日聚合的行（管理台用量页：合并能力维度，不再按能力分组）。 */
+export interface UsageSummaryRow {
+  client_id: string
+  day: string
+  calls: number
+  tokens: number
+  input_tokens: number
+  output_tokens: number
+  cache_read_tokens: number
+  cache_write_tokens: number
+}
+
+function mapSummaryRow(row: Record<string, unknown>): UsageSummaryRow {
+  return {
+    client_id: String(row.client_id),
+    day: String(row.day),
+    calls: Number(row.calls),
+    tokens: Number(row.tokens),
+    input_tokens: Number(row.input_tokens),
+    output_tokens: Number(row.output_tokens),
+    cache_read_tokens: Number(row.cache_read_tokens),
+    cache_write_tokens: Number(row.cache_write_tokens),
+  }
+}
+
+/** 某日的一次请求（来自 tasks 表；只暴露计量字段，不带 prompt/结果全文）。 */
+export interface UsageRequestRow {
+  id: string
+  client_id: string
+  type: string
+  status: string
+  usage: Record<string, unknown> | null
+  created_at: string
+  completed_at: string | null
+}
+
+/** 解析 tasks.usage JSON 列；NULL / 非法 JSON 按 null。 */
+function parseUsageJson(raw: unknown): Record<string, unknown> | null {
+  if (typeof raw !== 'string' || raw === '') return null
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? parsed as Record<string, unknown>
+      : null
+  } catch {
+    return null
+  }
+}
+
+/** 校验 UTC 日（`YYYY-MM-DD`），返回原值。 */
+function assertDay(value: string, name: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    throw new InvalidRequestError(`${name} must be a UTC day (YYYY-MM-DD)`)
+  }
+  return value
+}
+
 /**
  * 从 DSH usage 提取计量增量；没有 token 信息时返回 null（只记 calls 的调用方自己处理）。
  * 兼容 camelCase 与 snake_case 两种键名，非法值按缺失处理。
@@ -120,8 +177,9 @@ export class QuotaMeter {
   /** 累加一次用量，返回累加后的当日行。 */
   record(clientId: string, capabilityId: number, delta: UsageDelta, at?: Date): UsageRow {
     if (clientId.trim() === '') throw new InvalidRequestError('clientId must be non-empty')
-    if (!Number.isSafeInteger(capabilityId) || capabilityId < 1) {
-      throw new InvalidRequestError('capabilityId must be a positive safe integer')
+    // 0 = 平台 API（一代 RSA 流式/回调，不归属任何能力）；能力调用用真实能力 ID。
+    if (!Number.isSafeInteger(capabilityId) || capabilityId < 0) {
+      throw new InvalidRequestError('capabilityId must be a non-negative safe integer')
     }
     const calls = assertCounter(delta.calls, 'calls')
     const inputTokens = assertCounter(delta.inputTokens, 'inputTokens')
@@ -186,5 +244,70 @@ export class QuotaMeter {
       .prepare(`SELECT * FROM biz_usage_daily${where} ORDER BY day DESC, client_id, capability_id LIMIT ?`)
       .all(...params, limit) as unknown as Array<Record<string, unknown>>
     return rows.map(mapRow)
+  }
+
+  /**
+   * 按客户端 + UTC 日聚合（忽略能力维度）；`from` / `to` 为 UTC 日（含端点）。
+   * 管理台用量页默认只取近 10 天，也可不传区间做全量查询。
+   */
+  summary(filter: { clientId?: string; from?: string; to?: string } = {}): UsageSummaryRow[] {
+    const conditions: string[] = []
+    const params: string[] = []
+    if (filter.clientId !== undefined) {
+      conditions.push('client_id = ?')
+      params.push(filter.clientId)
+    }
+    if (filter.from !== undefined) {
+      conditions.push('day >= ?')
+      params.push(assertDay(filter.from, 'from'))
+    }
+    if (filter.to !== undefined) {
+      conditions.push('day <= ?')
+      params.push(assertDay(filter.to, 'to'))
+    }
+    const where = conditions.length === 0 ? '' : ` WHERE ${conditions.join(' AND ')}`
+    const rows = this.db
+      .prepare(
+        `SELECT client_id, day,
+                SUM(calls) AS calls, SUM(tokens) AS tokens,
+                SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens,
+                SUM(cache_read_tokens) AS cache_read_tokens, SUM(cache_write_tokens) AS cache_write_tokens
+           FROM biz_usage_daily${where}
+          GROUP BY client_id, day
+          ORDER BY day DESC, client_id`,
+      )
+      .all(...params) as unknown as Array<Record<string, unknown>>
+    return rows.map(mapSummaryRow)
+  }
+
+  /** 某 UTC 日内的请求明细（tasks 表，client 可选过滤）；用于用量页每日展开。 */
+  requests(filter: { clientId?: string; day: string; limit?: number }): UsageRequestRow[] {
+    const day = assertDay(filter.day, 'day')
+    const limit = filter.limit ?? 200
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000) {
+      throw new InvalidRequestError('limit must be an integer in 1..1000')
+    }
+    const conditions = ['substr(created_at, 1, 10) = ?']
+    const params: Array<string | number> = [day]
+    if (filter.clientId !== undefined) {
+      conditions.push('client_id = ?')
+      params.push(filter.clientId)
+    }
+    const rows = this.db
+      .prepare(
+        `SELECT id, client_id, type, status, usage, created_at, completed_at
+           FROM tasks WHERE ${conditions.join(' AND ')}
+          ORDER BY created_at DESC LIMIT ?`,
+      )
+      .all(...params, limit) as unknown as Array<Record<string, unknown>>
+    return rows.map((row) => ({
+      id: String(row.id),
+      client_id: String(row.client_id),
+      type: String(row.type),
+      status: String(row.status),
+      usage: parseUsageJson(row.usage),
+      created_at: String(row.created_at),
+      completed_at: row.completed_at === null || row.completed_at === undefined ? null : String(row.completed_at),
+    }))
   }
 }

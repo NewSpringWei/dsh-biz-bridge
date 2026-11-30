@@ -28,7 +28,6 @@ import {
   safeAttachmentFileName,
 } from '../core/attachments.ts'
 import { assertFingerprintFormat, assertFingerprintMatches } from '../biz/fingerprint.ts'
-import { recordUsageTokens } from '../biz/quota.ts'
 import { handleStreamSubmit } from './stream.ts'
 import { parseJsonBody, readBody, writeJson } from './http-util.ts'
 
@@ -524,8 +523,8 @@ export async function handleCapabilityChat(
   }
   const composedPrompt = sections.filter((part) => part !== '').join('\n\n')
 
-  // 5. 直调 stream（方案 A）：会话命名隔离，任务照常进 tasks。
-  runtime.quotaMeter.record(clientId, capability.id, { calls: 1 })
+  // 5. 直调 stream（方案 A）：会话命名隔离，任务照常进 tasks；
+  //    调用次数与 token 由 stream 层统一计量（capabilityId 区分能力调用与平台 API）。
   runtime.fileLogger.info('capability', `bff → stream: ${clientId}/${target.slug} biz=${request.bizId}`, {
     sessionId: request.sessionId,
     fingerprint: request.sdkFingerprint,
@@ -535,20 +534,7 @@ export async function handleCapabilityChat(
     { clientId, scope: ['stream'] },
     buildBffStreamBody(target, clientId, request, composedPrompt, lockedModel),
     res,
-    {
-      onCompleted: (usage, taskId) => {
-        const row = recordUsageTokens(runtime.quotaMeter, clientId, capability.id, usage)
-        if (row !== null) {
-          runtime.fileLogger.info('capability', `task ${taskId} token usage recorded`, {
-            clientId,
-            capabilityId: capability.id,
-            tokens: row.tokens,
-            inputTokens: row.input_tokens,
-            outputTokens: row.output_tokens,
-          })
-        }
-      },
-    },
+    { capabilityId: capability.id },
   )
 }
 

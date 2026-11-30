@@ -52,7 +52,7 @@ test('record：非法增量/参数 → InvalidRequestError', () => {
     assert.throws(() => quota.record('acme', capabilityId, { calls: -1 }), InvalidRequestError)
     assert.throws(() => quota.record('acme', capabilityId, { tokens: 1.5 }), InvalidRequestError)
     assert.throws(() => quota.record('', capabilityId, { calls: 1 }), InvalidRequestError)
-    assert.throws(() => quota.record('acme', 0, { calls: 1 }), InvalidRequestError)
+    assert.throws(() => quota.record('acme', -1, { calls: 1 }), InvalidRequestError)
   } finally {
     db.close()
   }
@@ -159,6 +159,66 @@ test('recordUsageTokens：有 token 才写行，没有时不产生空行', () =>
     assert.equal(row.input_tokens, 3)
     assert.equal(row.output_tokens, 4)
     assert.equal(row.calls, 0)
+  } finally {
+    db.close()
+  }
+})
+
+test('record：capabilityId 0 表示平台 API 用量（一代 RSA 流式/回调）', () => {
+  const { db, quota } = open()
+  try {
+    const row = quota.record('acme', 0, { calls: 1 }, new Date('2026-11-25T00:00:00Z'))
+    assert.equal(row.capability_id, 0)
+    assert.equal(row.calls, 1)
+  } finally {
+    db.close()
+  }
+})
+
+test('summary：按客户端 + UTC 日聚合（忽略能力维度）并按日倒序', () => {
+  const { db, quota, capabilityId } = open()
+  try {
+    quota.record('acme', capabilityId, { calls: 1, tokens: 10 }, new Date('2026-11-24T00:00:00Z'))
+    quota.record('acme', capabilityId, { calls: 1, tokens: 5 }, new Date('2026-11-25T00:00:00Z'))
+    quota.record('acme', 0, { calls: 2, tokens: 7 }, new Date('2026-11-25T00:00:00Z'))
+    quota.record('other', 0, { calls: 3 }, new Date('2026-11-24T00:00:00Z'))
+    const all = quota.summary()
+    assert.equal(all.length, 3)
+    assert.equal(all[0].client_id, 'acme')
+    assert.equal(all[0].day, '2026-11-25')
+    assert.equal(all[0].calls, 3)
+    assert.equal(all[0].tokens, 12)
+    // 区间含端点
+    const window = quota.summary({ from: '2026-11-25', to: '2026-11-25' })
+    assert.deepEqual(window.map((row) => row.client_id), ['acme'])
+    assert.equal(quota.summary({ clientId: 'other' }).length, 1)
+    assert.throws(() => quota.summary({ from: '2026/11/25' }), InvalidRequestError)
+    assert.throws(() => quota.summary({ to: '2026-11-99x' }), InvalidRequestError)
+  } finally {
+    db.close()
+  }
+})
+
+test('requests：按 client + UTC 日返回请求明细（来自 tasks，只带计量字段）', () => {
+  const { db, quota } = open()
+  try {
+    const now = '2026-11-25T03:00:00.000Z'
+    db.createTask({ id: 't1', clientId: 'acme', bizId: 'b1', replaySeq: 0, sessionId: 's1', prompt: 'hi', type: 'stream', params: {}, priority: 0, scheduledAt: now, now })
+    db.createTask({ id: 't2', clientId: 'acme', bizId: 'b2', replaySeq: 0, sessionId: 's2', prompt: 'hi', type: 'callback', params: {}, callbackUrl: 'http://example.com/cb', priority: 0, scheduledAt: now, now })
+    db.createTask({ id: 't3', clientId: 'other', bizId: 'b3', replaySeq: 0, sessionId: 's3', prompt: 'hi', type: 'stream', params: {}, priority: 0, scheduledAt: now, now })
+    db.markProcessing('t1', now)
+    db.completeTask('t1', { result: 'ok', usage: { totalTokens: 42, inputTokens: 12, outputTokens: 30 }, isCallback: false, now })
+    const rows = quota.requests({ clientId: 'acme', day: '2026-11-25' })
+    assert.equal(rows.length, 2)
+    const completed = rows.find((row) => row.id === 't1')
+    assert.ok(completed !== undefined)
+    assert.deepEqual(completed.usage, { totalTokens: 42, inputTokens: 12, outputTokens: 30 })
+    assert.equal(completed.completed_at, now)
+    assert.equal(completed.type, 'stream')
+    assert.equal(rows.find((row) => row.id === 't3'), undefined)
+    assert.equal(quota.requests({ day: '2026-11-25' }).length, 3)
+    assert.throws(() => quota.requests({ clientId: 'acme', day: 'bad' }), InvalidRequestError)
+    assert.equal(quota.requests({ clientId: 'nobody', day: '2026-11-25' }).length, 0)
   } finally {
     db.close()
   }

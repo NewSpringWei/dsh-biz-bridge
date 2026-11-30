@@ -9,7 +9,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { BridgeDb } from '../src/core/db.ts'
 import { CapabilityStore } from '../src/biz/capability-store.ts'
-import { QuotaMeter, usageDay } from '../src/biz/quota.ts'
+import { QuotaMeter, recordUsageTokens, usageDay, usageDeltaFromUsage } from '../src/biz/quota.ts'
 import { InvalidRequestError } from '../src/shared/errors.ts'
 
 function open(): { db: BridgeDb; quota: QuotaMeter; capabilityId: number } {
@@ -97,4 +97,69 @@ test('list：按 client / day 过滤并倒序', () => {
 test('usageDay：UTC 口径与 toISOString 前 10 位一致', () => {
   assert.equal(usageDay(new Date('2026-11-25T23:59:59Z')), '2026-11-25')
   assert.equal(usageDay(new Date('2026-11-25T16:00:00Z')), '2026-11-25')
+})
+
+test('record：input/output/cacheRead/cacheWrite 分列累加，tokens 缺省按四项和推导', () => {
+  const { db, quota, capabilityId } = open()
+  try {
+    const day = new Date('2026-11-25T00:00:00Z')
+    let row = quota.record('acme', capabilityId, {
+      calls: 1,
+      inputTokens: 10,
+      outputTokens: 20,
+      cacheReadTokens: 30,
+      cacheWriteTokens: 5,
+    }, day)
+    assert.equal(row.tokens, 65)
+    assert.equal(row.input_tokens, 10)
+    assert.equal(row.output_tokens, 20)
+    assert.equal(row.cache_read_tokens, 30)
+    assert.equal(row.cache_write_tokens, 5)
+
+    // 显式 tokens 时以它为准，细分列仍然各自累加。
+    row = quota.record('acme', capabilityId, { tokens: 100, inputTokens: 1, outputTokens: 2 }, day)
+    assert.equal(row.calls, 1)
+    assert.equal(row.tokens, 165)
+    assert.equal(row.input_tokens, 11)
+    assert.equal(row.output_tokens, 22)
+    assert.equal(row.cache_read_tokens, 30)
+    assert.equal(row.cache_write_tokens, 5)
+  } finally {
+    db.close()
+  }
+})
+
+test('usageDeltaFromUsage：totalTokens 优先、兼容 snake_case、全 0 返回 null', () => {
+  assert.deepEqual(
+    usageDeltaFromUsage({ inputTokens: 1, outputTokens: 2, cacheReadTokens: 3, cacheWriteTokens: 4, totalTokens: 100 }),
+    { tokens: 100, inputTokens: 1, outputTokens: 2, cacheReadTokens: 3, cacheWriteTokens: 4 },
+  )
+  assert.deepEqual(
+    usageDeltaFromUsage({ input_tokens: 5, output_tokens: 6 }),
+    { tokens: 11, inputTokens: 5, outputTokens: 6, cacheReadTokens: 0, cacheWriteTokens: 0 },
+  )
+  assert.equal(usageDeltaFromUsage({ inputTokens: 0 }), null)
+  assert.equal(usageDeltaFromUsage(null), null)
+  assert.equal(usageDeltaFromUsage(undefined), null)
+  // 非法值（负数 / 小数 / 非数字）按缺失处理。
+  assert.deepEqual(
+    usageDeltaFromUsage({ inputTokens: -1, outputTokens: 1.5, cacheReadTokens: 7 }),
+    { tokens: 7, inputTokens: 0, outputTokens: 0, cacheReadTokens: 7, cacheWriteTokens: 0 },
+  )
+})
+
+test('recordUsageTokens：有 token 才写行，没有时不产生空行', () => {
+  const { db, quota, capabilityId } = open()
+  try {
+    assert.equal(recordUsageTokens(quota, 'acme', capabilityId, { totalTokens: 0 }), null)
+    assert.equal(quota.list().length, 0)
+    const row = recordUsageTokens(quota, 'acme', capabilityId, { inputTokens: 3, outputTokens: 4 })
+    assert.ok(row !== null)
+    assert.equal(row.tokens, 7)
+    assert.equal(row.input_tokens, 3)
+    assert.equal(row.output_tokens, 4)
+    assert.equal(row.calls, 0)
+  } finally {
+    db.close()
+  }
 })

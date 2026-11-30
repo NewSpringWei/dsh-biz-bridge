@@ -28,6 +28,7 @@ import {
   safeAttachmentFileName,
 } from '../core/attachments.ts'
 import { assertFingerprintFormat, assertFingerprintMatches } from '../biz/fingerprint.ts'
+import { recordUsageTokens } from '../biz/quota.ts'
 import { handleStreamSubmit } from './stream.ts'
 import { parseJsonBody, readBody, writeJson } from './http-util.ts'
 
@@ -534,6 +535,20 @@ export async function handleCapabilityChat(
     { clientId, scope: ['stream'] },
     buildBffStreamBody(target, clientId, request, composedPrompt, lockedModel),
     res,
+    {
+      onCompleted: (usage, taskId) => {
+        const row = recordUsageTokens(runtime.quotaMeter, clientId, capability.id, usage)
+        if (row !== null) {
+          runtime.fileLogger.info('capability', `task ${taskId} token usage recorded`, {
+            clientId,
+            capabilityId: capability.id,
+            tokens: row.tokens,
+            inputTokens: row.input_tokens,
+            outputTokens: row.output_tokens,
+          })
+        }
+      },
+    },
   )
 }
 

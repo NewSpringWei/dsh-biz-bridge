@@ -21,6 +21,7 @@ import { collectModelCatalog } from '../core/models-config.ts'
 import { buildBffStreamBody, clientModelLock, requirePublishedArtifact } from './capability-route.ts'
 import { writeJson } from './http-util.ts'
 import { handleStreamSubmit } from './stream.ts'
+import { recordUsageTokens } from '../biz/quota.ts'
 import { enqueueCallback } from './callback-submit.ts'
 import { callbackTestStore } from './callback-test-server.ts'
 
@@ -185,6 +186,18 @@ export async function handleIntegrationCapabilityChat(
     { clientId, scope: ['stream'] },
     buildBffStreamBody({ slug, action: 'chat' }, clientId, { sessionId, bizId, text, attachments }, composedPrompt, clientModelLock(client)),
     res,
+    {
+      onCompleted: (usage, taskId) => {
+        const row = recordUsageTokens(runtime.quotaMeter, clientId, capability.id, usage)
+        if (row !== null) {
+          runtime.fileLogger.info('capability', `integration task ${taskId} token usage recorded`, {
+            clientId,
+            capabilityId: capability.id,
+            tokens: row.tokens,
+          })
+        }
+      },
+    },
   )
 }
 

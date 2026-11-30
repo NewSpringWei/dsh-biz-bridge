@@ -69,6 +69,11 @@ test('新库：建出全部 biz_* 表并把 user_version 写成 BIZ_SCHEMA_VERSI
     const names = readNames(path, "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
     for (const table of BIZ_TABLES) assert.ok(names.includes(table), `缺少表 ${table}`)
     assert.equal(readUserVersion(path), BIZ_SCHEMA_VERSION)
+    // v6：用量表带四个 token 细分列（tokens 仍是总量）。
+    const usageColumns = readNames(path, 'PRAGMA table_info(biz_usage_daily)')
+    for (const column of ['calls', 'tokens', 'input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_write_tokens']) {
+      assert.ok(usageColumns.includes(column), `biz_usage_daily 缺少列 ${column}`)
+    }
   })
 })
 

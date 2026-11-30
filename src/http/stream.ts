@@ -48,6 +48,12 @@ function finalizePreExecutionFailure(
   }
 }
 
+/** handleStreamSubmit 的可选收尾钩子（能力调用用量计量等；抛错只记日志、不阻断收尾）。 */
+export interface StreamSubmitOptions {
+  /** 任务正常完成时回调，参数为最后一次 assistant/message 的 usage 与任务 ID。 */
+  onCompleted?: (usage: Record<string, unknown> | null, taskId: string) => void
+}
+
 /**
  * 流式响应主处理器（已验签 + body 解析完成）。
  * 成功 → SSE；SSE 前置失败 → 统一 JSON 错误（携带 task_id）。
@@ -57,6 +63,7 @@ export async function handleStreamSubmit(
   caller: Caller,
   body: Record<string, unknown>,
   res: ServerResponse,
+  options: StreamSubmitOptions = {},
 ): Promise<void> {
   // 1. 校验 + 会话串行占位（§5.8）
   //    占位必须是**同步 check-and-set**：此前是"先预检、后在 runTurn 里标记 active"，
@@ -78,7 +85,7 @@ export async function handleStreamSubmit(
     return
   }
   try {
-    await runStreamTask(runtime, input, sid, res)
+    await runStreamTask(runtime, input, sid, res, options)
   } finally {
     runtime.hub.release(sid)
   }
@@ -90,6 +97,7 @@ async function runStreamTask(
   input: ValidatedSubmit,
   sid: string,
   res: ServerResponse,
+  options: StreamSubmitOptions,
 ): Promise<void> {
   const { db } = runtime
   // 2. 入库 received + 日志
@@ -247,6 +255,14 @@ async function runStreamTask(
       db.completeTask(taskId, { result: outcome.result, usage: outcome.usage, isCallback: false, now: endTime })
       db.addLog(taskId, 'completed', '任务完成', { usage: outcome.usage ?? undefined }, endTime)
       runtime.fileLogger.info('stream', `task ${taskId} completed`, { usage: outcome.usage ?? undefined })
+      if (options.onCompleted !== undefined) {
+        try {
+          options.onCompleted(outcome.usage ?? null, taskId)
+        } catch (error: unknown) {
+          const detail = error instanceof Error ? error.message : String(error)
+          runtime.fileLogger.warn('stream', `task ${taskId} onCompleted hook failed`, { error: detail })
+        }
+      }
       if (!clientGone) {
         sseData(res, { event: 'done', task_id: taskId, usage: outcome.usage ?? null, attachments: artifacts })
       }

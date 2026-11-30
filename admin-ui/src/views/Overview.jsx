@@ -17,7 +17,8 @@ export default function Overview() {
     clients: 0,
     capabilities: 0,
     audit: [],
-    usage: 0,
+    usageCalls: 0,
+    usageTokens: 0,
   })
 
   useEffect(() => {
@@ -36,7 +37,8 @@ export default function Overview() {
         clients: Array.isArray(clients?.items) ? clients.items.length : 0,
         capabilities: typeof capabilities?.total === 'number' ? capabilities.total : 0,
         audit: Array.isArray(audit?.items) ? audit.items : [],
-        usage: usageRows.reduce((sum, row) => sum + (Number(row.calls) || 0), 0),
+        usageCalls: usageRows.reduce((sum, row) => sum + (Number(row.calls) || 0), 0),
+        usageTokens: usageRows.reduce((sum, row) => sum + (Number(row.tokens) || 0), 0),
       })
     }
     run().catch(() => {
@@ -54,15 +56,16 @@ export default function Overview() {
           {[
             { title: '客户端', value: state.clients },
             { title: '能力', value: state.capabilities },
-            { title: '累计调用', value: state.usage },
+            { title: '累计调用', value: state.usageCalls },
+            { title: '累计 tokens', value: state.usageTokens },
             { title: '最近审计', value: state.audit.length, suffix: '条' },
-          ].map((item, index) => (
+          ].map((item, index, items) => (
             <Col
-              span={6}
+              flex={1}
               key={item.title}
               style={{
                 padding: '0 24px',
-                borderRight: index < 3 ? '1px solid rgba(0, 0, 0, 0.06)' : undefined,
+                borderRight: index < items.length - 1 ? '1px solid rgba(0, 0, 0, 0.06)' : undefined,
               }}
             >
               <Statistic title={item.title} value={item.value} suffix={item.suffix} loading={state.loading} />

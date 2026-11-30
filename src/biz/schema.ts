@@ -13,7 +13,7 @@
 import { BizError } from '../shared/errors.ts'
 
 /** 当前 biz 层 schema 版本。新增一组表/列时 +1，并补一条 `BIZ_MIGRATIONS`。 */
-export const BIZ_SCHEMA_VERSION = 5
+export const BIZ_SCHEMA_VERSION = 6
 
 /**
  * 迁移只需要的最小连接面（`BridgeDb` 内部的 `DbConnection` 结构兼容）：
@@ -211,6 +211,13 @@ ALTER TABLE biz_capability ADD COLUMN active_prompt_version TEXT;
 -- v5：能力版本与提示词模板增加更新时间（查看弹窗展示创建/更新时间；旧行回退 created_at）。
 ALTER TABLE biz_prompt ADD COLUMN updated_at TEXT NOT NULL DEFAULT '';
 ALTER TABLE biz_capability_version ADD COLUMN updated_at TEXT NOT NULL DEFAULT '';
+`,
+  6: `
+-- v6：用量细分 token 消耗（输入/输出/缓存读/缓存写）；tokens 继续存总量。
+ALTER TABLE biz_usage_daily ADD COLUMN input_tokens INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE biz_usage_daily ADD COLUMN output_tokens INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE biz_usage_daily ADD COLUMN cache_read_tokens INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE biz_usage_daily ADD COLUMN cache_write_tokens INTEGER NOT NULL DEFAULT 0;
 `,
 }
 

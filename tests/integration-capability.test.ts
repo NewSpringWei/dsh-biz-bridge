@@ -85,7 +85,19 @@ function makeHarness(): Harness {
     capabilityGrantStore,
     artifactStore,
     promptTemplate,
-    quotaMeter: { record: () => {} },
+    quotaMeter: {
+      record: () => ({
+        client_id: 'acme',
+        capability_id: 0,
+        day: '2026-01-01',
+        calls: 0,
+        tokens: 0,
+        input_tokens: 0,
+        output_tokens: 0,
+        cache_read_tokens: 0,
+        cache_write_tokens: 0,
+      }),
+    },
     fileLogger: { info: () => {}, warn: () => {}, error: () => {} },
   } as unknown as BridgeRuntime
   const capability = capabilityStore.create({ slug: 'hello', name: '填表助手' })

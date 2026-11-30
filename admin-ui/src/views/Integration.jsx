@@ -125,14 +125,17 @@ export default function Integration() {
         if (list.length > 0) setClientId((prev) => prev ?? list[0].client_id)
       })
       .catch((error) => message.error(error.message))
-    api('/capabilities', { action: 'list', page: 1, pageSize: 200 })
+    // 服务端 pageSize 上限 100；超限会 400，导致能力下拉为空。
+    api('/capabilities', { action: 'list', page: 1, pageSize: 100 })
       .then((result) => {
         if (!alive) return
         const list = Array.isArray(result.items) ? result.items : []
         setCapabilities(list)
         if (list.length > 0) setCapabilitySlug((prev) => prev ?? list[0].slug)
       })
-      .catch(() => {})
+      .catch((error) => {
+        if (alive) message.error('能力列表加载失败：' + error.message)
+      })
     return () => {
       alive = false
     }

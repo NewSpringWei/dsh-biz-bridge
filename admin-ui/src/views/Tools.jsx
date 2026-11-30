@@ -3,7 +3,7 @@
  *
  * - RSA-2048 密钥对生成（公钥给客户端登记，私钥自行保管，管理台永不接收私钥）
  * - 模型配置同步（与 /api/v1/sync 同一实现）
- * - 时间转换（epoch 秒 ↔ ISO）
+ * - 时间转换（epoch 秒 ↔ UTC / 本地时区）
  * - 接入说明（签名头、签名串、错误体、路由表）
  */
 
@@ -11,6 +11,7 @@ import { useEffect, useState } from 'react'
 import { Alert, Button, Card, Input, Space, Table, Tabs, Tag, Typography, App as AntApp, Form } from 'antd'
 import { KeyOutlined, SyncOutlined } from '@ant-design/icons'
 import { api } from '../api.js'
+import { formatTime } from '../format'
 import { Section } from '../section'
 
 const { Text, Paragraph } = Typography
@@ -103,13 +104,19 @@ export default function Tools() {
     const values = await convertForm.validateFields()
     const raw = String(values.value ?? '').trim()
     if (raw === '') return
-    if (/^\d+(\.\d+)?$/.test(raw)) {
-      const ms = Number(raw) * 1000
-      setConverted(new Date(ms).toISOString())
-    } else {
-      const parsed = new Date(raw)
-      setConverted(Number.isNaN(parsed.getTime()) ? '无法解析' : String(Math.floor(parsed.getTime() / 1000)))
+    const isEpoch = /^\d+(\.\d+)?$/.test(raw)
+    const parsed = isEpoch ? new Date(Number(raw) * 1000) : new Date(raw)
+    if (Number.isNaN(parsed.getTime())) {
+      setConverted('无法解析')
+      return
     }
+    setConverted(
+      [
+        `epoch 秒：${Math.floor(parsed.getTime() / 1000)}`,
+        `UTC：${parsed.toISOString()}`,
+        `本地：${formatTime(parsed.toISOString())}`,
+      ].join('\n'),
+    )
   }
 
   const tabs = [
@@ -179,8 +186,10 @@ export default function Tools() {
             </Form.Item>
             <Button onClick={convertTime}>转换</Button>
           </Form>
-          <Text type="secondary">输入纯数字按 epoch 秒解析；否则按日期字符串解析并给出 epoch 秒。</Text>
-          {converted !== '' && <Input readOnly value={converted} className="biz-mono" />}
+          <Text type="secondary">
+            输入纯数字按 epoch 秒解析，否则按日期字符串解析；结果同时给出 epoch 秒、UTC 与本地时区表示。
+          </Text>
+          {converted !== '' && <Input.TextArea readOnly autoSize value={converted} className="biz-mono" />}
         </Space>
       ),
     },

@@ -134,6 +134,8 @@ export function describeApiSurface(): ApiDocGroup[] {
         { method: 'POST', path: `${ADMIN_PREFIX}/integration/callback-trace`, auth: 'cookie', note: '接入测试：回调追踪' },
         { method: 'POST', path: `${ADMIN_PREFIX}/integration/models`, auth: 'cookie', note: '接入测试：模型目录' },
         { method: 'POST', path: `${ADMIN_PREFIX}/integration/sync`, auth: 'cookie', note: '接入测试：模型配置同步' },
+        { method: 'POST', path: `${ADMIN_PREFIX}/integration/capability/sdk`, auth: 'cookie', note: '能力接口测试：读取生效制品与指纹' },
+        { method: 'POST', path: `${ADMIN_PREFIX}/integration/capability/chat`, auth: 'cookie', note: '能力接口测试：代调用能力对话（SSE，跳过指纹与 authorize）' },
         { method: 'GET', path: '/bizbridge/admin/', auth: 'cookie', note: '管理台页面（SPA，非 API）' },
       ],
       notes: [

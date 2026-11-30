@@ -58,7 +58,7 @@ import {
 } from './admin-api.ts'
 import { cancelTask } from './task-actions.ts'
 import { enqueueCallback } from './callback-submit.ts'
-import { INTEGRATION_STREAM_PATH, handleIntegrationStream } from './integration.ts'
+import { INTEGRATION_CAPABILITY_CHAT_PATH, INTEGRATION_STREAM_PATH, handleIntegrationCapabilityChat, handleIntegrationStream } from './integration.ts'
 import { handleCallbackTestReceive, handleCallbackTestStatus } from './callback-test-server.ts'
 import {
   handleCapabilityChat,
@@ -291,6 +291,9 @@ export function createBridgeHandler(runtime: BridgeRuntime) {
         } else if (pathname === INTEGRATION_STREAM_PATH) {
           // 接入测试的流式试跑：与业务 SSE 同一条链路，直接持有响应
           await handleIntegrationStream(runtime, parseJsonBody(await readBody(req)), res)
+        } else if (pathname === INTEGRATION_CAPABILITY_CHAT_PATH) {
+          // 能力接口测试：代调用能力对话，同样直接持有 SSE 响应
+          await handleIntegrationCapabilityChat(runtime, parseJsonBody(await readBody(req)), res)
         } else {
           await handleAdminJson(runtime, adminSessionCaller, req, pathname, res)
         }

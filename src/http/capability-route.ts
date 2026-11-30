@@ -75,7 +75,7 @@ function currentCapabilityVersion(runtime: BridgeRuntime, capability: { id: numb
  * 其次按能力当前版本指针（artifact_version），老数据回退到制品表的 published 标记；
  * 能力不存在 / 停用 / 未发布一律 fail closed。
  */
-function requirePublishedArtifact(runtime: BridgeRuntime, target: CapabilityTarget) {
+export function requirePublishedArtifact(runtime: BridgeRuntime, target: CapabilityTarget) {
   const capability = runtime.capabilityStore.bySlug(target.slug)
   if (capability === null || !capability.enabled) {
     throw new CapabilityNotFoundError(

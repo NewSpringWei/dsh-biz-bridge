@@ -60,7 +60,7 @@ const PAGES = {
   },
   integration: {
     title: '接入测试',
-    hint: '以选定客户端身份在进程内代调用，浏览器不留私钥',
+    hint: '流式/回调代调用与能力接口测试：以选定客户端身份在进程内代调用，浏览器不留私钥',
     element: <Integration />,
   },
   apidocs: {
@@ -166,8 +166,12 @@ export default function App() {
   const page = PAGES[activeKey] ?? PAGES.overview
 
   return (
-    <Layout style={{ minHeight: '100%' }}>
-      <Sider width={200} theme="light" style={{ borderInlineEnd: '1px solid rgba(0, 0, 0, 0.06)' }}>
+    <Layout style={{ height: '100vh', overflow: 'hidden' }}>
+      <Sider
+        width={200}
+        theme="light"
+        style={{ height: '100vh', overflowY: 'auto', borderInlineEnd: '1px solid rgba(0, 0, 0, 0.06)' }}
+      >
         <div style={{ padding: '16px 16px 8px' }}>
           <Title level={5} style={{ margin: 0 }}>
             业务桥接 · 管理台
@@ -190,7 +194,7 @@ export default function App() {
         />
       </Sider>
 
-      <Layout>
+      <Layout style={{ minWidth: 0, overflow: 'hidden' }}>
         <Header
           style={{
             background: '#ffffff',
@@ -199,6 +203,7 @@ export default function App() {
             alignItems: 'center',
             justifyContent: 'space-between',
             paddingInline: 24,
+            flex: '0 0 auto',
           }}
         >
           <Text strong style={{ fontSize: 15 }}>
@@ -213,7 +218,7 @@ export default function App() {
             </Button>
           </Space>
         </Header>
-        <Content style={{ padding: 24 }}>{page.element}</Content>
+        <Content style={{ padding: 24, overflowY: 'auto', minHeight: 0 }}>{page.element}</Content>
       </Layout>
     </Layout>
   )

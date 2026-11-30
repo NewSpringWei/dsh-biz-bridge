@@ -12,7 +12,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createPublicKey } from 'node:crypto'
 import { ArtifactNotFoundError, ForbiddenError, InvalidRequestError } from '../shared/errors.ts'
 import { parseJsonBody, readBody, writeJson } from './http-util.ts'
-import { INTEGRATION_PREFIX, INTEGRATION_STREAM_PATH, handleIntegrationDispatch } from './integration.ts'
+import { INTEGRATION_CAPABILITY_CHAT_PATH, INTEGRATION_PREFIX, INTEGRATION_STREAM_PATH, handleIntegrationDispatch } from './integration.ts'
 import { describeApiSurface } from './api-docs.ts'
 import { ADMIN_COOKIE_NAME } from '../biz/admin-auth.ts'
 import { CAPABILITY_SLUG_RE } from '../biz/capability-store.ts'
@@ -227,7 +227,11 @@ export async function handleAdminDispatch(
   const actor = caller.clientId
 
   // 接入测试：流式试跑由入口单独处理（SSE），其余在此分发
-  if (pathname.startsWith(INTEGRATION_PREFIX) && pathname !== INTEGRATION_STREAM_PATH) {
+  if (
+    pathname.startsWith(INTEGRATION_PREFIX)
+    && pathname !== INTEGRATION_STREAM_PATH
+    && pathname !== INTEGRATION_CAPABILITY_CHAT_PATH
+  ) {
     if (await handleIntegrationDispatch(runtime, pathname, body, res)) return
   }
 

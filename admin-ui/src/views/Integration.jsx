@@ -2,13 +2,16 @@
  * 接入测试（P5.x R7）：业务系统对接联调。
  *
  * - 流式试跑：进程内代调用业务 SSE 链路（选已授权的 client，零私钥）
- * - 回调试跑：入队 + 回调追踪
- * - 模型目录：从宿主 LLM 注册表实时投影，供表单选择 provider/model
+ * - 回调试跑：入队 + 回调追踪，上面是测试内容、下面是追踪
+ * - 能力接口测试：核对 SDK 生效制品与指纹，浏览器直传附件后代调用能力对话
+ *
+ * 模型不由管理台指定：能力对话使用 client 上锁定的模型，平台流式/回调跟随宿主默认。
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Alert,
+  App as AntApp,
   Button,
   Card,
   Col,
@@ -22,9 +25,8 @@ import {
   Tabs,
   Tag,
   Typography,
-  App as AntApp,
 } from 'antd'
-import { PlayCircleOutlined, StopOutlined, ReloadOutlined } from '@ant-design/icons'
+import { PlayCircleOutlined, StopOutlined, ReloadOutlined, UploadOutlined } from '@ant-design/icons'
 import { api, streamApi } from '../api.js'
 import { formatTime } from '../format.js'
 
@@ -33,26 +35,85 @@ const { Text } = Typography
 function randomId(prefix) {
   const stamp = Date.now().toString(36)
   const noise = Math.random().toString(36).slice(2, 6)
-  return `${prefix}-${stamp}${noise}`
+  return prefix + '-' + stamp + noise
+}
+
+/** 带「生成」按钮的 id 输入：Form.Item 会注入 value/onChange。 */
+function IdInput({ value, onChange, prefix, placeholder }) {
+  return (
+    <Space.Compact style={{ width: '100%' }}>
+      <Input value={value} placeholder={placeholder} onChange={(event) => onChange?.(event.target.value)} />
+      <Button onClick={() => onChange?.(randomId(prefix))}>生成</Button>
+    </Space.Compact>
+  )
+}
+
+/** session_id / biz_id 统一一行两列，各自可生成新 id。 */
+function IdFields() {
+  return (
+    <Row gutter={16}>
+      <Col span={12}>
+        <Form.Item name="sessionId" label="session_id" rules={[{ required: true }]}>
+          <IdInput prefix="session" placeholder="业务会话 id" />
+        </Form.Item>
+      </Col>
+      <Col span={12}>
+        <Form.Item name="bizId" label="biz_id" rules={[{ required: true }]}>
+          <IdInput prefix="biz" placeholder="本轮业务单号" />
+        </Form.Item>
+      </Col>
+    </Row>
+  )
+}
+
+/** SSE 事件 → 可读文本（流式试跑与能力对话同一口径）。 */
+function renderEvents(events) {
+  return events
+    .map((event) => {
+      if (event.event === 'chunk' || event.event === 'reasoning') return event.content
+      if (event.event === 'raw') return event.content
+      return '\n[' + event.event + '] ' + JSON.stringify(event) + '\n'
+    })
+    .join('')
+}
+
+function eventStream(events, placeholder) {
+  const text = renderEvents(events)
+  if (text === '') return <Text type="secondary">{placeholder}</Text>
+  return text
 }
 
 export default function Integration() {
   const { message } = AntApp.useApp()
   const [clients, setClients] = useState([])
   const [clientId, setClientId] = useState(undefined)
-  const [catalog, setCatalog] = useState({ providers: [] })
-
-  const [streamForm] = Form.useForm()
   const [mode, setMode] = useState('stream')
+
+  // 流式响应
+  const [streamForm] = Form.useForm()
   const [running, setRunning] = useState(false)
   const [events, setEvents] = useState([])
   const abortRef = useRef(null)
 
+  // 回调响应
   const [callbackForm] = Form.useForm()
   const [enqueued, setEnqueued] = useState(null)
   const [traceTaskId, setTraceTaskId] = useState('')
   const [trace, setTrace] = useState(null)
   const [autoTrace, setAutoTrace] = useState(false)
+
+  // 能力接口测试
+  const [capabilities, setCapabilities] = useState([])
+  const [capabilitySlug, setCapabilitySlug] = useState(undefined)
+  const [capabilityInfo, setCapabilityInfo] = useState(null)
+  const [capabilityLoading, setCapabilityLoading] = useState(false)
+  const [capabilityForm] = Form.useForm()
+  const [attachments, setAttachments] = useState([])
+  const [uploading, setUploading] = useState(false)
+  const [capRunning, setCapRunning] = useState(false)
+  const [capEvents, setCapEvents] = useState([])
+  const capAbortRef = useRef(null)
+  const fileInputRef = useRef(null)
 
   useEffect(() => {
     let alive = true
@@ -64,8 +125,13 @@ export default function Integration() {
         if (list.length > 0) setClientId((prev) => prev ?? list[0].client_id)
       })
       .catch((error) => message.error(error.message))
-    api('/integration/models')
-      .then((result) => alive && setCatalog(result))
+    api('/capabilities', { action: 'list', page: 1, pageSize: 200 })
+      .then((result) => {
+        if (!alive) return
+        const list = Array.isArray(result.items) ? result.items : []
+        setCapabilities(list)
+        if (list.length > 0) setCapabilitySlug((prev) => prev ?? list[0].slug)
+      })
       .catch(() => {})
     return () => {
       alive = false
@@ -77,9 +143,7 @@ export default function Integration() {
     let alive = true
     const tick = async () => {
       try {
-        const result = await api('/integration/callback-trace', {
-          task_id: traceTaskId,
-        })
+        const result = await api('/integration/callback-trace', { task_id: traceTaskId })
         if (alive) setTrace(result)
       } catch {
         /* 轮询失败静默，等下一次 */
@@ -93,14 +157,32 @@ export default function Integration() {
     }
   }, [autoTrace, traceTaskId])
 
-  const selectedClient = useMemo(() => clients.find((item) => item.client_id === clientId), [clients, clientId])
-  const providers = catalog.providers ?? []
-  const providerModels = useMemo(() => {
-    const provider = streamForm.getFieldValue('provider')
-    const hit = providers.find((item) => item.id === provider)
-    return hit?.models ?? []
-  }, [providers, streamForm])
+  // 能力或 client 变化时重新读取生效制品/提示词（也顺带校验分配关系）。
+  useEffect(() => {
+    if (clientId === undefined || capabilitySlug === undefined) {
+      setCapabilityInfo(null)
+      return undefined
+    }
+    let alive = true
+    setCapabilityLoading(true)
+    api('/integration/capability/sdk', { clientId, slug: capabilitySlug })
+      .then((result) => {
+        if (alive) setCapabilityInfo(result)
+      })
+      .catch((error) => {
+        if (!alive) return
+        setCapabilityInfo(null)
+        message.error(error.message)
+      })
+      .finally(() => {
+        if (alive) setCapabilityLoading(false)
+      })
+    return () => {
+      alive = false
+    }
+  }, [clientId, capabilitySlug, message])
 
+  const selectedClient = useMemo(() => clients.find((item) => item.client_id === clientId), [clients, clientId])
   const scopes = selectedClient?.scope ?? []
 
   const startStream = async () => {
@@ -110,12 +192,6 @@ export default function Integration() {
       session_id: values.sessionId,
       biz_id: values.bizId,
       prompt: values.prompt,
-      params: {
-        provider: values.provider,
-        model: values.model,
-        reasoning_effort: values.reasoningEffort,
-        max_tokens: values.maxTokens,
-      },
     }
     setEvents([])
     setRunning(true)
@@ -158,9 +234,8 @@ export default function Integration() {
     }
   }
 
-  const fillTestReceiver = async () => {
-    const base = window.location.origin
-    callbackForm.setFieldValue('callbackUrl', `${base}/bizbridge/api/v1/callback-test/receive`)
+  const fillTestReceiver = () => {
+    callbackForm.setFieldValue('callbackUrl', window.location.origin + '/bizbridge/api/v1/callback-test/receive')
   }
 
   const queryTrace = async () => {
@@ -172,13 +247,85 @@ export default function Integration() {
     }
   }
 
-  const output = events
-    .map((event) => {
-      if (event.event === 'chunk' || event.event === 'reasoning') return event.content
-      if (event.event === 'raw') return event.content
-      return `\n[${event.event}] ${JSON.stringify(event)}\n`
-    })
-    .join('')
+  const uploadAttachment = async (file) => {
+    if (capabilityInfo === null || clientId === undefined) return
+    const base = '/bizbridge/cap/' + encodeURIComponent(clientId) + '/' + encodeURIComponent(capabilityInfo.capability.slug)
+    setUploading(true)
+    try {
+      const response = await fetch(base + '/upload?name=' + encodeURIComponent(file.name), {
+        method: 'POST',
+        headers: {
+          'x-sdk-fingerprint': capabilityInfo.artifact.fingerprint,
+          'content-type': file.type || 'application/octet-stream',
+        },
+        body: file,
+      })
+      const payload = await response.json().catch(() => null)
+      if (!response.ok) {
+        throw new Error(payload?.error?.message ?? '上传失败（HTTP ' + response.status + '）')
+      }
+      setAttachments((prev) => [...prev, { id: payload.id, name: payload.name, mime: payload.mime, bytes: payload.bytes }])
+      message.success('附件已直传桥接：' + payload.id)
+    } catch (error) {
+      message.error(error.message)
+    } finally {
+      setUploading(false)
+    }
+  }
+
+  const pickAttachment = () => fileInputRef.current?.click()
+
+  const onAttachmentPicked = (event) => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (file) void uploadAttachment(file)
+  }
+
+  const startCapabilityChat = async () => {
+    if (capabilityInfo === null) return
+    const values = await capabilityForm.validateFields()
+    const body = {
+      clientId,
+      slug: capabilityInfo.capability.slug,
+      session_id: values.sessionId,
+      biz_id: values.bizId,
+      prompt: values.prompt,
+      attachments: attachments.map((item) => ({
+        id: item.id,
+        type: (item.mime ?? '').startsWith('image/') ? 'image' : 'file',
+        name: item.name,
+        mime: item.mime,
+      })),
+    }
+    setCapEvents([])
+    setCapRunning(true)
+    const controller = new AbortController()
+    capAbortRef.current = controller
+    try {
+      await streamApi('/integration/capability/chat', body, {
+        signal: controller.signal,
+        onEvent: (event) => setCapEvents((prev) => [...prev, event]),
+      })
+    } catch (error) {
+      if (error.name !== 'AbortError') message.error(error.message)
+    } finally {
+      setCapRunning(false)
+      capAbortRef.current = null
+    }
+  }
+
+  const stopCapabilityChat = () => {
+    capAbortRef.current?.abort()
+    message.info('已断开能力对话连接')
+  }
+
+  const capabilityOptions = capabilities.map((item) => ({
+    value: item.slug,
+    label: (item.name || item.slug) + '（' + item.slug + '）',
+  }))
+  const uploadUrl = capabilityInfo === null
+    ? ''
+    : '/bizbridge/cap/' + clientId + '/' + capabilityInfo.capability.slug + '/upload'
 
   return (
     <Space direction="vertical" size={16} style={{ width: '100%' }}>
@@ -189,10 +336,7 @@ export default function Integration() {
             style={{ width: 220 }}
             value={clientId}
             onChange={setClientId}
-            options={clients.map((item) => ({
-              value: item.client_id,
-              label: item.client_id,
-            }))}
+            options={clients.map((item) => ({ value: item.client_id, label: item.client_id }))}
             placeholder="选择业务客户端"
           />
           <Text type="secondary">已登记 scope：</Text>
@@ -212,135 +356,83 @@ export default function Integration() {
         items={[
           { key: 'stream', label: '流式响应' },
           { key: 'callback', label: '回调响应' },
+          { key: 'capability', label: '能力接口测试' },
         ]}
       />
 
-      {mode === 'stream' ? (
-        <Row gutter={16}>
-          <Col span={24}>
-            <Card
-              size="small"
-              title="流式试跑（stream）"
-              extra={
-                <Space>
-                  <Button
-                    type="primary"
-                    icon={<PlayCircleOutlined />}
-                    disabled={running || !clientId || !scopes.includes('stream')}
-                    onClick={startStream}
-                  >
-                    开始流式
-                  </Button>
-                  <Button icon={<StopOutlined />} disabled={!running} onClick={stopStream}>
-                    断开
-                  </Button>
-                </Space>
-              }
-            >
-              <Form
-                form={streamForm}
-                layout="vertical"
-                initialValues={{
-                  sessionId: randomId('session'),
-                  bizId: randomId('biz'),
-                  prompt: '用三句话介绍你自己。',
-                }}
+      {mode === 'stream' && (
+        <Card
+          size="small"
+          title="流式响应测试"
+          extra={
+            <Space>
+              <Button
+                type="primary"
+                icon={<PlayCircleOutlined />}
+                disabled={running || !clientId || !scopes.includes('stream')}
+                onClick={startStream}
               >
-                <Row gutter={16}>
-                  <Col span={12}>
-                    <Form.Item name="sessionId" label="session_id" rules={[{ required: true }]}>
-                      <Input />
-                    </Form.Item>
-                  </Col>
-                  <Col span={12}>
-                    <Form.Item name="bizId" label="biz_id" rules={[{ required: true }]}>
-                      <Input />
-                    </Form.Item>
-                  </Col>
-                </Row>
-                <Form.Item name="prompt" label="prompt" rules={[{ required: true }]}>
-                  <Input.TextArea autoSize={{ minRows: 3, maxRows: 8 }} />
-                </Form.Item>
-                <Row gutter={16}>
-                  <Col span={8}>
-                    <Form.Item name="provider" label="provider">
-                      <Select
-                        allowClear
-                        placeholder="跟随默认"
-                        options={providers.map((item) => ({
-                          value: item.id,
-                          label: `${item.name ?? item.id}`,
-                        }))}
-                        onChange={() => streamForm.setFieldValue('model', undefined)}
-                      />
-                    </Form.Item>
-                  </Col>
-                  <Col span={8}>
-                    <Form.Item name="model" label="model">
-                      <Select
-                        allowClear
-                        placeholder="跟随默认"
-                        options={providerModels.map((m) => ({
-                          value: m.id,
-                          label: m.name ?? m.id,
-                        }))}
-                      />
-                    </Form.Item>
-                  </Col>
-                  <Col span={4}>
-                    <Form.Item name="reasoningEffort" label="reasoning">
-                      <Select
-                        allowClear
-                        placeholder="默认"
-                        options={['minimal', 'low', 'medium', 'high'].map((v) => ({
-                          value: v,
-                          label: v,
-                        }))}
-                      />
-                    </Form.Item>
-                  </Col>
-                  <Col span={4}>
-                    <Form.Item name="maxTokens" label="max_tokens">
-                      <InputNumber style={{ width: '100%' }} min={1} placeholder="默认" />
-                    </Form.Item>
-                  </Col>
-                </Row>
-              </Form>
-              <div className="biz-stream" aria-live="polite">
-                {output === '' ? <Text type="secondary">输出会实时出现在这里。</Text> : output}
-              </div>
-            </Card>
-          </Col>
-        </Row>
-      ) : (
+                开始流式
+              </Button>
+              <Button icon={<StopOutlined />} disabled={!running} onClick={stopStream}>
+                断开
+              </Button>
+            </Space>
+          }
+        >
+          <Form
+            form={streamForm}
+            layout="vertical"
+            initialValues={{
+              sessionId: randomId('session'),
+              bizId: randomId('biz'),
+              prompt: '用三句话介绍你自己。',
+            }}
+          >
+            <IdFields />
+            <Form.Item name="prompt" label="prompt" rules={[{ required: true }]}>
+              <Input.TextArea autoSize={{ minRows: 3, maxRows: 8 }} />
+            </Form.Item>
+          </Form>
+          <div className="biz-stream" aria-live="polite">
+            {eventStream(events, '输出会实时出现在这里。')}
+          </div>
+        </Card>
+      )}
+
+      {mode === 'callback' && (
         <Space direction="vertical" size={16} style={{ width: '100%' }}>
           <Alert
             type="info"
             showIcon
             title="测试接收地址"
-            description="“填入测试接收地址”填的是本插件端口上的 /api/v1/callback-test/receive：它只接受本插件调度器的投递（每次启动随机内部令牌，外部无法写入伪造记录）。入队后可在右侧「回调追踪」查看投递记录。"
+            description="“填入测试接收地址”填的是本插件端口上的 /api/v1/callback-test/receive：它只接受本插件调度器的投递（每次启动随机内部令牌，外部无法写入伪造记录）。入队后可在下方「回调追踪」查看投递记录。"
           />
-          <Row gutter={16}>
-            <Col span={14}>
-              <Card
-                size="small"
-                title="回调试跑（callback）"
-                extra={
-                  <Button type="primary" disabled={!clientId || !scopes.includes('callback')} onClick={submitCallback}>
-                    入队
-                  </Button>
-                }
-              >
-                <Form
-                  form={callbackForm}
-                  layout="vertical"
-                  initialValues={{
-                    sessionId: randomId('session'),
-                    bizId: randomId('biz'),
-                    prompt: '给出一份季度经营摘要。',
-                    priority: 0,
-                  }}
-                >
+          <Card
+            size="small"
+            title="回调响应测试"
+            extra={
+              <Button type="primary" disabled={!clientId || !scopes.includes('callback')} onClick={submitCallback}>
+                入队
+              </Button>
+            }
+          >
+            <Form
+              form={callbackForm}
+              layout="vertical"
+              initialValues={{
+                sessionId: randomId('session'),
+                bizId: randomId('biz'),
+                prompt: '给出一份季度经营摘要。',
+                priority: 0,
+              }}
+            >
+              <IdFields />
+              <Form.Item name="prompt" label="prompt" rules={[{ required: true }]}>
+                <Input.TextArea autoSize={{ minRows: 3, maxRows: 8 }} />
+              </Form.Item>
+              <Row gutter={16}>
+                <Col span={18}>
                   <Form.Item name="callbackUrl" label="callback_url" rules={[{ required: true }]}>
                     <Input
                       placeholder="https://your-host/callback"
@@ -351,87 +443,171 @@ export default function Integration() {
                       }
                     />
                   </Form.Item>
-                  <Form.Item name="prompt" label="prompt" rules={[{ required: true }]}>
-                    <Input.TextArea autoSize={{ minRows: 2, maxRows: 6 }} />
+                </Col>
+                <Col span={6}>
+                  <Form.Item name="priority" label="优先级">
+                    <InputNumber style={{ width: '100%' }} min={0} />
                   </Form.Item>
-                  <Row gutter={16}>
-                    <Col span={12}>
-                      <Form.Item name="sessionId" label="session_id" rules={[{ required: true }]}>
-                        <Input />
-                      </Form.Item>
-                    </Col>
-                    <Col span={6}>
-                      <Form.Item name="bizId" label="biz_id" rules={[{ required: true }]}>
-                        <Input />
-                      </Form.Item>
-                    </Col>
-                    <Col span={6}>
-                      <Form.Item name="priority" label="优先级">
-                        <InputNumber style={{ width: '100%' }} min={0} />
-                      </Form.Item>
-                    </Col>
-                  </Row>
-                </Form>
-                {enqueued !== null && (
-                  <Alert type="success" showIcon title={`已入队：${enqueued.task_id}`} description={enqueued.message} />
-                )}
-              </Card>
-            </Col>
-            <Col span={10}>
-              <Card
-                size="small"
-                title="回调追踪"
-                extra={
-                  <Space>
-                    <Radio.Group
-                      size="small"
-                      value={autoTrace}
-                      onChange={(event) => setAutoTrace(event.target.value)}
-                      options={[
-                        { value: false, label: '手动' },
-                        { value: true, label: '每 2 秒' },
-                      ]}
-                      optionType="button"
-                    />
-                    <Button size="small" icon={<ReloadOutlined />} onClick={queryTrace}>
-                      查询
-                    </Button>
+                </Col>
+              </Row>
+            </Form>
+            {enqueued !== null && (
+              <Alert
+                type="success"
+                showIcon
+                style={{ marginTop: 12 }}
+                title={'已入队：' + enqueued.task_id}
+                description={enqueued.message}
+              />
+            )}
+          </Card>
+          <Card
+            size="small"
+            title="回调追踪"
+            extra={
+              <Space>
+                <Radio.Group
+                  size="small"
+                  value={autoTrace}
+                  onChange={(event) => setAutoTrace(event.target.value)}
+                  options={[
+                    { value: false, label: '手动' },
+                    { value: true, label: '每 2 秒' },
+                  ]}
+                  optionType="button"
+                />
+                <Button size="small" icon={<ReloadOutlined />} onClick={queryTrace}>
+                  查询
+                </Button>
+              </Space>
+            }
+          >
+            <Space.Compact style={{ width: '100%' }}>
+              <Input
+                placeholder="task_id"
+                value={traceTaskId}
+                onChange={(event) => setTraceTaskId(event.target.value.trim())}
+              />
+            </Space.Compact>
+            <div style={{ marginTop: 12 }}>
+              {trace === null ? (
+                <Text type="secondary">粘贴 task_id 后查询调度器写入测试接收器的投递记录。</Text>
+              ) : (
+                <Space direction="vertical" size={6} style={{ width: '100%' }}>
+                  <Space wrap>
+                    <Tag color={trace.received ? 'green' : 'default'}>
+                      {trace.received ? '已收到回调' : '尚未收到'}
+                    </Tag>
+                    {trace.task_status !== null && <Tag>任务 {trace.task_status}</Tag>}
+                    {trace.received_at !== undefined && (
+                      <Text type="secondary">{formatTime(trace.received_at)}</Text>
+                    )}
                   </Space>
-                }
-              >
-                <Space.Compact style={{ width: '100%' }}>
-                  <Input
-                    placeholder="task_id"
-                    value={traceTaskId}
-                    onChange={(event) => setTraceTaskId(event.target.value.trim())}
-                  />
-                </Space.Compact>
-                <div style={{ marginTop: 12 }}>
-                  {trace === null ? (
-                    <Text type="secondary">粘贴 task_id 后查询调度器写入测试接收器的投递记录。</Text>
-                  ) : (
-                    <Space direction="vertical" size={6} style={{ width: '100%' }}>
-                      <Space wrap>
-                        <Tag color={trace.received ? 'green' : 'default'}>
-                          {trace.received ? '已收到回调' : '尚未收到'}
-                        </Tag>
-                        {trace.task_status !== null && <Tag>任务 {trace.task_status}</Tag>}
-                        {trace.received_at !== undefined && (
-                          <Text type="secondary">{formatTime(trace.received_at)}</Text>
-                        )}
-                      </Space>
-                      {trace.result !== undefined && trace.received && (
-                        <pre className="biz-stream" style={{ maxHeight: 160 }}>
-                          {JSON.stringify(trace.result, null, 2)}
-                        </pre>
-                      )}
-                    </Space>
+                  {trace.result !== undefined && trace.received && (
+                    <pre className="biz-stream" style={{ maxHeight: 160 }}>
+                      {JSON.stringify(trace.result, null, 2)}
+                    </pre>
                   )}
-                </div>
-              </Card>
-            </Col>
-          </Row>
+                </Space>
+              )}
+            </div>
+          </Card>
         </Space>
+      )}
+
+      {mode === 'capability' && (
+        <Card
+          size="small"
+          title="能力接口测试（浏览器经 SDK 直连桥接）"
+          extra={
+            <Space>
+              <Button
+                type="primary"
+                icon={<PlayCircleOutlined />}
+                disabled={capabilityInfo === null || capRunning}
+                onClick={startCapabilityChat}
+              >
+                开始对话
+              </Button>
+              <Button icon={<StopOutlined />} disabled={!capRunning} onClick={stopCapabilityChat}>
+                断开
+              </Button>
+            </Space>
+          }
+        >
+          <Space direction="vertical" size={12} style={{ width: '100%' }}>
+            <Space wrap>
+              <Text type="secondary">能力</Text>
+              <Select
+                style={{ width: 280 }}
+                value={capabilitySlug}
+                onChange={setCapabilitySlug}
+                options={capabilityOptions}
+                placeholder="选择能力"
+                showSearch
+                optionFilterProp="label"
+              />
+              {capabilityLoading && <Text type="secondary">读取生效制品…</Text>}
+              {capabilityInfo !== null && (
+                <Space size={6} wrap>
+                  <Tag color="blue">制品 {capabilityInfo.artifact.version}</Tag>
+                  <Tag>提示词 {capabilityInfo.prompt.version}</Tag>
+                  <Text type="secondary" className="biz-mono" style={{ fontSize: 12 }}>
+                    {capabilityInfo.artifact.fingerprint}
+                  </Text>
+                </Space>
+              )}
+            </Space>
+            <Space wrap>
+              <Text type="secondary">附件</Text>
+              <input ref={fileInputRef} type="file" style={{ display: 'none' }} onChange={onAttachmentPicked} />
+              <Button
+                size="small"
+                icon={<UploadOutlined />}
+                loading={uploading}
+                disabled={capabilityInfo === null}
+                onClick={pickAttachment}
+              >
+                选择文件直传
+              </Button>
+              {attachments.length === 0 ? (
+                <Text type="secondary">未上传，chat 时将不带附件</Text>
+              ) : (
+                attachments.map((item) => (
+                  <Tag
+                    key={item.id}
+                    closable
+                    onClose={() => setAttachments((prev) => prev.filter((one) => one.id !== item.id))}
+                  >
+                    {item.name} · {item.bytes} B
+                  </Tag>
+                ))
+              )}
+            </Space>
+            {uploadUrl !== '' && (
+              <Text type="secondary" className="biz-mono" style={{ fontSize: 12 }}>
+                直传端点（SDK 同款）：{uploadUrl}
+              </Text>
+            )}
+            <Form
+              form={capabilityForm}
+              layout="vertical"
+              initialValues={{
+                sessionId: randomId('session'),
+                bizId: randomId('biz'),
+                prompt: '请把附件里的信息填到表单里。',
+              }}
+            >
+              <IdFields />
+              <Form.Item name="prompt" label="prompt" rules={[{ required: true }]}>
+                <Input.TextArea autoSize={{ minRows: 3, maxRows: 8 }} />
+              </Form.Item>
+            </Form>
+            <div className="biz-stream" aria-live="polite">
+              {eventStream(capEvents, '能力对话的输出会实时出现在这里；附件已可被提示词引用。')}
+            </div>
+          </Space>
+        </Card>
       )}
     </Space>
   )

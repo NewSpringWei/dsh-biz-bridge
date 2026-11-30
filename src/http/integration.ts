@@ -9,6 +9,8 @@
  *   POST /api/v1/admin/integration/callback-trace  回调追踪
  *   POST /api/v1/admin/integration/models          模型目录
  *   POST /api/v1/admin/integration/sync            模型配置同步
+ *   POST /api/v1/admin/integration/capability/sdk  能力接口测试：读取生效制品与代码
+ *   POST /api/v1/admin/integration/capability/chat 能力接口测试：代调用能力对话（SSE 直通）
  */
 
 import type { ServerResponse } from 'node:http'
@@ -16,6 +18,7 @@ import type { BridgeRuntime } from '../shared/runtime.ts'
 import type { Caller } from '../core/auth.ts'
 import { ForbiddenError, InvalidRequestError, NotFoundError } from '../shared/errors.ts'
 import { collectModelCatalog } from '../core/models-config.ts'
+import { buildBffStreamBody, clientModelLock, requirePublishedArtifact } from './capability-route.ts'
 import { writeJson } from './http-util.ts'
 import { handleStreamSubmit } from './stream.ts'
 import { enqueueCallback } from './callback-submit.ts'
@@ -27,6 +30,8 @@ export const INTEGRATION_CALLBACK_PATH = `${INTEGRATION_PREFIX}callback`
 export const INTEGRATION_TRACE_PATH = `${INTEGRATION_PREFIX}callback-trace`
 export const INTEGRATION_MODELS_PATH = `${INTEGRATION_PREFIX}models`
 export const INTEGRATION_SYNC_PATH = `${INTEGRATION_PREFIX}sync`
+export const INTEGRATION_CAPABILITY_SDK_PATH = `${INTEGRATION_PREFIX}capability/sdk`
+export const INTEGRATION_CAPABILITY_CHAT_PATH = `${INTEGRATION_PREFIX}capability/chat`
 
 export type IntegrationNeed = 'stream' | 'callback'
 
@@ -93,6 +98,96 @@ export async function handleIntegrationSync(runtime: BridgeRuntime): Promise<unk
   return runtime.syncModels()
 }
 
+/** 读取必填字符串字段（能力接口测试复用）。 */
+function requiredString(body: Record<string, unknown>, key: string, fallbackKey?: string): string {
+  const value = body[key] ?? (fallbackKey === undefined ? undefined : body[fallbackKey])
+  if (typeof value !== 'string' || value === '') throw new InvalidRequestError(`${key} is required`)
+  return value
+}
+
+/**
+ * 能力接口测试上下文：client 启用 → 能力启用且有生效制品 → 已分配给该 client → 生效提示词。
+ * 与真实 chat 的差别只在「不校验浏览器指纹、不触达业务系统 authorize」，其余完全一致。
+ */
+function resolveCapabilityChatContext(runtime: BridgeRuntime, clientId: string, slug: string) {
+  const client = runtime.clientRegistry.get(clientId)
+  if (client === null) throw new NotFoundError(`client "${clientId}" not found`)
+  if (client.status !== 'active') throw new InvalidRequestError(`client "${clientId}" is disabled`)
+  const { capability, artifact, current } = requirePublishedArtifact(runtime, { slug, action: 'chat' })
+  if (runtime.capabilityGrantStore.active(capability.id, clientId) === null) {
+    throw new ForbiddenError(`capability "${slug}" is not granted to client "${clientId}"`)
+  }
+  const activePromptVersion = capability.active_prompt_version
+  const prompt = activePromptVersion !== null && activePromptVersion !== ''
+    ? runtime.promptTemplate.findVersion(capability.id, activePromptVersion)
+    : current !== null && current.prompt_version !== ''
+      ? runtime.promptTemplate.findVersion(capability.id, current.prompt_version)
+      : runtime.promptTemplate.resolvePublished(capability.id)
+  if (prompt === null) {
+    throw new InvalidRequestError(`capability "${slug}" has no published prompt template`)
+  }
+  return { client, capability, artifact, prompt }
+}
+
+/** 能力接口测试：返回当前生效制品（代码即 SDK 下发内容）与指纹，便于核对浏览器实际执行的东西。 */
+export function handleIntegrationCapabilitySdk(
+  runtime: BridgeRuntime,
+  body: Record<string, unknown>,
+): unknown {
+  const clientId = requiredString(body, 'clientId')
+  const slug = requiredString(body, 'slug')
+  const { capability, artifact, prompt } = resolveCapabilityChatContext(runtime, clientId, slug)
+  const content = runtime.artifactStore.readBytes(artifact).toString('utf8')
+  return {
+    capability: { id: capability.id, slug: capability.slug, name: capability.name },
+    clientId,
+    artifact: {
+      id: artifact.id,
+      version: artifact.version,
+      sha256: artifact.sha256,
+      size: artifact.size,
+      fingerprint: `sha256:${artifact.sha256}`,
+    },
+    prompt: { version: prompt.version },
+    content,
+    uploadUrl: `/bizbridge/cap/${clientId}/${slug}/upload`,
+    chatUrl: `/bizbridge/cap/${clientId}/${slug}/chat`,
+  }
+}
+
+/** 能力接口测试：跳过浏览器指纹与业务 authorize，直接代调用能力对话（其余链路与真实 chat 相同）。 */
+export async function handleIntegrationCapabilityChat(
+  runtime: BridgeRuntime,
+  body: Record<string, unknown>,
+  res: ServerResponse,
+): Promise<void> {
+  const clientId = requiredString(body, 'clientId')
+  const slug = requiredString(body, 'slug')
+  // 管理台「接入测试」统一用 snake_case，直连脚本也接受 camelCase。
+  const sessionId = requiredString(body, 'sessionId', 'session_id')
+  const bizId = requiredString(body, 'bizId', 'biz_id')
+  const rawText = body.text ?? body.prompt
+  const text = typeof rawText === 'string' && rawText.trim() !== '' ? rawText.trim() : undefined
+  const payload = body.payload
+  const attachments = Array.isArray(body.attachments) ? body.attachments : undefined
+  const { client, capability, prompt } = resolveCapabilityChatContext(runtime, clientId, slug)
+  const rendered = runtime.promptTemplate.render(prompt, { bizId, sessionId, payload, options: undefined })
+  const systemText = runtime.promptTemplate.systemText(prompt)
+  const sections = [systemText, rendered]
+  if (text !== undefined) sections.push(`## 用户输入\n${text}`)
+  const composedPrompt = sections.filter((part) => part !== '').join('\n\n')
+  runtime.quotaMeter.record(clientId, capability.id, { calls: 1 })
+  runtime.fileLogger.info('capability', `integration capability chat → stream: ${clientId}/${slug} biz=${bizId}`, {
+    sessionId,
+  })
+  await handleStreamSubmit(
+    runtime,
+    { clientId, scope: ['stream'] },
+    buildBffStreamBody({ slug, action: 'chat' }, clientId, { sessionId, bizId, text, attachments }, composedPrompt, clientModelLock(client)),
+    res,
+  )
+}
+
 /** JSON 类接入测试路由的分发（stream 走 SSE，由入口单独处理）。 */
 export async function handleIntegrationDispatch(
   runtime: BridgeRuntime,
@@ -100,6 +195,10 @@ export async function handleIntegrationDispatch(
   body: Record<string, unknown>,
   res: ServerResponse,
 ): Promise<boolean> {
+  if (pathname === INTEGRATION_CAPABILITY_SDK_PATH) {
+    writeJson(res, 200, handleIntegrationCapabilitySdk(runtime, body))
+    return true
+  }
   switch (pathname) {
     case INTEGRATION_CALLBACK_PATH:
       await handleIntegrationCallback(runtime, body, res)

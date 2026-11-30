@@ -96,9 +96,9 @@ if (checkTarget !== undefined) {
 function checkShippable(dir) {
   console.log(`\n[交付前自检] ${dir}\n`)
   if (!existsSync(dir)) fail(`目录不存在：${dir}`)
-  const runtimeDir = join(dir, 'runtime')
-  const runtimeEntries = existsSync(runtimeDir) ? readdirSync(runtimeDir) : []
-  const polluted = runtimeEntries.filter(f => f !== 'README.txt')
+  const dshHomeDir = join(dir, 'dsh-home')
+  const dshHomeEntries = existsSync(dshHomeDir) ? readdirSync(dshHomeDir) : []
+  const polluted = dshHomeEntries.filter(f => f !== 'README.txt')
 
   // 启动器按目标平台只有其一：从 VERSION 读平台，再核对对应那一个
   let platform = ''
@@ -113,7 +113,7 @@ function checkShippable(dir) {
   const wrappers = ['dsh-biz-bridge.cmd', 'dsh-biz-bridge.sh'].filter(f => existsSync(join(dir, f)))
   const strayWrapper = wantWrapper ? wrappers.find(f => f !== wantWrapper) : null
 
-  const missing = ['program', 'runtime', 'readme.md', 'VERSION', 'MANIFEST.sha256']
+  const missing = ['program', 'dsh-home', 'readme.md', 'VERSION', 'MANIFEST.sha256']
     .filter(f => !existsSync(join(dir, f)))
 
   let bad = false
@@ -154,13 +154,13 @@ function checkShippable(dir) {
     bad = true
   } else log(`✓ 运行期实物齐备（含 ${tgzs.length} 个插件包）`)
 
-  if (!existsSync(runtimeDir)) { console.error('  ✗ 缺 runtime/'); bad = true }
+  if (!existsSync(dshHomeDir)) { console.error('  ✗ 缺 dsh-home/'); bad = true }
   else if (polluted.length) {
-    console.error(`  ✗ runtime/ 已被运行污染，本目录不再是干净交付物：`)
+    console.error(`  ✗ dsh-home/ 已被运行污染，本目录不再是干净交付物：`)
     console.error(`      ${polluted.join(', ')}`)
     console.error('      处置：重新构建，或把本目录当数据目录保留、另出干净产物')
     bad = true
-  } else log('✓ runtime/ 干净（只有 README.txt）')
+  } else log('✓ dsh-home/ 干净（只有 README.txt）')
 
   if (bad) { console.error('\n自检未通过。\n'); process.exit(1) }
   console.log('\n自检通过：该目录可打包交付。\n')
@@ -283,10 +283,10 @@ partialOutDir = outDir
 // ── 清理并建骨架 ──────────────────────────────────────────────────────
 step('建立目录骨架')
 if (existsSync(outDir)) rmSync(outDir, { recursive: true, force: true })
-for (const d of ['program/node', 'program/dsh', 'program/packages', 'program/templates', 'runtime']) {
+for (const d of ['program/node', 'program/dsh', 'program/packages', 'program/templates', 'dsh-home']) {
   mkdirSync(join(outDir, d), { recursive: true })
 }
-log('program/{node,dsh,packages,templates} + runtime/')
+log('program/{node,dsh,packages,templates} + dsh-home/')
 
 // ── Node 运行时 ───────────────────────────────────────────────────────
 step('Node 运行时')
@@ -404,24 +404,30 @@ for (const f of cfg.platform.startsWith('win') ? ['fix-sandbox-acl.cmd', 'fix-sa
   cpSync(join(templateDir, f), join(outDir, f))
   log(`运维   → ${f}`)
 }
-writeText(join(outDir, 'runtime/README.txt'), `本目录是数据根：DSH_HOME 与插件的 runtime.path 同指此处。
+writeText(join(outDir, 'dsh-home/README.txt'), `本目录是本包的 DSH_HOME（插件私有 home）；启动脚本把它设成 DSH_HOME。
 首次启动前只有本文件；其余目录由启动脚本与首次运行生成。
 
-  clients/                业务方 client 公钥表 —— 插件数据，运维唯一要动的目录
-    clients.json            元数据：[{ clientId, scope, enabled }]
-    <clientId>.pem          该 client 的公钥（SPKI PEM，整段原文粘贴）
-                          改动即时生效，**不需要重启**；enabled:false 即停用该 client
-  data/                   插件 SQLite（任务 / 任务日志 / 结果）
-  logs/                   插件运行日志（按天轮转）
-  workspace/<clientId>/   各业务 client 的 agent 会话工作目录
   profiles/               DSH profile（bizbridge 服务与 web 各一个）
+    bizbridge/            桥接服务的 profile（cordis.patch.yml 在这里）
+    web/                  配模型用的 web 面 profile
   sessions/ storages/     会话与存储（DSH 侧）
   settings.yaml           模型等设置（DSH 侧）—— 请用 dsh-web 配置，勿手工编辑
   .credentials.yaml       模型凭据（DSH 侧）—— 请用 dsh-web 配置，勿手工编辑
+  tmp/                    进程临时目录（TEMP / TMP / TMPDIR 指向这里）
+  logs/                   DSH 日志
+  dsh-biz-bridge-home/    桥接插件自己的数据（首次启动生成）
+    runtime/              数据根，插件 runtime.path 指向这里
+      clients/            业务方 client 公钥表 —— 运维唯一要动的目录
+        clients.json        元数据：[{ clientId, scope, enabled }]
+        <clientId>.pem      该 client 的公钥（SPKI PEM，整段原文粘贴）
+                            改动即时生效，**不需要重启**；enabled:false 即停用该 client
+      data/               插件 SQLite（任务 / 任务日志 / 结果）
+      logs/               插件运行日志（按天轮转）
+      workspace/<clientId>/  各业务 client 的 agent 会话工作目录
 
 迁移 / 备份：整目录拷贝本目录即可。
 
-注意：本目录一旦被运行过（出现 clients/ data/ logs/ profiles/ 等），本包即不再是
+注意：本目录一旦被运行过（出现 profiles/ settings.yaml 等），本包即不再是
 干净交付物。要产出可交付的包，请在副本上做验收。
 `)
 
@@ -443,18 +449,18 @@ if (isWinTarget) {
   writeText(join(outDir, 'dsh-biz-bridge.cmd'), String.raw`@echo off
 setlocal enabledelayedexpansion
 set "ROOT=%~dp0"
-set "DSH_HOME=%ROOT%runtime"
+set "DSH_HOME=%ROOT%dsh-home"
 rem temp goes to a package-local writable dir: the user temp dir can be
 rem blocked for unsigned binaries by security software (EPERM on mkdtemp).
-set "TEMP=%ROOT%runtime\tmp"
-set "TMP=%ROOT%runtime\tmp"
+set "TEMP=%ROOT%dsh-home\tmp"
+set "TMP=%ROOT%dsh-home\tmp"
 if not exist "%TEMP%" mkdir "%TEMP%"
 set "PATH=%ROOT%program\node;%ROOT%program\dsh\node_modules\.bin;%PATH%"
 cd /d "%ROOT%"
 set "NODE=%ROOT%program\node\node.exe"
 set "CLI=%ROOT%program\dsh\node_modules\@deepseek-ai\dsh\lib\bin.js"
 set "PROFILE=bizbridge"
-set "PROFDIR=%ROOT%runtime\profiles\%PROFILE%"
+set "PROFDIR=%ROOT%dsh-home\profiles\%PROFILE%"
 
 rem ---- optional: a runtime that ships Python, for the Office skills --------
 rem dsh-skill-office needs a Python with python-docx, which this bundle does not
@@ -523,7 +529,7 @@ if not exist "%PROFDIR%\cordis.patch.yml" set "SEED_CFG=1"
 if defined SEED_CFG (
   copy /y "%ROOT%program\templates\cordis.patch.yml" "%PROFDIR%\cordis.patch.yml" >nul
   echo [bizbridge] profile config written: %PROFDIR%\cordis.patch.yml
-  echo [bizbridge]   set webServer port in it; add clients under runtime\clients\
+  echo [bizbridge]   set webServer port in it; add clients under dsh-home\dsh-biz-bridge-home\runtime\clients\
 )
 echo [bizbridge] starting ...
 echo [bizbridge]   if agent tool calls fail, run fix-sandbox-acl.cmd
@@ -537,17 +543,17 @@ exit /b %ERRORLEVEL%
 #   无参数 = 确保部署完成（首次 add / 换版本重装）并启动
 #   带参数 = 原样透传给 dsh
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-export DSH_HOME="$ROOT/runtime"
+export DSH_HOME="$ROOT/dsh-home"
 # keep temp inside the package: the system temp dir may be unwritable
 # for these binaries under a hardened host.
-export TMPDIR="$ROOT/runtime/tmp"
+export TMPDIR="$ROOT/dsh-home/tmp"
 mkdir -p "$TMPDIR"
 export PATH="$ROOT/program/node/bin:$ROOT/program/dsh/node_modules/.bin:$PATH"
 cd "$ROOT"
 NODE="$ROOT/program/node/bin/node"
 CLI="$ROOT/program/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js"
 PROFILE=bizbridge
-PROFDIR="$ROOT/runtime/profiles/$PROFILE"
+PROFDIR="$ROOT/dsh-home/profiles/$PROFILE"
 
 # 可选：含 Python（python-docx）的运行时，供 Office 技能使用 —— 本包不自带 Python。
 # 探测标准位置；不存在时该变量保持未设，profile 配置里的 Office 技能两行随之禁用，
@@ -600,7 +606,7 @@ fi
 if [ -n "$FRESH" ] || [ ! -f "$PROFDIR/cordis.patch.yml" ]; then
   cp "$ROOT/program/templates/cordis.patch.yml" "$PROFDIR/cordis.patch.yml"
   echo "[bizbridge] profile config written: $PROFDIR/cordis.patch.yml"
-  echo "[bizbridge]   set webServer port in it; add clients under runtime/clients/"
+  echo "[bizbridge]   set webServer port in it; add clients under dsh-home/dsh-biz-bridge-home/runtime/clients/"
 fi
 echo "[bizbridge] starting ..."
 exec "$NODE" "$CLI" --profile "$PROFILE"
@@ -614,26 +620,26 @@ exec "$NODE" "$CLI" --profile "$PROFILE"
 }
 
 // dsh-web：启动**同一份包内**的 dsh web，用于配置模型与凭据。
-// 与 dsh-biz-bridge 同一套约定（包内 Node + 包内 CLI + DSH_HOME=包内 runtime），
-// 所以两个 profile 共享 runtime/ 下的 settings.yaml 与 .credentials.yaml ——
+// 与 dsh-biz-bridge 同一套约定（包内 Node + 包内 CLI + DSH_HOME=包内 dsh-home），
+// 所以两个 profile 共享 dsh-home/ 下的 settings.yaml 与 .credentials.yaml ——
 // 在 web 里配的模型，桥那边直接读得到（设置与凭据都热生效，无需重启）。
 // 它不装载桥插件，只是同一台机器上的第二个浏览器面。
 if (isWinTarget) {
   writeText(join(outDir, 'dsh-web.cmd'), String.raw`@echo off
 setlocal enabledelayedexpansion
 set "ROOT=%~dp0"
-set "DSH_HOME=%ROOT%runtime"
+set "DSH_HOME=%ROOT%dsh-home"
 rem temp goes to a package-local writable dir: the user temp dir can be
 rem blocked for unsigned binaries by security software (EPERM on mkdtemp).
-set "TEMP=%ROOT%runtime\tmp"
-set "TMP=%ROOT%runtime\tmp"
+set "TEMP=%ROOT%dsh-home\tmp"
+set "TMP=%ROOT%dsh-home\tmp"
 if not exist "%TEMP%" mkdir "%TEMP%"
 set "PATH=%ROOT%program\node;%ROOT%program\dsh\node_modules\.bin;%PATH%"
 cd /d "%ROOT%"
 set "NODE=%ROOT%program\node\node.exe"
 set "CLI=%ROOT%program\dsh\node_modules\@deepseek-ai\dsh\lib\bin.js"
 set "PROFILE=web"
-set "PROFDIR=%ROOT%runtime\profiles\%PROFILE%"
+set "PROFDIR=%ROOT%dsh-home\profiles\%PROFILE%"
 rem 避开 DSH 默认的 3080：桥在 42731，web 面固定 42730。
 rem --port 放在 %* 之前，所以传参仍可覆盖（Commander 后者优先）。
 set "PORT=42730"
@@ -700,17 +706,17 @@ exit /b %ERRORLEVEL%`, { crlf: true })
 # 之后打开 Plugins 页即可看到「业务桥接服务」面板。
 # 与 dsh-biz-bridge.sh 共享 DSH_HOME：在 web 里配的模型与凭据桥那边直接读得到。
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-export DSH_HOME="$ROOT/runtime"
+export DSH_HOME="$ROOT/dsh-home"
 # keep temp inside the package: the system temp dir may be unwritable
 # for these binaries under a hardened host.
-export TMPDIR="$ROOT/runtime/tmp"
+export TMPDIR="$ROOT/dsh-home/tmp"
 mkdir -p "$TMPDIR"
 export PATH="$ROOT/program/node/bin:$ROOT/program/dsh/node_modules/.bin:$PATH"
 cd "$ROOT"
 NODE="$ROOT/program/node/bin/node"
 CLI="$ROOT/program/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js"
 PROFILE=web
-PROFDIR="$ROOT/runtime/profiles/$PROFILE"
+PROFDIR="$ROOT/dsh-home/profiles/$PROFILE"
 # 避开 DSH 默认的 3080：桥在 42731，web 面固定 42730。
 PORT=42730
 
@@ -789,7 +795,7 @@ dsh-biz-bridge.cmd
 第一次运行脚本会做三件事，然后启动服务：
 
 1. 把插件装进 profile（内部调用 \`dsh plugin add\`，用**绝对路径**，不涉及 \`./\` 前缀）
-2. 把 \`program/templates/cordis.patch.yml\` 播种为 profile 配置（\`runtime/profiles/bizbridge/cordis.patch.yml\`）
+2. 把 \`program/templates/cordis.patch.yml\` 播种为 profile 配置（\`dsh-home/profiles/bizbridge/cordis.patch.yml\`）
    —— **要改插件配置就编辑那个文件**（内网联调放开回调、denyTools、sandboxMode 等），
    profile 补丁是**冷配置，改完需重启服务**；client 公钥不走它，见 ③
 3. 启动服务
@@ -811,7 +817,7 @@ dsh-web.cmd
 > 端口固定为 **42730**（DSH 默认的 3080 已避开），由启动脚本以 \`--port\` 传入；
 > 自己传 \`--port\` 可覆盖。
 
-它启动的是**包内这套 DSH**（不是机器上装的那套），与本服务共用同一个 \`runtime/\` ——
+它启动的是**包内这套 DSH**（不是机器上装的那套），与本服务共用同一个 \`dsh-home/\` ——
 所以在这里配好的模型与凭据，桥服务直接读得到，**且改动即时生效、无需重启**。
 
 首次运行 dsh-web 脚本会先把随包插件装进 \`web\` profile（之后 Plugins 页可见
@@ -824,18 +830,18 @@ dsh-web.cmd
 
 ### ③ 配业务方 client 公钥
 
-公钥表在 \`runtime/clients/\`，**改动即时生效、不需要重启**：
+公钥表在 \`dsh-home/dsh-biz-bridge-home/runtime/clients/\`，**改动即时生效、不需要重启**：
 
 \`\`\`text
-runtime/clients/clients.json     [{ "clientId": "...", "scope": [...], "enabled": true }]
-runtime/clients/<clientId>.pem   该 client 的公钥（整段原文粘贴）
+dsh-home/dsh-biz-bridge-home/runtime/clients/clients.json     [{ "clientId": "...", "scope": [...], "enabled": true }]
+dsh-home/dsh-biz-bridge-home/runtime/clients/<clientId>.pem   该 client 的公钥（整段原文粘贴）
 \`\`\`
 
 **公钥从哪来**：起服务后打开 \`http://127.0.0.1:42731/bizbridge/static/utils.html\`
 （静态页无需认证、纯本地运算、不发任何网络请求）生成密钥对，把它给出的**公钥**
-存成 \`runtime/clients/<clientId>.pem\`，并在 \`clients.json\` 里登记一行。
+存成 \`dsh-home/dsh-biz-bridge-home/runtime/clients/<clientId>.pem\`，并在 \`clients.json\` 里登记一行。
 
-> 字段与格式说明见 \`runtime/README.txt\`（JSON 本身写不了注释）。
+> 字段与格式说明见 \`dsh-home/README.txt\`（JSON 本身写不了注释）。
 > \`enabled: false\` 即停用该 client，不必删文件。
 
 ### ④ 读 Office 文档（可选）
@@ -919,15 +925,15 @@ location /bizbridge/ {
 
 ## 交付前自检（重要）
 
-确认本目录 \`runtime/\` 下**只有 README.txt**。
+确认本目录 \`dsh-home/\` 下**只有 README.txt**。
 
-一旦在本目录**原地**运行过启动脚本，\`runtime/\` 就会长出 \`profiles/\` \`.credentials.yaml\`
-\`data/\` \`logs/\` —— 此时本目录**不再是干净交付物**，而**没有任何标记能看出来**。
-所以：验收请在**副本**上做；打包带走前先确认 \`runtime/\` 是干净的。
+一旦在本目录**原地**运行过启动脚本，\`dsh-home/\` 就会长出 \`profiles/\` \`.credentials.yaml\`
+\`settings.yaml\` \`tmp/\` —— 此时本目录**不再是干净交付物**，而**没有任何标记能看出来**。
+所以：验收请在**副本**上做；打包带走前先确认 \`dsh-home/\` 是干净的。
 
 ## 升级
 
-替换 \`program/\`，\`runtime/\` 原地保留（配置与数据都在 runtime 下），然后**重新运行启动脚本**。
+替换 \`program/\`，\`dsh-home/\` 原地保留（profile、配置与数据都在 dsh-home 下），然后**重新运行启动脚本**。
 
 脚本会比对 profile 里记录的插件包名与随包 tgz 的名称：**不一致就自动重装**，
 不需要手工执行 \`dsh plugin add\`，也不会碰你改过的配置。

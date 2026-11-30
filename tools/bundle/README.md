@@ -71,8 +71,9 @@ dsh-biz-bridge-<插件版本>-<平台>/
 │  ├─ dsh/                     DSH 安装树 + pnpm
 │  ├─ packages/                插件 tgz
 │  └─ templates/               配置模板
-├─ runtime/                    数据根（DSH_HOME 与插件 runtime.path 同指此处）
-│  └─ README.txt               目录说明；首启后长出 clients/ data/ logs/ profiles/…
+├─ dsh-home/                   本包 DSH_HOME（插件私有 home，两个启动器共用）
+│  └─ README.txt               目录说明；首启后长出 profiles/ settings.yaml tmp/…
+│                               以及 dsh-biz-bridge-home/runtime/（插件数据根）
 ├─ dsh-biz-bridge.cmd / .sh    启动桥服务（一键：自行完成首次安装 / 升级重装 / 配置播种）
 ├─ dsh-web.cmd / .sh           启动包内 dsh web（配模型与凭据用，端口 42730）
 ├─ fix-sandbox-acl.cmd / .ps1  运维脚本（仅 Windows 目标）：修 DSH 沙箱拿不到工作区权限的问题
@@ -87,18 +88,19 @@ dsh-biz-bridge-<插件版本>-<平台>/
 > 无参数只检测，`--fix` 才加授权（不需要管理员，且打印回滚命令）。
 > 放到**用户目录**下的包默认就有该权限，无需此脚本。
 
-产物只带运行期的**骨架与说明**：`clients/`（client 公钥表）、`profiles/`、`data/`、`logs/`、
-`workspace/`、`settings.yaml`、`.credentials.yaml` 都在首启后生成。
+产物只带运行期的**骨架与说明**：`dsh-home/` 下只有 `README.txt`；`profiles/`、`settings.yaml`、
+`.credentials.yaml`、`tmp/` 都在首启后生成。插件数据根固定在 `dsh-home/dsh-biz-bridge-home/runtime/`
+（`clients/` 公钥表、`data/`、`logs/`、`workspace/`）。
 
-两个启动器都用包内运行时，且共用同一个 `runtime/`，所以 `dsh-web` 里配的模型桥服务直接读得到。
+两个启动器都用包内运行时，且共用同一个 `dsh-home/`，所以 `dsh-web` 里配的模型桥服务直接读得到。
 模型与凭据请走 `dsh-web`，不要手工编辑 DSH 的配置文件。
 
 产物体积数百 MB（含 Node 与 DSH 安装树），输出到 `dist/`，不入库。
 
 ## 交付前自检
 
-`runtime/` 既是交付内容，又是运行数据区。一旦**在原地**把服务跑起来，它就会长出 `profiles/`
-`data/` `logs/` 等——该目录**不再是干净交付物**，而且看不出区别。
+`dsh-home/` 既是交付内容，又是运行数据区。一旦**在原地**把服务跑起来，它就会长出 `profiles/`
+`settings.yaml` `tmp/` 等——该目录**不再是干净交付物**，而且看不出区别。
 
 ```bash
 node tools/bundle/bundle.mjs --check dist/dsh-biz-bridge-0.1.4-win-x64
@@ -132,4 +134,4 @@ Linux / macOS 解压需要系统 `tar`；目标为 Linux 且用到 `.tar.xz` 时
 | `插件包不存在` | 先 `pnpm install && pnpm build && npm run release` |
 | 下载或安装失败 | 换 `--node-dist-mirror` / 配 registry；完全离线用 `--node-source` |
 | 校验和不匹配 | 下载中断或镜像不同步；脚本已删除坏包，重跑即可 |
-| `--check` 报 `runtime/ 已被运行污染` | 该目录已被当数据目录用过；重新构建 |
+| `--check` 报 `dsh-home/ 已被运行污染` | 该目录已被当数据目录用过；重新构建 |

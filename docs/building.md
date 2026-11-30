@@ -73,7 +73,7 @@ node tools/bundle/bundle.mjs --check dist/<包名>  # 交付前自检
 - 配置项（钉死的 DSH / pnpm / Node 版本、目标平台、镜像、输出目录）见该目录 README。
 - **产物不入库**：输出到 `dist/`，中间物在 `.work/`，两者均已在 `.gitignore` 内。
 - `--skip-fetch` 可只验证组装逻辑不联网；`--node-source <目录>` 可离线用本地 Node。
-- `--check` 会拦截"被原地跑过"的目录（`runtime/` 里长出 `profiles/` `data/` 等即不再是干净交付物）。
+- `--check` 会拦截"被原地跑过"的目录（`dsh-home/` 里长出 `profiles/` `settings.yaml` 等即不再是干净交付物）。
 
 ## 6. 常见问题
 

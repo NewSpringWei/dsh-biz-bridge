@@ -23,9 +23,10 @@
 import { mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { SERVICE_DB_RELATIVE_PATH } from './paths.ts'
 
-/** 服务库相对 DSH_HOME 的路径（与 runtime 的默认 runtime.path 对齐）。 */
-export const SERVICE_DB_PATH = join('data', 'dsh-biz-bridge.db')
+/** 服务库相对 DSH_HOME 的路径（与数据根 `<DSH_HOME>/dsh-biz-bridge-home/runtime/` 对齐）。 */
+export const SERVICE_DB_PATH = SERVICE_DB_RELATIVE_PATH
 
 /** 缺省值：与便携包模板 program/templates/cordis.patch.yml 里的 webserver 行一致。 */
 export const DEFAULT_SERVICE_PROFILE = 'bizbridge'

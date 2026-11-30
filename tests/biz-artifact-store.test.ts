@@ -86,8 +86,8 @@ test('upload：服务端 sha256、落盘路径与行字段', () => {
     assert.equal(row.size, SDK.byteLength)
     assert.equal(row.published, false)
     assert.equal(row.uploaded_by, 'tester')
-    assert.equal(row.path, join('C:\\runtime\\capabilities', 'chat', '1.0.0', 'sdk.js'))
-    assert.deepEqual(fs.files.get(row.path), SDK)
+    assert.equal(row.path, 'chat/1.0.0/sdk.js', '行里记相对数据根的路径，数据根搬家后仍可读')
+    assert.deepEqual(fs.files.get(join('C:\\runtime\\capabilities', row.path)), SDK)
     assert.equal(fs.files.size, 1, '临时文件应已 rename 掉')
   } finally {
     db.close()
@@ -198,8 +198,26 @@ test('readBytes：读回原内容；文件缺失 → E_ARTIFACT_NOT_FOUND', () =
   try {
     const row = artifacts.upload({ slug: 'chat', version: '1.0.0', fileName: 'sdk.js', bytes: SDK })
     assert.deepEqual(artifacts.readBytes(row), SDK)
-    fs.files.delete(row.path)
+    fs.files.delete(join('C:\\runtime\\capabilities', row.path))
     assert.throws(() => artifacts.readBytes(row), ArtifactNotFoundError)
+  } finally {
+    db.close()
+  }
+})
+
+test('readBytes：旧数据的绝对路径按 capabilities/<tail> 重定位到当前数据根', () => {
+  const { db, fs, artifacts } = open()
+  try {
+    const row = artifacts.upload({ slug: 'chat', version: '1.0.0', fileName: 'sdk.js', bytes: SDK })
+    const absolute = join('C:\\runtime\\capabilities', row.path)
+    db.prepare('UPDATE biz_artifact SET path = ? WHERE id = ?').run(
+      'D:\\old-root\\capabilities\\chat\\1.0.0\\sdk.js',
+      row.id,
+    )
+    const moved = artifacts.byId(row.id)
+    if (moved === null) throw new Error('artifact row disappeared')
+    assert.deepEqual(artifacts.readBytes(moved), SDK, '文件实际在当前根下，按尾部重定位')
+    assert.ok(fs.files.has(absolute))
   } finally {
     db.close()
   }

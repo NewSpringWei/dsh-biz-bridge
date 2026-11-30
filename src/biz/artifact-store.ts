@@ -2,7 +2,8 @@
  * SDK 制品存储（P4 §3.3，v3 重构）。
  *
  * - 能力不再绑定 client，制品按能力 slug 归集：
- *   `<rootDir>/<slug>/<version>/sdk.js`（旧数据的绝对路径仍记在行里，可继续读取）。
+ *   `<rootDir>/<slug>/<version>/sdk.js`。行里记的是相对 rootDir 的路径，
+ *   整个数据根搬家后仍可读；旧数据里的绝对路径在文件缺失时按尾部重定位。
  * - 只接受单个 `.js`，默认上限 2 MiB；sha256 由服务端计算。
  * - 版本号由使用者填写三段式（0..999），系统只校验格式与唯一性，不比较大小。
  * - 先写同目录临时文件再 rename（同分区原子替换），避免读到半截文件。
@@ -11,7 +12,7 @@
 
 import { createHash, randomBytes } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync, existsSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 import type { DbConnection } from '../core/db.ts'
 import { nowIso } from '../core/db.ts'
 import {
@@ -34,7 +35,7 @@ export interface ArtifactRow {
   version: string
   sha256: string
   size: number
-  /** 落盘绝对路径。 */
+  /** 相对 capabilities 根的路径（旧数据可能仍是绝对路径）。 */
   path: string
   uploaded_by: string | null
   uploaded_at: string
@@ -146,6 +147,7 @@ export class ArtifactStore {
 
     const sha256 = createHash('sha256').update(input.bytes).digest('hex')
     const finalPath = join(this.rootDir, capability.slug, version, 'sdk.js')
+    const relativePath = `${capability.slug}/${version}/sdk.js`
     const tmpPath = `${finalPath}.tmp-${process.pid}-${randomBytes(6).toString('hex')}`
     this.fs.mkdirSync(dirname(finalPath), { recursive: true })
     try {
@@ -172,7 +174,7 @@ export class ArtifactStore {
         version,
         sha256,
         input.bytes.byteLength,
-        finalPath,
+        relativePath,
         input.uploadedBy ?? null,
         now,
         input.description ?? '',
@@ -251,10 +253,25 @@ export class ArtifactStore {
 
   /** 读制品字节（校验仍在磁盘上；缺文件按不存在处理）。 */
   readBytes(row: ArtifactRow): Buffer {
-    if (!this.fs.existsSync(row.path)) {
-      throw new ArtifactNotFoundError(`artifact file is missing on disk: ${row.version}`, { id: row.id, path: row.path })
+    const file = this.resolvePath(row)
+    if (!this.fs.existsSync(file)) {
+      throw new ArtifactNotFoundError(`artifact file is missing on disk: ${row.version}`, { id: row.id, path: file })
     }
-    return this.fs.readFileSync(row.path)
+    return this.fs.readFileSync(file)
+  }
+
+  /**
+   * 把行里的 path 解析成当前数据根下的绝对路径。
+   *
+   * 新数据写的是相对 capabilities 根的 `slug/version/sdk.js`；旧数据可能记着
+   * 旧数据根的绝对路径 —— 数据根搬家后文件不在，就按 `capabilities/<tail>`
+   * 把尾部重新拼到当前根上。
+   */
+  private resolvePath(row: ArtifactRow): string {
+    if (!isAbsolute(row.path)) return join(this.rootDir, row.path)
+    if (this.fs.existsSync(row.path)) return row.path
+    const match = /[\\/]capabilities[\\/](.+)$/.exec(row.path)
+    return match === null ? row.path : join(this.rootDir, match[1].replace(/\\/g, '/'))
   }
 
   /** 某能力的全部制品版本（从新到旧）。 */

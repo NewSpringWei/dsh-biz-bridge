@@ -27,6 +27,7 @@ export type DshVersionSource = 'app-boot' | 'argv' | 'env' | null
  * - `stopped`：可托管，已确认停止
  * - `orphaned`：流水里有 started 行，但进程已死（被强杀）
  * - `conflicted`：进程在、health 不应答（启动中 / 端口被占 / 不是本服务）
+ * - `external`：本 home 没有活实例，但配置端口被别的 DSH_HOME 的实例占着（只展示、不接管）
  *
  * 只增不改：P1/P2 的读者不认识新值时按「未知态」处理即可。
  */
@@ -36,6 +37,7 @@ export type PanelServiceState =
   | 'stopped'
   | 'orphaned'
   | 'conflicted'
+  | 'external'
 
 /** 宿主自身的事实（诊断用，页面「环境」区块展示）。 */
 export interface PanelHostInfo {
@@ -54,13 +56,21 @@ export interface PanelHostInfo {
   hasWebStartup: boolean
 }
 
-/** 托管环境是否可用（便携包形态才可拉起 bizbridge profile）。 */
+/** 运行时定位是否可用（CLI 与已安装的服务 profile 插件都就位才可拉起 bizbridge）。 */
 export interface PanelHostingInfo {
   available: boolean
-  /** 不可用原因短码：`no-cli` / `no-bundle` / `no-package`；可用时为 null。 */
+  /** 不可用原因短码：`no-cli` / `no-plugin` / `no-package`；可用时为 null。 */
   reason: string | null
   /** 不可用时的用户提示（不是错误堆栈）。 */
   hint: string | null
+}
+
+/** 外部实例（占着配置端口、不属于本 DSH_HOME 流水）；只展示，不提供启停。 */
+export interface PanelExternalInfo {
+  pid: number | null
+  port: number
+  origin: string
+  version: string | null
 }
 
 /** runtime 运行态；未运行时为 null。 */
@@ -96,6 +106,8 @@ export interface PanelStatus {
   /** 当前可执行动作：start / stop / cleanup / logs；空数组时页面不出现按钮。 */
   actions: string[]
   runtime: PanelRuntimeInfo | null
+  /** state=external 时的外部实例信息；其余状态为 null。 */
+  external: PanelExternalInfo | null
   hosting: PanelHostingInfo
   /** `service_config` 表当前值（面板配置卡的读写对象）。 */
   serviceConfig: PanelServiceConfigView
@@ -233,6 +245,8 @@ export interface PanelRuntimeViewInput {
   reason: string
   actions: string[]
   runtime: PanelRuntimeInfo | null
+  /** state=external 时的外部实例信息；其余状态为 null。 */
+  external: PanelExternalInfo | null
   hosting: PanelHostingInfo
   serviceConfig: PanelServiceConfigView
   /** 日志尾部；探测时未包含日志则为空数组。 */
@@ -253,6 +267,7 @@ export function composePanelStatus(
     serviceProfile,
     actions: view.actions,
     runtime: view.runtime,
+    external: view.external,
     hosting: view.hosting,
     serviceConfig: view.serviceConfig,
     host: readHostInfo(ctx),

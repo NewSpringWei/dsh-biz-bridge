@@ -23,6 +23,7 @@ import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { resolveDshHome } from '../service/descriptor.ts'
+import { bridgeRuntimeDir } from '../service/paths.ts'
 
 /** 打开日志目录（POST）。 */
 export const PANEL_OPEN_LOGS_PATH = '/bizbridge/panel/open-logs'
@@ -38,9 +39,9 @@ export interface OpenLogsOutcome {
   }
 }
 
-/** 日志目录：按 layout 约定推断 `<DSH_HOME>/logs`。 */
+/** 日志目录：数据根按 DSH_HOME 推导（`<DSH_HOME>/dsh-biz-bridge-home/runtime/logs`）。 */
 export function resolveLogsDir(): string {
-  return join(resolveDshHome(), 'logs')
+  return join(bridgeRuntimeDir(resolveDshHome()), 'logs')
 }
 
 /** 目录不存在时先补建：日志目录由服务首次启动产生，先点按钮的用户不该吃闭门羹。 */

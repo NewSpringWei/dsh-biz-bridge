@@ -68,6 +68,7 @@ window.__ModuleLoader__.load({
         stateStopped: '已停止',
         stateOrphaned: '进程残留',
         stateConflicted: '状态冲突',
+        stateExternal: '外部实例',
         actionStart: '启动',
         actionStop: '停止',
         actionStarting: '启动中…',
@@ -100,7 +101,11 @@ window.__ModuleLoader__.load({
         reasonManagedStopped: '服务已停止，可以启动。',
         reasonOrphan: '上次记录的实例进程已不在（被外部终止）；启动时会补一条终止记录并重新拉起。',
         reasonConflicting: '进程在但健康探针不应答，可能仍在启动，或端口被占用。',
-        reasonUnmanaged: '当前不是便携包形态，无法托管；请用 dsh-biz-bridge.cmd 手工部署。',
+        reasonForeignInstance: '配置端口被另一个 DSH_HOME 的桥接实例占用（不属于本实例流水），本面板不能接管它；请先停掉那个实例，或把服务端口改成其它值。',
+        runtimeExternal: '外部实例（非本 home）',
+        reasonUnmanaged: '当前运行环境不可托管：请从完整的 dsh 运行时（或便携包启动脚本）打开本面板。',
+        reasonNoPlugin: '服务 profile 还没安装插件：请先执行 dsh plugin --profile <profile> add <tgz 绝对路径>。',
+        reasonNoCli: '无法定位 dsh CLI：请从 dsh 运行时或便携包启动脚本打开本面板。',
         reasonP1: 'P1 范围内只提供只读面板；能力服务、SDK 与托管在后续阶段接入。',
         reasonGeneric: '当前阶段尚未接入托管能力。',
         instancesTitle: '实例记录',
@@ -171,6 +176,7 @@ window.__ModuleLoader__.load({
         stateStopped: 'Stopped',
         stateOrphaned: 'Orphaned',
         stateConflicted: 'Conflicted',
+        stateExternal: 'External instance',
         actionStart: 'Start',
         actionStop: 'Stop',
         actionStarting: 'Starting…',
@@ -203,7 +209,11 @@ window.__ModuleLoader__.load({
         reasonManagedStopped: 'The service is stopped and can be started.',
         reasonOrphan: 'The last recorded instance is gone (terminated from outside); starting appends a killed record and launches a new one.',
         reasonConflicting: 'The process is alive but the health probe does not answer — still starting, or the port is taken.',
-        reasonUnmanaged: 'This is not the portable bundle layout, so the service cannot be supervised; deploy with dsh-biz-bridge.cmd.',
+        reasonForeignInstance: 'The configured port is held by a bridge instance from another DSH_HOME (it is not in this instance log), so this panel cannot supervise it. Stop that instance first, or change the service port.',
+        runtimeExternal: 'External instance (not this DSH_HOME)',
+        reasonUnmanaged: 'This runtime cannot be supervised; open the panel from a complete dsh runtime (or a portable bundle launcher).',
+        reasonNoPlugin: 'The service profile has no dsh-biz-bridge plugin yet; install it with dsh plugin --profile <profile> add <path-to-tgz>.',
+        reasonNoCli: 'Could not locate a dsh CLI; open this panel from a dsh runtime or a portable bundle launcher.',
         reasonP1: 'P1 only ships a read-only panel; capability service, SDK and supervision arrive in later phases.',
         reasonGeneric: 'Supervision is not wired yet at this stage.',
         instancesTitle: 'Instance log',
@@ -359,7 +369,7 @@ window.__ModuleLoader__.load({
     /** Map the panel's state word onto a StateDot state. */
     function dotOf(state) {
       if (state === 'started') return 'done'
-      if (state === 'orphaned' || state === 'conflicted') return 'warning'
+      if (state === 'orphaned' || state === 'conflicted' || state === 'external') return 'warning'
       return 'idle'
     }
 
@@ -369,6 +379,7 @@ window.__ModuleLoader__.load({
       if (state === 'stopped') return t('stateStopped')
       if (state === 'orphaned') return t('stateOrphaned')
       if (state === 'conflicted') return t('stateConflicted')
+      if (state === 'external') return t('stateExternal')
       if (state === 'unmanaged') return t('stateUnmanaged')
       return t('stateUnknown')
     }
@@ -393,7 +404,10 @@ window.__ModuleLoader__.load({
       if (reason === 'stopped') return t('reasonManagedStopped')
       if (reason === 'stale-instance') return t('reasonOrphan')
       if (reason === 'process-alive-but-unhealthy') return t('reasonConflicting')
+      if (reason === 'foreign-instance') return t('reasonForeignInstance')
       if (reason === 'no-bundle') return t('reasonUnmanaged')
+      if (reason === 'no-plugin') return t('reasonNoPlugin')
+      if (reason === 'no-cli') return t('reasonNoCli')
       if (reason === 'p1-scope') return t('reasonP1')
       return reason === undefined || reason === '' ? t('reasonGeneric') : String(reason)
     }
@@ -557,6 +571,17 @@ window.__ModuleLoader__.load({
             ? h('div', { style: style.error }, h(StateDot, { state: 'error' }), facts.error)
             : h('div', { style: style.hint }, reasonTextOf(t, status?.reason))),
         h('div', { style: style.cardBody }, runtimeRows),
+        status?.external !== null && status?.external !== undefined
+          ? h('div', { style: style.cardBody }, factRow(
+              t,
+              t('runtimeExternal'),
+              [
+                status.external.pid === null ? null : `PID ${status.external.pid}`,
+                status.external.version === null ? null : `v${status.external.version}`,
+                status.external.origin,
+              ].filter(part => part !== null && part !== '').join(' · '),
+            ))
+          : null,
         h('div', { style: style.cardBody },
           h('div', { style: style.portBlock },
             h('div', { style: style.portRow },

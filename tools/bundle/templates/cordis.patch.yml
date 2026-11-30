@@ -1,10 +1,12 @@
 # dsh-biz-bridge profile 配置模板（便携包用）
 #
 # 构建时由 tools/bundle/bundle.mjs 复制进产物 program/templates/。
-# 部署时把它复制到 <包根>/runtime/profiles/bizbridge/cordis.patch.yml 再按注释修改。
+# 部署时把它复制到 <包根>/dsh-home/profiles/bizbridge/cordis.patch.yml 再按注释修改。
 #
-# 路径说明：runtime.path 用相对路径 ./runtime，由 wrapper 固定的 cwd（包根）解析，
-# 因此整个目录换盘/换机器/改名都不必改配置。
+# 路径说明：runtime.path 写成 dshHomePath('dsh-biz-bridge-home', 'runtime')，
+# 即 <DSH_HOME>/dsh-biz-bridge-home/runtime —— 数据落在 DSH_HOME 之下，
+# 因此整个目录换盘/换机器/改名、或换用宿主机自带的 DSH_HOME 都不必改配置
+# （便携包启动器把 DSH_HOME 设为 <包根>/dsh-home）。
 
 # 1) HTTP 载体：插件的 /bizbridge 前缀挂在它上面
 - insert:
@@ -87,25 +89,28 @@
 
 # 3) API Key **不在这里**。
 #    llm-deepseek 只认环境变量名（apiKeyEnv，默认 DEEPSEEK_API_KEY），
-#    secret 落在 <包根>/runtime/.credentials.yaml。
+#    secret 落在 <DSH_HOME>/.credentials.yaml（便携包即 <包根>/dsh-home/.credentials.yaml）。
 #    **别手改那个文件**：用 dsh-web.cmd 启动官方设置界面填写，由官方途径写入。
 
 # 4) 插件配置
 - id: dsh-biz-bridge
   config:
     runtime:
-      # 相对路径按 DSH 进程 cwd 解析；wrapper 固定 cwd=包根，故整个目录可搬移。
-      path: ./runtime
+      # 数据根固定为 <DSH_HOME>/dsh-biz-bridge-home/runtime；
+      # 用 dshHomePath 表达式即跟随启动进程的 DSH_HOME，不依赖 cwd。
+      path: !!js "dshHomePath('dsh-biz-bridge-home', 'runtime')"
     database:
       journalMode: "WAL"
       busyTimeout: 5000
     auth:
       timestampWindow: 300
       nonceCacheSize: 10000
-      # client 公钥表**不在这里** —— 它在 <runtime>/clients/ 下，改动即时生效、无需重启：
+      # client 公钥表**不在这里** —— 它在 <DSH_HOME>/dsh-biz-bridge-home/runtime/clients/ 下，
+      # 改动即时生效、无需重启：
       #   clients/clients.json     [{ clientId, scope, enabled }]
       #   clients/<clientId>.pem   该 client 的公钥（SPKI PEM，整段原文）
-      # 详见 runtime/README.txt。本键只在那个目录尚未建立时作为**一次性迁移来源**，
+      # 详见 <DSH_HOME>/dsh-biz-bridge-home/runtime/README.txt。
+      # 本键只在那个目录尚未建立时作为**一次性迁移来源**，
       # 之后不再参与运行；首次部署保持空数组即可（空表 = 所有 API 返回 401、静态页可达）。
       clients: []
     scheduler:

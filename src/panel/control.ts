@@ -10,6 +10,7 @@
  *   started      → 正在跑且健康
  *   orphaned     → 流水里有 started 行，但进程已死（被强杀）
  *   conflicted   → 进程在、health 不应答（刚启动 / 端口被占 / 非本服务）
+ *   external     → 本 home 没有活实例，配置端口被别的 DSH_HOME 的实例占着（只展示、不接管）
  *
  * 所有判定都基于 `service_instance_log`（见 service/store.ts）：面板不读任何
  * 发现文件，只看流水 + pid 存活 + `/bizbridge/health` 自证。
@@ -26,8 +27,9 @@ import {
 } from '../service/launcher.ts'
 import { openServiceStore, resolveServiceDbPath, type ServiceConfig, type ServiceStore } from '../service/store.ts'
 import { resolveLogsDir } from './open-logs.ts'
-import { probeService, type ServiceProbe } from '../service/probe.ts'
+import { probeService, type ProbeState, type ServiceProbe } from '../service/probe.ts'
 import type {
+  PanelExternalInfo,
   PanelHostingInfo,
   PanelRuntimeInfo,
   PanelServiceConfigView,
@@ -42,6 +44,8 @@ export interface PanelRuntimeView {
   /** 当前可执行的动作：start / stop / logs。 */
   actions: string[]
   runtime: PanelRuntimeInfo | null
+  /** state=external 时的外部实例信息（只展示，不接管）。 */
+  external: PanelExternalInfo | null
   /** 托管环境（便携包）是否可用。 */
   hosting: PanelHostingInfo
   /** `service_config` 表的当前值。 */
@@ -76,6 +80,51 @@ function runtimeOf(probe: ServiceProbe): PanelRuntimeView['runtime'] {
   }
 }
 
+function externalOf(probe: ServiceProbe, config: ServiceConfig): PanelExternalInfo | null {
+  if (probe.state !== 'external' || probe.external === null) return null
+  return {
+    pid: probe.external.pid,
+    port: config.port,
+    origin: originOfRow(config.host, config.port),
+    version: probe.external.version,
+  }
+}
+
+/**
+ * 探测状态 → 面板状态/短码/动作。
+ *
+ * 纯函数，便于单测；托管环境不可用时只有 stale 还认「进程残留」，
+ * 其余一律 unmanaged（不知道 CLI 就不敢承诺能拉起）。
+ */
+export function mapProbeState(
+  probeState: ProbeState,
+  hostingAvailable: boolean,
+): { state: PanelServiceState; reason: string; actions: string[] } {
+  if (probeState === 'running') return { state: 'started', reason: 'healthy', actions: ['stop', 'logs'] }
+  if (probeState === 'unreachable') {
+    return { state: 'conflicted', reason: 'process-alive-but-unhealthy', actions: ['stop', 'logs'] }
+  }
+  if (probeState === 'external') {
+    // 外部实例没有本 home 的 uid/issuedAt，无法为它签名 shutdown：不给启停，只让看日志。
+    return { state: 'external', reason: 'foreign-instance', actions: ['logs'] }
+  }
+  if (probeState === 'stale') return { state: 'orphaned', reason: 'stale-instance', actions: hostingAvailable ? ['start'] : [] }
+  if (hostingAvailable) return { state: 'stopped', reason: 'stopped', actions: ['start', 'logs'] }
+  return { state: 'unmanaged', reason: 'no-cli', actions: [] }
+}
+
+/**
+ * 服务端口/宿主配置是否可改。
+ *
+ * 进程在跑（started / conflicted）时不可改：端口下次启动才生效，留着会让
+ * 界面显示的配置和实际监听端口对不上。外部实例占着端口时反而要允许改 ——
+ * 换个端口是用户绕开它的唯一出路，否则面板会一直提示「改端口」却不让改。
+ */
+export function configEditable(probeState: ProbeState, hostingAvailable: boolean): boolean {
+  if (!hostingAvailable) return false
+  return probeState === 'stopped' || probeState === 'stale' || probeState === 'external'
+}
+
 function originOfRow(host: string | null, port: number): string {
   const raw = host ?? '127.0.0.1'
   const shown = raw.includes(':') && !raw.startsWith('[') ? `[${raw}]` : raw
@@ -98,34 +147,32 @@ export async function buildRuntimeView(options: { includeLogs?: boolean } = {}):
   const hosting = {
     available: env.available,
     reason: env.reason,
-    hint: env.available ? null : '当前不是便携包形态：请用 dsh-biz-bridge.cmd / dsh plugin add 手工部署桥接服务',
+    hint: env.available ? null : hostingHint(env.reason),
   }
   const base = {
     runtime: runtimeOf(probe),
+    external: externalOf(probe, config),
     hosting,
     serviceConfig: {
       profile: config.profile,
       host: config.host,
       port: config.port,
-      // 进程在跑（started / conflicted）时一律不给改：端口 next start 才生效。
-      editable: env.available && (probe.state === 'stopped' || probe.state === 'stale'),
+      editable: configEditable(probe.state, env.available),
     },
     logTail: probe.logTail,
     logDir: resolveLogsDir(),
   }
-  if (probe.state === 'running') {
-    return { ...base, state: 'started', reason: 'healthy', actions: ['stop', 'logs'] }
-  }
-  if (probe.state === 'unreachable') {
-    return { ...base, state: 'conflicted', reason: 'process-alive-but-unhealthy', actions: ['stop', 'logs'] }
-  }
-  if (probe.state === 'stale') {
-    return { ...base, state: 'orphaned', reason: 'stale-instance', actions: env.available ? ['start'] : [] }
-  }
-  if (env.available) {
-    return { ...base, state: 'stopped', reason: 'stopped', actions: ['start', 'logs'] }
-  }
-  return { ...base, state: 'unmanaged', reason: 'no-bundle', actions: [] }
+  const mapped = mapProbeState(probe.state, env.available)
+  if (mapped.state === 'unmanaged') return { ...base, ...mapped, reason: env.reason ?? mapped.reason }
+  return { ...base, ...mapped }
+}
+
+/** 不可托管时给用户看的可执行提示（按运行时定位的缺失项区分）。 */
+function hostingHint(reason: string | null): string {
+  if (reason === 'no-plugin') return '服务 profile 还没安装插件：请先执行 dsh plugin --profile <profile> add <tgz 绝对路径>'
+  if (reason === 'no-cli') return '无法定位 dsh CLI：请从 dsh 运行时或便携包启动脚本打开本面板'
+  if (reason === 'no-package') return '便携包不完整：program/packages 里缺少 dsh-biz-bridge-*.tgz'
+  return '缺少可用的 dsh 运行时，无法托管桥接服务'
 }
 
 /** 启动动作 → HTTP 响应体。 */
@@ -134,9 +181,9 @@ export async function runStart(): Promise<{ status: number; body: unknown }> {
   const view = await buildRuntimeView()
   if (outcome.ok) return { status: 200, body: { ok: true, status: outcome.status, runtime: view.runtime, state: view.state } }
   const code =
-    outcome.status === 'already-running' || outcome.status === 'already-starting'
+    outcome.status === 'already-running' || outcome.status === 'already-starting' || outcome.status === 'foreign-instance'
       ? 409
-      : outcome.status === 'no-bundle'
+      : outcome.status === 'no-cli' || outcome.status === 'no-plugin' || outcome.status === 'no-package'
         ? 501
         : 500
   return { status: code, body: { ok: false, status: outcome.status, message: outcome.message, state: view.state } }

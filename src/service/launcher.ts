@@ -1,25 +1,46 @@
 /**
- * 服务启停（P3，panel 侧）。
+ * 服务启停（panel 侧）。
  *
- * 「托管环境」= 便携包形态：DSH_HOME 的兄弟目录里有 `program/`，其中带
- * node、dsh CLI、插件 tgz 与 profile 模板。web 面与桥接服务共用这一份
- * runtime，也共用同一份 node/CLI —— panel 进程内的 `process.execPath` 与
- * `process.argv[1]` 天然就是它们（便携包用 program/node/node.exe 起 dsh）。
+ * 进程模型：桥接服务是**独立进程**，由 panel 用 `node:child_process` 以 detached
+ * 方式拉起（不走 ctx.subprocess）；DSH GUI 退出后它继续存活。panel 只负责监控、
+ * 控制与把状态翻译给界面，自己从不承载 /bizbridge。
  *
- * 普通 DSH 安装（~/.dsh）没有 program/ 目录：start 会明确返回 `no-bundle`，
- * 页面提示改用 `dsh-biz-bridge.cmd` / `dsh plugin add` 手工部署。托管环境的
- * 探测是**只读**的，任何缺失都不会让面板报错。
+ * 运行时定位与安装形态解耦：tgz 是唯一核心交付物，「便携包」只是把同版本的 dsh
+ * 一起打进来的分发壳。因此这里不判断「是不是便携包」，只定位三样东西：
  *
- * 进程模型（红线 6）：detached 用 `node:child_process`，不走 `ctx.subprocess`。
+ *   1. DSH_HOME —— resolveDshHome()（DSH_HOME > 默认 ~/.dsh；便携包由启动脚本设置）
+ *   2. node + dsh CLI —— 便携包 program/ 优先；否则用宿主进程自己的 node / CLI
+ *   3. 插件是否已装进服务 profile —— 只看 profile/package.json，**不替用户安装**
+ *
+ * 安装是部署层的责任（`dsh plugin --profile bizbridge add <tgz 绝对路径>`），
+ * panel 只检测并给出可执行提示。数据根固定为
+ * `<DSH_HOME>/dsh-biz-bridge-home/runtime/`（见 service/paths.ts），由 profile 里的
+ * runtime.path 表达式解析，GUI 与 bridge 两个进程共享同一份。
+ *
+ * 失败语义（StartOutcome.status 短码）：
+ *   no-cli      找不到可用的 node / dsh CLI（宿主进程信息不完整）
+ *   no-plugin   服务 profile 里没有本插件（部署层还没装）
+ *   no-package  便携包 program/packages 里缺少插件 tgz（打包不完整）
+ *   spawn-failed / timeout / already-running / already-starting 见下
  */
 
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { basename, join, resolve } from 'node:path'
+import {
+  appendFileSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+} from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import { computeEsign } from './esign.ts'
 import { isProcessAlive, originOf, resolveDshHome } from './descriptor.ts'
 import { probeService, type ServiceProbe } from './probe.ts'
 import { ownVersion } from './runtime-endpoint.ts'
+import { BRIDGE_RUNTIME_PATH_EXPRESSION } from './paths.ts'
+import { renderProfilePatch } from './profile-template.ts'
 import type { ServiceConfig, ServiceEventRow, ServiceStore } from './store.ts'
 import { DEFAULT_SERVICE_PROFILE } from './store.ts'
 
@@ -32,91 +53,162 @@ export const START_TIMEOUT_MS = 90_000
 /** 停止时等优雅退出的上限，超时即强杀。 */
 export const STOP_GRACE_MS = 8_000
 
-/** 托管环境事实（只读探测结果）。 */
+/**
+ * 运行时定位结果（只读探测，不产生副作用）。
+ *
+ * available 的语义是「现在点启动能成功」：CLI 定位到了 **且** 服务 profile 已装插件。
+ * 不满足时 reason 说明缺哪一样，hint 由 panel 层翻译给用户。
+ */
 export interface HostingEnv {
-  /** 能否托管（找到便携包 program/ 结构）。 */
+  /** 能否直接启动（CLI 与已安装插件都就位）。 */
   available: boolean
-  /** 不可用原因短码：`no-bundle`（普通安装）/ `no-cli` / `no-package`。 */
+  /** 不可用原因短码：`no-cli` / `no-plugin` / `no-package`；可用时为 null。 */
   reason: string | null
-  /** node 可执行文件。 */
+  /** 启动服务用的 node 可执行文件（便携包 program/node 或宿主进程自身）。 */
   nodePath: string
-  /** dsh CLI 入口（bin.js）。 */
+  /** dsh CLI 入口（bin.js）；定位失败时为空串。 */
   cliPath: string
-  /** 便携包包根；不可用时 null。 */
+  /** 便携包包根（启动 cwd 用）；宿主模式为 null。 */
   bundleRoot: string | null
-  /** profile 模板目录（program/templates）。 */
+  /** 便携包 profile 模板目录（program/templates）；宿主模式为 null。 */
   templatesDir: string | null
-  /** 随包插件 tgz。 */
+  /** 便携包里的插件 tgz；宿主模式或打包不完整时为 null。 */
   tgzPath: string | null
   dshHome: string
-  /** bizbridge profile 目录。 */
+  /** 服务 profile 目录（`<DSH_HOME>/profiles/<profile>`）。 */
   profileDir: string
 }
 
-/** 探测托管环境。找不到时返回 available=false 与原因，不抛。 */
+/** CLI 定位结果。 */
+interface DshCli {
+  nodePath: string
+  cliPath: string
+  bundleRoot: string | null
+}
+
+/**
+ * 探测运行时定位（只读，不建目录、不起进程、不改 profile）。
+ *
+ * @param profileName 服务 profile 名（默认 bizbridge）
+ */
 export function detectHostingEnv(profileName: string = SERVICE_PROFILE): HostingEnv {
   const dshHome = resolveDshHome()
   const profileDir = join(dshHome, 'profiles', profileName)
-  const nodePath = process.execPath
-  const argv1 = process.argv[1]
-  const cliPath = typeof argv1 === 'string' && argv1 !== '' ? argv1 : ''
-  const bundleRoot = resolve(dshHome, '..')
-  const templatesDir = join(bundleRoot, 'program', 'templates')
-  const packagesDir = join(bundleRoot, 'program', 'packages')
-  let tgzPath: string | null = null
-  try {
-    if (existsSync(packagesDir)) {
-      for (const entry of requireDir(packagesDir)) {
-        if (entry.startsWith('dsh-biz-bridge-') && entry.endsWith('.tgz')) {
-          tgzPath = join(packagesDir, entry)
-          break
-        }
-      }
-    }
-  } catch {
-    tgzPath = null
+  const cli = detectDshCli(dshHome)
+  const bundleTemplatesDir = cli?.bundleRoot === null || cli?.bundleRoot === undefined
+    ? null
+    : join(cli.bundleRoot, 'program', 'templates')
+  const templatesDir = bundleTemplatesDir !== null && existsSync(join(bundleTemplatesDir, 'cordis.patch.yml'))
+    ? bundleTemplatesDir
+    : null
+  const tgzPath = cli?.bundleRoot ? findBundleTgz(cli.bundleRoot) : null
+  const base = {
+    nodePath: cli?.nodePath ?? process.execPath,
+    cliPath: cli?.cliPath ?? '',
+    bundleRoot: cli?.bundleRoot ?? null,
+    templatesDir,
+    tgzPath,
+    dshHome,
+    profileDir,
   }
-  const hasTemplates = existsSync(join(templatesDir, 'cordis.patch.yml'))
-  if (!hasTemplates || cliPath === '') {
-    return {
-      available: false,
-      reason: cliPath === '' ? 'no-cli' : 'no-bundle',
-      nodePath,
-      cliPath,
-      bundleRoot: null,
-      templatesDir: null,
-      tgzPath: null,
-      dshHome,
-      profileDir,
-    }
+  if (cli === null) return { ...base, available: false, reason: 'no-cli' }
+  if (!profileHasPlugin(profileDir)) return { ...base, available: false, reason: 'no-plugin' }
+  // 便携包形态下模板与 tgz 必须成对出现：缺 tgz 说明包不完整。
+  if (cli.bundleRoot !== null && templatesDir !== null && tgzPath === null) {
+    return { ...base, available: false, reason: 'no-package' }
   }
-  if (tgzPath === null) {
-    return {
-      available: false,
-      reason: 'no-package',
-      nodePath,
-      cliPath,
-      bundleRoot,
-      templatesDir,
-      tgzPath: null,
-      dshHome,
-      profileDir,
-    }
-  }
-  return { available: true, reason: null, nodePath, cliPath, bundleRoot, templatesDir, tgzPath, dshHome, profileDir }
+  return { ...base, available: true, reason: null }
 }
 
-/** readdir 的小包装（避免在模块顶层 import 一堆 fs 函数）。 */
-function requireDir(dir: string): string[] {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const fs = process.getBuiltinModule('node:fs') as typeof import('node:fs')
-  return fs.readdirSync(dir)
+/**
+ * 优先使用便携包自带的运行时；否则用宿主进程正在跑的这一份。
+ *
+ * 桌面应用里 process.execPath 是 Electron 可执行文件、process.argv[1] 指向
+ * app.asar 里的某个模块，因此还要按 argv1 / execPath 向上找 dsh CLI。
+ */
+function detectDshCli(dshHome: string): DshCli | null {
+  const bundleRoot = resolve(dshHome, '..')
+  const bundleNode = process.platform === 'win32'
+    ? join(bundleRoot, 'program', 'node', 'node.exe')
+    : join(bundleRoot, 'program', 'node', 'bin', 'node')
+  const bundleCli = join(bundleRoot, 'program', 'dsh', 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js')
+  if (existsSync(bundleNode) && existsSync(bundleCli)) {
+    return { nodePath: bundleNode, cliPath: bundleCli, bundleRoot }
+  }
+  const argv1 = typeof process.argv[1] === 'string' ? process.argv[1] : ''
+  if (argv1 !== '' && isDshCliEntry(argv1)) {
+    return { nodePath: process.execPath, cliPath: argv1, bundleRoot: null }
+  }
+  const nearArgv = findDshCliNear(argv1)
+  if (nearArgv !== null) return { nodePath: process.execPath, cliPath: nearArgv, bundleRoot: null }
+  const nearExe = findDshCliNear(process.execPath)
+  if (nearExe !== null) return { nodePath: process.execPath, cliPath: nearExe, bundleRoot: null }
+  // 桌面应用：<安装目录>/resources/app.asar/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js
+  const exeDir = dirname(process.execPath)
+  for (const rel of [join('resources', 'app.asar', 'dsh'), join('resources', 'app', 'dsh')]) {
+    const cli = join(exeDir, rel, 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js')
+    if (existsSync(cli)) return { nodePath: process.execPath, cliPath: cli, bundleRoot: null }
+  }
+  return null
+}
+
+/** 候选路径本身是不是 dsh CLI 入口。 */
+function isDshCliEntry(candidate: string): boolean {
+  const normalized = candidate.replace(/\\/g, '/')
+  return normalized.includes('/@deepseek-ai/dsh/lib/bin.js') || normalized.includes('/@deepseek-ai/dsh/bin.js')
+}
+
+/** 从入口（或任意模块）向上找 dsh CLI（最多 8 层）。 */
+function findDshCliNear(entry: string): string | null {
+  if (entry === '') return null
+  let dir = dirname(resolve(entry))
+  for (let depth = 0; depth < 8; depth += 1) {
+    const candidates = [
+      join(dir, 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js'),
+      join(dir, 'dsh', 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js'),
+      join(dir, 'app.asar', 'dsh', 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js'),
+    ]
+    for (const candidate of candidates) {
+      if (existsSync(candidate)) return candidate
+    }
+    const parent = dirname(dir)
+    if (parent === dir) break
+    dir = parent
+  }
+  return null
+}
+
+/** 便携包 program/packages 里的插件 tgz（只用于诊断/提示，不用于安装）。 */
+function findBundleTgz(bundleRoot: string): string | null {
+  const packagesDir = join(bundleRoot, 'program', 'packages')
+  try {
+    for (const entry of readdirSync(packagesDir)) {
+      if (entry.startsWith('dsh-biz-bridge-') && entry.endsWith('.tgz')) return join(packagesDir, entry)
+    }
+  } catch {
+    return null
+  }
+  return null
+}
+
+/** profile 的插件是否已安装（只看 package.json 的 dependencies 键，不推断版本）。 */
+function profileHasPlugin(profileDir: string): boolean {
+  try {
+    const manifest = JSON.parse(readFileSync(join(profileDir, 'package.json'), 'utf8')) as {
+      dependencies?: Record<string, unknown>
+    }
+    return typeof manifest.dependencies === 'object'
+      && manifest.dependencies !== null
+      && typeof manifest.dependencies['dsh-biz-bridge'] === 'string'
+  } catch {
+    return false
+  }
 }
 
 /** spawn 结果的统一形状。 */
 export interface StartOutcome {
   ok: boolean
-  /** 短码：`started` / `already-running` / `no-bundle` / `spawn-failed` / `timeout`。 */
+  /** 短码：`started` / `already-running` / `already-starting` / `foreign-instance` / `no-cli` / `no-plugin` / `no-package` / `spawn-failed` / `timeout`。 */
   status: string
   runtime: ServiceProbe | null
   /** 面向人的补充说明。 */
@@ -130,43 +222,21 @@ export interface StopOutcome {
   message?: string
 }
 
-/** 确保 bizbridge profile 里有当前版本的插件，并把模板播进 profile（仅缺失时）。 */
-async function ensureProfile(env: HostingEnv, config: ServiceConfig): Promise<{ ok: boolean; message?: string }> {
-  const profilePackage = join(env.profileDir, 'package.json')
-  const tgzName = basename(env.tgzPath ?? '')
-  let needAdd = true
-  if (existsSync(profilePackage)) {
-    try {
-      needAdd = !readFileSync(profilePackage, 'utf8').includes(tgzName)
-    } catch {
-      needAdd = true
-    }
-  }
-  if (needAdd) {
-    if (existsSync(profilePackage)) {
-      await runCli(env, ['plugin', '--profile', config.profile, 'remove', 'dsh-biz-bridge'])
-    }
-    const add = await runCli(env, ['plugin', '--profile', config.profile, 'add', env.tgzPath ?? ''])
-    if (!add.ok) return { ok: false, message: `plugin add failed: ${trim(add.stderr) || trim(add.stdout)}` }
-  }
-  ensureProfilePatch(env, config)
-  return { ok: true }
-}
-
 /** patch 里必须有这行：runtime 子路径入口。缺了说明 profile 加载的是面板而不是服务。 */
 const RUNTIME_ENTRY_MARKER = 'dsh-biz-bridge/runtime'
 
 /** 用户自写 patch 时追加的受管块（不覆盖原有内容）。 */
 const MANAGED_PATCH_BLOCK = `
-# ── 由业务桥接服务的 web 面板托管器追加（P3）─────────────────────────
-# 桥接 profile 必须显式挂 runtime 子路径入口，并把随包 patch 的 GUI 面板行禁用；
+# ── 由业务桥接服务的 GUI 面板托管器追加 ─────────────────────────────
+# 服务 profile 必须显式挂 runtime 子路径入口，并把随包 patch 的 GUI 面板行禁用；
 # 否则 profile 里跑的是面板（包根 "." 出口），服务永远等不到 health。
+# 数据根由 dshHomePath 推到 <DSH_HOME>/dsh-biz-bridge-home/runtime/。
 - insert:
     - id: dsh-biz-bridge
       name: dsh-biz-bridge/runtime
       config:
         runtime:
-          path: ./runtime
+          path: !!js "${BRIDGE_RUNTIME_PATH_EXPRESSION}"
         models:
           syncFromProfile: web
 - id: bizbridge-panel
@@ -203,26 +273,55 @@ export function syncPatchPort(patchPath: string, port: number): boolean {
 }
 
 /**
- * 把 service_config 里的端口同步到**已存在**的 profile patch（不播种、不建目录）。
- * 保存配置时用；服务没装过就什么也不做。
+ * 旧 profile 的 runtime.path 归一化：把 `./runtime` 之类改写成
+ * `!!js "dshHomePath('dsh-biz-bridge-home', 'runtime')"`。
+ *
+ * 只用于「已存在的 profile patch」（比如从旧便携包模板播种出来的），让数据根
+ * 一次性迁到 DSH_HOME 下；找不到匹配就什么都不做。
  */
-export function syncStoredPatchPort(config: ServiceConfig): boolean {
-  const env = detectHostingEnv(config.profile)
-  if (!env.available) return false
-  return syncPatchPort(join(env.profileDir, 'cordis.patch.yml'), config.port)
+const RUNTIME_PATH_VALUE_RE = /(runtime:[ \t]*\n(?:[ \t]*#[^\n]*\n)*[ \t]*path:[ \t]*)([^\n]+)/
+
+function ensureRuntimePathExpression(patchPath: string): boolean {
+  let text = ''
+  try {
+    if (!existsSync(patchPath)) return false
+    text = readFileSync(patchPath, 'utf8')
+  } catch {
+    return false
+  }
+  const wanted = `!!js "${BRIDGE_RUNTIME_PATH_EXPRESSION}"`
+  const next = text.replace(RUNTIME_PATH_VALUE_RE, (_whole, head: string) => `${head}${wanted}`)
+  if (next === text) return false
+  try {
+    writeFileSync(patchPath, next, 'utf8')
+    return true
+  } catch {
+    return false
+  }
 }
 
 /**
- * 播种/修复 bizbridge profile 的 cordis.patch.yml。
+ * 把 service_config 里的端口同步到**已存在**的 profile patch（不播种、不建目录），
+ * 顺带归一化 runtime.path。保存配置时用；服务没装过就什么也不做。
+ */
+export function syncStoredPatchPort(config: ServiceConfig): boolean {
+  const patch = join(resolveDshHome(), 'profiles', config.profile, 'cordis.patch.yml')
+  const portChanged = syncPatchPort(patch, config.port)
+  const pathChanged = ensureRuntimePathExpression(patch)
+  return portChanged || pathChanged
+}
+
+/**
+ * 播种/修复服务 profile 的 cordis.patch.yml。
  *
  * `dsh plugin add` 会给新 profile 生成一个空数组 `[]`，bundles 里的
  * `dsh-biz-bridge` 于是按随包 patch 加载 —— 那是 panel 入口。这里保证 patch 里
  * 有模板全文（首次）或至少追加 runtime 入口行 + 禁用面板行（用户自写过时）。
- * 两种情况最后都把 webserver 端口对齐到 service_config。
+ * 便携包优先用随包模板（多 Office 技能两行）；宿主模式用内置模板。
+ * 两种情况最后都把 webserver 端口与 runtime.path 对齐。
  */
 function ensureProfilePatch(env: HostingEnv, config: ServiceConfig): void {
   const patch = join(env.profileDir, 'cordis.patch.yml')
-  const template = join(env.templatesDir ?? '', 'cordis.patch.yml')
   mkdirSync(env.profileDir, { recursive: true })
   let text = ''
   try {
@@ -231,8 +330,9 @@ function ensureProfilePatch(env: HostingEnv, config: ServiceConfig): void {
     text = ''
   }
   if (text.includes(RUNTIME_ENTRY_MARKER)) {
-    // 已有受管 patch：只把端口对齐到配置（改端口要重启生效，调用方已把关）。
+    // 已有受管 patch：只把端口/runtime.path 对齐到当前配置（调用方已把关「没在跑」）。
     syncPatchPort(patch, config.port)
+    ensureRuntimePathExpression(patch)
     return
   }
   const meaningful = text
@@ -241,33 +341,24 @@ function ensureProfilePatch(env: HostingEnv, config: ServiceConfig): void {
     .join('\n')
     .trim()
   if (meaningful === '' || meaningful === '[]') {
-    copyFileSync(template, patch)
+    const bundleTemplate = env.templatesDir === null ? null : join(env.templatesDir, 'cordis.patch.yml')
+    if (bundleTemplate !== null && existsSync(bundleTemplate)) {
+      copyFileSync(bundleTemplate, patch)
+    } else {
+      writeFileSync(patch, renderProfilePatch(config.port), 'utf8')
+    }
   } else {
     appendFileSync(patch, MANAGED_PATCH_BLOCK, 'utf8')
   }
   syncPatchPort(patch, config.port)
+  ensureRuntimePathExpression(patch)
 }
 
-/** 跑一次 CLI（同步等待，但不阻塞事件循环之外的其它工作；命令本身是子进程）。 */
-function runCli(env: HostingEnv, args: string[]): Promise<{ ok: boolean; stdout: string; stderr: string }> {
-  return new Promise(resolvePromise => {
-    const child = spawn(env.nodePath, [env.cliPath, ...args], {
-      cwd: env.bundleRoot ?? env.dshHome,
-      env: { ...process.env },
-      windowsHide: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
-    let stdout = ''
-    let stderr = ''
-    child.stdout?.on('data', chunk => { stdout += String(chunk) })
-    child.stderr?.on('data', chunk => { stderr += String(chunk) })
-    child.on('error', error => resolvePromise({ ok: false, stdout, stderr: `${stderr}${String(error)}` }))
-    child.on('close', (code) => resolvePromise({ ok: code === 0, stdout, stderr }))
-  })
-}
-
-function trim(value: string): string {
-  return value.trim().split('\n').slice(-3).join(' | ')
+/** 子进程环境：桌面宿主用 Electron 可执行文件当 node，必须显式按纯 Node 运行。 */
+function childEnv(): NodeJS.ProcessEnv {
+  const env = { ...process.env }
+  if (process.versions.electron !== undefined) env.ELECTRON_RUN_AS_NODE = '1'
+  return env
 }
 
 /** 同进程内的启动互斥状态。 */
@@ -297,29 +388,37 @@ export async function startService(options: { store: ServiceStore; env?: Hosting
   }
 }
 
-/** 启动服务本体：探测已有实例 → 确保 profile → detached spawn → 等健康。 */
+/** 启动服务本体：探测已有实例 → 检查运行时/profile → detached spawn → 等健康。 */
 async function startServiceInner(options: { store: ServiceStore; env?: HostingEnv; startTimeoutMs?: number }): Promise<StartOutcome> {
   const { store } = options
-  // 配置是启动的唯一真相：profile / 端口都先读表，再据此探测托管环境。
+  // 配置是启动的唯一真相：profile / 端口都先读表，再据此探测运行时。
   const config = store.readConfig()
   const env = options.env ?? detectHostingEnv(config.profile)
   const existing = await probeService({ store, readLogs: false })
   if (existing.state === 'running') {
     return { ok: false, status: 'already-running', runtime: existing, message: `service already running (pid ${existing.row?.pid})` }
   }
+  // 端口被别的 DSH_HOME 的实例占着：本 home 没有它的句柄，spawn 只会撞端口等超时。
+  if (existing.state === 'external') {
+    return {
+      ok: false,
+      status: 'foreign-instance',
+      runtime: existing,
+      message: `port ${config.port} is held by an instance from another DSH_HOME${existing.external?.pid !== null && existing.external?.pid !== undefined ? ` (pid ${existing.external.pid})` : ''}; stop it first or change the service port`,
+    }
+  }
   // pid 已不在：补一条 killed，把「自己关掉」与「被别人关掉」在流水里分开。
   if (existing.state === 'stale' && existing.row !== null) {
     appendKilled(store, existing.row, 'pid no longer alive before start')
   }
   if (!env.available) {
-    return { ok: false, status: env.reason ?? 'no-bundle', runtime: existing, message: 'not a portable bundle; provision the profile manually' }
+    return { ok: false, status: env.reason ?? 'no-cli', runtime: existing, message: unavailableMessage(env, config) }
   }
-  const prepared = await ensureProfile(env, config)
-  if (!prepared.ok) return { ok: false, status: 'spawn-failed', runtime: existing, message: prepared.message }
+  ensureProfilePatch(env, config)
 
   const child = spawn(env.nodePath, [env.cliPath, '--profile', config.profile], {
     cwd: env.bundleRoot ?? env.dshHome,
-    env: { ...process.env },
+    env: childEnv(),
     detached: true,
     windowsHide: true,
     stdio: 'ignore',
@@ -335,6 +434,17 @@ async function startServiceInner(options: { store: ServiceStore; env?: HostingEn
   const detail = `started pid ${child.pid} but health did not answer within ${Math.round(timeoutMs / 1000)}s`
   recordFailed(store, config.host, config.port, child.pid, detail)
   return { ok: false, status: 'timeout', runtime: probe, message: detail }
+}
+
+/** 不可启动时给用户看的可执行提示。 */
+function unavailableMessage(env: HostingEnv, config: ServiceConfig): string {
+  if (env.reason === 'no-plugin') {
+    return `profile "${config.profile}" has no dsh-biz-bridge plugin; install it with: dsh plugin --profile ${config.profile} add <path-to-tgz>`
+  }
+  if (env.reason === 'no-package') {
+    return 'portable bundle is incomplete: program/packages has no dsh-biz-bridge-*.tgz'
+  }
+  return 'cannot locate a usable dsh CLI from this host; start the panel from a dsh runtime or a portable bundle'
 }
 
 /** 追加一条 failed（写失败不影响主流程）。 */

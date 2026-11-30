@@ -9,11 +9,12 @@
 ## 1. 部署步骤
 
 ```bash
-# ⓪ 先定数据根（重要：**必须在 ① 之前**）
+# ⓪ 先定 DSH_HOME（重要：**必须在 ① 之前**）
 #    DSH 自身数据（profile / 会话 / 凭据 / 设置）默认落 ~/.dsh；
 #    服务器上通常要挪到独立目录：
-#      Linux  : export DSH_HOME=/opt/dsh-bizbridge/runtime
-#      Windows: set DSH_HOME=D:\dsh-bizbridge\runtime
+#      Linux  : export DSH_HOME=/opt/dsh-bizbridge/dsh-home
+#      Windows: set DSH_HOME=D:\dsh-bizbridge\dsh-home
+#    插件数据根固定跟随它：<DSH_HOME>/dsh-biz-bridge-home/runtime，不需要另配。
 #    ⚠️ DSH_HOME 决定 profile 的位置。若先执行 ① 再设它，profile 会留在旧 home，
 #       启动时报“profile 不存在”。
 #    优先级：显式配置 > $DSH_HOME > ~/.dsh（空白值视为未设）。
@@ -46,7 +47,10 @@ dsh --profile bizbridge
 > ④ 不用重启：插件每 2s 重读该目录，改完即生效
 > ```
 >
-> `<runtime>` 即插件配置的 `runtime.path`（便携包中为 `<包根>/runtime`）。
+> `<runtime>` 即插件数据根 `<DSH_HOME>/dsh-biz-bridge-home/runtime`（便携包里 `DSH_HOME` 就是
+> `<包根>/dsh-home`）。`runtime.path` 默认写 `!!js "dshHomePath('dsh-biz-bridge-home', 'runtime')"`，
+> 不依赖进程 cwd。
+> 
 > `clients.json` 是 `[{ clientId, scope, enabled }]`；`enabled: false` 即吊销该 client。
 > 工具页是**纯本地运算**（不发任何网络请求），密钥不离开浏览器。
 
@@ -358,11 +362,29 @@ DSH 自带 `@deepseek-ai/dsh-skill-office`（提供 `office-docx` / `office-pptx
 ### 4.1 数据根与 `DSH_HOME`
 
 DSH 自身数据（`profiles/`、`sessions/`、`storages/`、`settings.yaml`、`.credentials.yaml`）
-统一落在 `DSH_HOME`（默认 `~/.dsh`）；插件数据落在 `runtime.path`。
+统一落在 `DSH_HOME`（默认 `~/.dsh`）；插件数据不再另占一个平行目录，而是落在
+ **`<DSH_HOME>/dsh-biz-bridge-home/runtime`**：
 
-**两者是两处**，若要“所有数据都在部署目录内”，必须显式设 `DSH_HOME`（见 §1 步骤 ⓪）。
-两者也可指向同一目录：子目录不冲突（DSH 用 `profiles/` `sessions/` `storages/`；
-插件用 `data/` `logs/` `workspace/`），备份与迁移只需一个目标。
+```
+<DSH_HOME>/
+├─ profiles/  sessions/  storages/  settings.yaml  .credentials.yaml   # DSH 自己的
+└─ dsh-biz-bridge-home/
+   ├─ README.md                  # 这份数据根的说明（首次启动生成）
+   └─ runtime/                   # 插件 runtime.path
+      ├─ clients/                # clients.json + <clientId>.pem
+      ├─ data/                   # SQLite（任务、能力、制品元数据、审计、实例流水）
+      ├─ logs/                   # dsh_biz_bridge_{yyyymmdd}.log
+      └─ workspace/<clientId>/   # agent 工作目录与附件
+```
+
+`runtime.path` 默认表达式 `!!js "dshHomePath('dsh-biz-bridge-home', 'runtime')"` 由启动器
+（面板 / 便携包 wrapper）写进 profile 补丁；它跟随 `DSH_HOME`，所以**搬 home 或整目录搬移都不丢数据**。
+便携包里 `DSH_HOME` 就是 `<包根>/dsh-home`，不再需要单独的 runtime 目录与 ACL 脚本。
+备份/迁移只需要拷贝整个 `DSH_HOME`（或整个部署目录）。
+
+> **面板与外部实例**：GUI 面板只接管「本 home 实例流水里最近启动、且 health 自证 pid 一致」的进程。
+> 端口被另一个 `DSH_HOME` 的桥接占着时，面板显示「外部实例」并允许看日志，不接管、不启停；
+> 此时服务端口仍可改（换端口绕开它），改完再启动本 home 的实例。
 
 ### 4.2 LLM 配置（**不配则每个 agent 轮次都失败**）
 

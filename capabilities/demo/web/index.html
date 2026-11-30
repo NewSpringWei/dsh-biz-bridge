@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>能力平台 Demo · 业务系统接入样例</title>
+<link rel="stylesheet" href="/web/demo.css">
+</head>
+<body class="page-home">
+<header class="top">
+  <div class="top-row">
+    <h1>能力平台 · 在线演示</h1>
+    <span class="ver">biz-bridge 0.2.0</span>
+  </div>
+  <p class="sub">业务系统侧参考实现：一个普通 HTML 页面挂上能力 SDK，就能对话、上传附件、回填表单。演示数据全部虚构，服务只监听 127.0.0.1。</p>
+  <div class="chips">
+    <span class="chip">桥接 <code>{{BRIDGE}}</code></span>
+    <span class="chip">代调用身份 <code>{{CLIENT}}</code></span>
+    <span class="chip">能力 {{CAPABILITY_COUNT}} 个</span>
+    <span class="chip" id="chip-mode">authorize 策略加载中…</span>
+  </div>
+</header>
+<main class="cards">{{CARDS}}</main>
+<footer class="foot">
+  <p>能力源在开源仓库 <code>code/capabilities/</code>；本 demo 只是接入样例，不随插件 tgz 分发。</p>
+  <p>启动顺序：桥接 42731 → seed（登记 client）→ 本服务 42732。生产环境前面放 nginx 反代，参考 <code>capabilities/demo/nginx/nginx.conf</code>（42733）。</p>
+</footer>
+<script src="/web/index.js"></script>
+</body>
+</html>

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{TITLE}} · 能力平台 Demo</title>
+<link rel="stylesheet" href="/web/demo.css">
+</head>
+<body class="page-scenario" data-form-id="{{FORM_ID}}">
+<header class="top">
+  <div class="top-row">
+    <a class="back" href="/">← 全部能力</a>
+    <h1>{{TITLE}}</h1>
+    <span class="ver">{{CAPABILITY_NAME}} · 制品 {{ARTIFACT_VERSION}}</span>
+  </div>
+  <p class="sub">{{SUBTITLE}}</p>
+  <div class="chips">
+    <span class="chip">能力 <code>{{CAPABILITY_SLUG}}</code></span>
+    <span class="chip">指纹 <code>sha256:{{FINGERPRINT_SHORT}}…</code></span>
+    <span class="chip" id="chip-mode">authorize 策略加载中…</span>
+    <span class="chip" id="chip-log">authorize 记录加载中…</span>
+  </div>
+</header>
+<main class="scenario-shell">
+  <form class="form" id="demo-form" autocomplete="off" onsubmit="return false">
+    {{SECTIONS}}
+  </form>
+  <aside class="side">
+    <section class="note">
+      <h2>怎么演示</h2>
+      <p>{{HINT}}</p>
+      <ol>
+        <li>页面已预填部分字段；点右下角「填表助手」，让它补全空字段。</li>
+        <li>也可以在对话窗口上传设备照片或说明文件：附件走 bridge 直传，不经过本 demo 后端。</li>
+        <li>把 authorize 策略切成「拒绝」，下一次对话会失败 —— 观察桥接的 fail-closed 行为。</li>
+      </ol>
+    </section>
+    <section class="note">
+      <h2>authorize 策略</h2>
+      <p id="mode-line">当前：加载中…</p>
+      <div class="actions">
+        <button type="button" class="btn" data-mode="allow">允许</button>
+        <button type="button" class="btn" data-mode="deny">拒绝</button>
+      </div>
+      <pre class="log" id="authorize-log">authorize 记录加载中…</pre>
+    </section>
+    <section class="note muted">
+      <h2>接入点</h2>
+      <p>表单容器带 <code>data-field</code> / <code>data-label</code> 等属性；页面钩子 <code>__bbFormMateHooks</code> 提供 getContext 与 applyResult，见 <code>scenarios/form-mate/hooks.js</code>。</p>
+    </section>
+  </aside>
+</main>
+<script src="/scenarios/{{SCENARIO}}/hooks.js"></script>
+<script src="{{SDK_URL}}" data-session-id="{{SESSION_ID}}" data-upload-mode="bridge"></script>
+<script src="/web/index.js"></script>
+</body>
+</html>

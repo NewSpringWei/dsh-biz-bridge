@@ -1,0 +1,21 @@
+{
+  "repairId": "REP-20261130-001",
+  "reporter": "王建国",
+  "phone": "13800001234",
+  "department": "生产二部",
+  "location": "B 区 2 号厂房 3 号产线",
+  "deviceId": "EQ-B2-0307",
+  "deviceName": "数控加工中心 VMC-850",
+  "deviceType": "机加工设备",
+  "faultType": "",
+  "faultDesc": "主轴运转时有不规则异响，加工件表面出现振纹；转速 8000rpm 以上明显，空载也有轻微异响。",
+  "discoveredAt": "2026-11-30T08:20",
+  "urgency": "",
+  "impactBiz": "轻微影响",
+  "expectFinish": "",
+  "warranty": "保修期内",
+  "engineer": "",
+  "estimateHours": "",
+  "remark": "",
+  "photo": ""
+}

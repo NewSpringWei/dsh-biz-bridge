@@ -1,0 +1,116 @@
+/* 能力平台 demo · 业务系统侧样式（无外部依赖，跟随系统深浅色） */
+:root {
+  --bg: #f5f6fa;
+  --panel: #ffffff;
+  --panel-2: #fbfcfe;
+  --text: #1c2330;
+  --muted: #667085;
+  --line: #e4e7ec;
+  --accent: #2563eb;
+  --accent-soft: #eef4ff;
+  --ok: #15803d;
+  --warn: #b45309;
+  --danger: #b91c1c;
+  --shadow: 0 10px 30px rgba(16, 24, 40, 0.08);
+  --radius: 12px;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f131a;
+    --panel: #171d27;
+    --panel-2: #1c2430;
+    --text: #e6e9ef;
+    --muted: #9aa4b2;
+    --line: #2a3442;
+    --accent: #7aa2ff;
+    --accent-soft: #1b2740;
+    --ok: #4ade80;
+    --warn: #fbbf24;
+    --danger: #f87171;
+    --shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+  padding-bottom: 48px;
+}
+code { font-family: "Cascadia Code", Consolas, "SFMono-Regular", monospace; font-size: 0.92em; }
+a { color: var(--accent); text-decoration: none; }
+
+/* 顶部 */
+.top { padding: 24px 32px 12px; }
+.top-row { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.top h1 { font-size: 22px; margin: 0; letter-spacing: 0.2px; }
+.top .sub { color: var(--muted); margin: 8px 0 10px; max-width: 900px; }
+.top .ver { font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; }
+.top .back { font-size: 13px; margin-right: 4px; }
+.chips { display: flex; gap: 8px; flex-wrap: wrap; }
+.chip { font-size: 12px; color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; }
+.chip code { color: var(--text); }
+
+/* 首页卡片 */
+.cards { padding: 8px 32px 24px; display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 16px; }
+.card { display: block; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 20px; box-shadow: var(--shadow); transition: transform 0.15s ease, border-color 0.15s ease; }
+.card:hover { transform: translateY(-2px); border-color: var(--accent); }
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.card-head h2 { font-size: 17px; margin: 0; color: var(--text); }
+.badge { font-size: 11px; color: var(--accent); background: var(--accent-soft); border-radius: 999px; padding: 2px 9px; }
+.card-desc { color: var(--muted); margin: 10px 0 14px; }
+.card-foot { display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--muted); border-top: 1px dashed var(--line); padding-top: 10px; }
+.card-foot .go { color: var(--accent); }
+.empty { grid-column: 1 / -1; color: var(--muted); background: var(--panel); border: 1px dashed var(--line); border-radius: var(--radius); padding: 24px; }
+.foot { padding: 8px 32px; color: var(--muted); font-size: 12px; }
+.foot p { margin: 4px 0; }
+
+/* 场景页布局 */
+.scenario-shell { padding: 8px 32px 24px; display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 24px; align-items: start; }
+.form { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 22px 22px; box-shadow: var(--shadow); }
+.section { border: none; border-top: 1px solid var(--line); margin: 0; padding: 16px 0 4px; }
+.section:first-of-type { border-top: none; }
+.section legend { font-size: 15px; font-weight: 600; padding: 0 6px; margin-left: -6px; color: var(--text); }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 18px; }
+.field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.field .label { font-size: 13px; color: var(--muted); }
+.field .label .req { color: var(--danger); margin-left: 2px; }
+.field .control { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.field input[type="text"], .field input[type="tel"], .field input[type="number"], .field input[type="date"],
+.field input[type="datetime-local"], .field select, .field textarea {
+  width: 100%; font: inherit; color: var(--text); background: var(--panel-2);
+  border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; outline: none;
+}
+.field input:focus, .field select:focus, .field textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.field textarea { resize: vertical; min-height: 66px; }
+.field .radio { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; color: var(--text); padding: 4px 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel-2); cursor: pointer; }
+.field .radio input { margin: 0; accent-color: var(--accent); }
+.field .hint { margin: 0; font-size: 12px; color: var(--muted); }
+.field .unit { font-size: 12px; color: var(--muted); }
+.field .file-hint { font-size: 12px; color: var(--muted); }
+
+/* 右侧栏 */
+.side { display: flex; flex-direction: column; gap: 14px; position: sticky; top: 16px; }
+.note { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; }
+.note h2 { font-size: 14px; margin: 0 0 8px; }
+.note p { margin: 6px 0; color: var(--muted); }
+.note ol { margin: 6px 0 0; padding-left: 18px; color: var(--muted); }
+.note ol li { margin: 4px 0; }
+.note.muted { background: var(--panel-2); }
+.actions { display: flex; gap: 8px; margin: 8px 0 10px; }
+.btn { font: inherit; font-size: 13px; color: var(--text); background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 5px 14px; cursor: pointer; }
+.btn:hover { border-color: var(--accent); color: var(--accent); }
+.btn[data-mode="deny"]:hover { border-color: var(--danger); color: var(--danger); }
+.log { margin: 0; max-height: 180px; overflow: auto; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font: 12px/1.7 "Cascadia Code", Consolas, monospace; color: var(--muted); white-space: pre-wrap; }
+
+/* 桥接 SDK 注入的输出区（容器默认右下角） */
+@media (max-width: 1080px) {
+  .scenario-shell { grid-template-columns: minmax(0, 1fr); }
+  .side { position: static; }
+}
+@media (max-width: 720px) {
+  .top, .cards, .scenario-shell, .foot { padding-left: 16px; padding-right: 16px; }
+  .grid { grid-template-columns: minmax(0, 1fr); }
+}

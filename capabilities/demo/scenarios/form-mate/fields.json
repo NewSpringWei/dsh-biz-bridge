@@ -1,0 +1,192 @@
+{
+  "formId": "device-repair",
+  "slug": "form-mate",
+  "title": "设备报修申请单",
+  "subtitle": "设备管理部 · 报修受理（演示数据，与真实系统无关）",
+  "hint": "这是 demo 业务页面：先填几个已知字段，再点右下角「填表助手」让它补全空字段。附件在对话窗口里上传。",
+  "sections": [
+    {
+      "name": "报修信息",
+      "fields": [
+        {
+          "name": "repairId",
+          "label": "报修单号",
+          "type": "text",
+          "required": true,
+          "readonly": true,
+          "placeholder": "提交时自动生成"
+        },
+        {
+          "name": "reporter",
+          "label": "报修人",
+          "type": "text",
+          "required": true,
+          "placeholder": "请输入姓名"
+        },
+        {
+          "name": "phone",
+          "label": "联系电话",
+          "type": "tel",
+          "required": true,
+          "placeholder": "请输入手机号"
+        },
+        {
+          "name": "department",
+          "label": "所属部门",
+          "type": "select",
+          "required": true,
+          "options": [
+            "生产一部",
+            "生产二部",
+            "设备管理部",
+            "质量管理部",
+            "行政人事部",
+            "信息技术部"
+          ]
+        },
+        {
+          "name": "location",
+          "label": "使用地点",
+          "type": "text",
+          "required": true,
+          "placeholder": "如 B 区 2 号厂房 3 号产线"
+        }
+      ]
+    },
+    {
+      "name": "设备与故障",
+      "fields": [
+        {
+          "name": "deviceId",
+          "label": "设备编号",
+          "type": "text",
+          "required": true,
+          "placeholder": "如 EQ-B2-0307"
+        },
+        {
+          "name": "deviceName",
+          "label": "设备名称",
+          "type": "text",
+          "required": true,
+          "placeholder": "如 数控加工中心"
+        },
+        {
+          "name": "deviceType",
+          "label": "设备类别",
+          "type": "select",
+          "required": true,
+          "options": [
+            "机加工设备",
+            "动力设备",
+            "起重运输设备",
+            "检测仪器",
+            "电气设备",
+            "办公设备"
+          ]
+        },
+        {
+          "name": "faultType",
+          "label": "故障类型",
+          "type": "select",
+          "required": true,
+          "options": [
+            "机械故障",
+            "电气故障",
+            "控制系统故障",
+            "液压气动故障",
+            "通讯故障",
+            "其他"
+          ]
+        },
+        {
+          "name": "faultDesc",
+          "label": "故障描述",
+          "type": "textarea",
+          "required": true,
+          "rows": 3,
+          "placeholder": "描述现象、复现条件、已尝试的处理"
+        },
+        {
+          "name": "discoveredAt",
+          "label": "发现时间",
+          "type": "datetime-local",
+          "required": true
+        },
+        {
+          "name": "urgency",
+          "label": "紧急程度",
+          "type": "radio",
+          "required": true,
+          "options": [
+            "一般",
+            "紧急",
+            "特急"
+          ]
+        },
+        {
+          "name": "impactBiz",
+          "label": "是否影响业务",
+          "type": "radio",
+          "required": true,
+          "options": [
+            "不影响",
+            "轻微影响",
+            "严重影响"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "处理信息",
+      "fields": [
+        {
+          "name": "expectFinish",
+          "label": "期望完成时间",
+          "type": "datetime-local",
+          "required": true
+        },
+        {
+          "name": "warranty",
+          "label": "保修状态",
+          "type": "select",
+          "required": true,
+          "options": [
+            "保修期内",
+            "保修期外",
+            "未知"
+          ]
+        },
+        {
+          "name": "engineer",
+          "label": "维修工程师",
+          "type": "text",
+          "required": false,
+          "placeholder": "由维修班组长指派"
+        },
+        {
+          "name": "estimateHours",
+          "label": "预计处理工时",
+          "type": "number",
+          "required": false,
+          "unit": "小时",
+          "placeholder": "如 4"
+        },
+        {
+          "name": "remark",
+          "label": "处理备注",
+          "type": "textarea",
+          "required": false,
+          "rows": 2,
+          "placeholder": "备件需求、安全注意事项等"
+        },
+        {
+          "name": "photo",
+          "label": "现场照片",
+          "type": "file",
+          "required": false,
+          "hint": "在对话窗口上传照片，模型可结合图片辅助判断"
+        }
+      ]
+    }
+  ]
+}

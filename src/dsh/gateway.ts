@@ -63,6 +63,16 @@ const RAW_AGENT = Symbol('dsh-biz-bridge.rawAgent')
 type BridgedAgent = BridgeAgent & { readonly [RAW_AGENT]?: AgentHandle['agent'] }
 
 /**
+ * 宿主部署默认模型服务（`@deepseek-ai/dsh-agent-default-model`）的结构面。
+ *
+ * 桥接不 import 该包：它由 dsh-base bundle 提供，profile 可能禁用或替换；
+ * 这里只用到 `currentSelection()` 一个读取方法。
+ */
+interface AgentDefaultModelLike {
+  currentSelection(): { provider: string; model: string; reasoningEffort?: unknown }
+}
+
+/**
  * AgentHandle.agent / agents.get 返回的 live Agent → 桥接 agent 面。
  * 取消原因统一走 hook（供断连/管理取消识别）。
  */
@@ -125,6 +135,35 @@ export function createSessionGateway(
   const selectionInstalled = new WeakSet<object>()
 
   /**
+   * 本机部署的默认模型（profile 里 agent-default-model 的配置）。
+   *
+   * 一代平台 API（RSA 流式/回调）不强制业务系统给模型，桥接自己 openAgent 时也
+   * 不经过官方入口那层默认值 —— 不补这一步，新会话的每个轮次都会报
+   * `agent has no provider/model`。服务不存在时返回 undefined（保持旧的报错行为）。
+   */
+  function deploymentDefaultModel(): SessionModelSelection | undefined {
+    const service = ctx.get('agentDefaultModel') as AgentDefaultModelLike | undefined
+    if (service === undefined) return undefined
+    const { provider, model, reasoningEffort } = service.currentSelection()
+    if (provider === '' || model === '') return undefined
+    const effort = typeof reasoningEffort === 'string' && reasoningEffort !== '' ? reasoningEffort : undefined
+    return { provider, model, ...effort === undefined ? {} : { reasoningEffort: effort } }
+  }
+
+  /**
+   * 会话自身已生效的选择（durable 记录优先，其次 create/resume 时的 agent options）。
+   * resume 的旧会话可能早就选过模型：这种情况下不能再套部署默认值把它覆盖掉。
+   */
+  function sessionModelOf(agent: BridgeAgent): SessionModelSelection | undefined {
+    const raw = (agent as BridgedAgent)[RAW_AGENT]
+    if (raw === undefined) return undefined
+    const current = raw.model.current()
+    if (current === undefined) return undefined
+    const effort = current.reasoningEffort === undefined ? undefined : String(current.reasoningEffort)
+    return { provider: current.provider, model: current.model, ...effort === undefined ? {} : { reasoningEffort: effort } }
+  }
+
+  /**
    * 把本轮模型选择装到 agent 上（§5.2.2）。
    *
    * DSH 0.2.2 起选择归属 Agent 的 durable state（`agent.model.select()` 会写
@@ -173,6 +212,10 @@ export function createSessionGateway(
       if (switched !== undefined) log?.(switched)
       current = next
       modelSelections.set(sessionId, current)
+    } else if (current === undefined && selection?.provider === undefined && selection?.model === undefined) {
+      // caller 没给模型、本进程也没记住选择（一代平台 API 的常态）：先沿用会话 durable
+      // 选择（resume 的旧会话），否则用部署默认模型 —— 与官方入口对全新 agent 的行为一致。
+      current = sessionModelOf(agent) ?? deploymentDefaultModel()
     }
     // DSH 0.2.2：选择归属 Agent 的 durable state，每轮请求显式写回当前 agent
     //（旧的 `ModelSelectionRef` 活引用已移除）。省略 effort 才交给适配器默认值。

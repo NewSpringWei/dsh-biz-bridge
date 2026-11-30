@@ -18,7 +18,13 @@ interface Recorder {
   resolved: unknown[]
 }
 
-function harness(behaviour: { failResolve?: string } = {}) {
+function harness(behaviour: {
+  failResolve?: string
+  /** 宿主部署默认模型（agent-default-model 服务）；不传 = 宿主未挂载该服务。 */
+  defaultModel?: { provider: string; model: string; reasoningEffort?: string }
+  /** 会话自身已有的 durable 选择；不传 = 全新会话。 */
+  sessionModel?: { provider: string; model: string; reasoningEffort?: string }
+} = {}) {
   const rec: Recorder = { selects: [], installs: 0, resolved: [] }
   const agentCtx = {
     on() {
@@ -35,6 +41,9 @@ function harness(behaviour: { failResolve?: string } = {}) {
       return Promise.resolve()
     },
     model: {
+      current() {
+        return behaviour.sessionModel
+      },
       select(selection: unknown) {
         rec.selects.push(selection)
       },
@@ -43,6 +52,10 @@ function harness(behaviour: { failResolve?: string } = {}) {
   }
   const ctx = {
     agents: { get: () => rawAgent },
+    get(name: string) {
+      if (name !== 'agentDefaultModel' || behaviour.defaultModel === undefined) return undefined
+      return { currentSelection: () => ({ ...behaviour.defaultModel }) }
+    },
     llm: {
       async resolveCallConfig(config: unknown) {
         rec.resolved.push(config)
@@ -82,4 +95,34 @@ test('网关：合法选择先解析再写回，未变化不重复解析', async
   assert.equal(rec.resolved.length, 1, '同一选择不重复解析')
   assert.equal(rec.selects.length, 2, '每轮仍要写回，保证 live 复用路径生效')
   assert.equal(rec.installs, 1, 'installModelSelection 对同一 agent 只装一次')
+})
+
+test('网关：caller 未给模型时用部署默认模型（一代流式/回调的常态）', async () => {
+  const { gateway, rec } = harness({ defaultModel: { provider: 'deepseek-official', model: 'deepseek-flash' } })
+  const agent = gateway.liveAgent('client:type:s1')
+  assert.ok(agent, 'liveAgent 应返回桥接 agent 面')
+  await gateway.applyModelSelection(agent, 'client:type:s1', undefined)
+  assert.deepEqual(rec.selects, [{ provider: 'deepseek-official', model: 'deepseek-flash' }])
+  assert.equal(rec.resolved.length, 0, '部署默认值由宿主配置保证，不重复解析')
+  assert.equal(rec.installs, 1)
+})
+
+test('网关：宿主未挂载默认模型服务时保持旧行为（不 select，由宿主报 no provider/model）', async () => {
+  const { gateway, rec } = harness()
+  const agent = gateway.liveAgent('client:type:s1')
+  assert.ok(agent, 'liveAgent 应返回桥接 agent 面')
+  await gateway.applyModelSelection(agent, 'client:type:s1', undefined)
+  assert.equal(rec.selects.length, 0)
+  assert.equal(rec.installs, 1)
+})
+
+test('网关：resume 的旧会话已有选择时不被部署默认值覆盖', async () => {
+  const { gateway, rec } = harness({
+    defaultModel: { provider: 'deepseek-official', model: 'deepseek-flash' },
+    sessionModel: { provider: 'other', model: 'big-model', reasoningEffort: 'high' },
+  })
+  const agent = gateway.liveAgent('client:type:s1')
+  assert.ok(agent, 'liveAgent 应返回桥接 agent 面')
+  await gateway.applyModelSelection(agent, 'client:type:s1', undefined)
+  assert.deepEqual(rec.selects, [{ provider: 'other', model: 'big-model', reasoningEffort: 'high' }])
 })

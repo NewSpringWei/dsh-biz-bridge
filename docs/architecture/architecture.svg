@@ -1,0 +1,209 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="1060" viewBox="0 0 1240 1060" role="img" aria-label="biz-bridge 能力平台 0.2.0 架构总览：分发与安装、业务系统侧（浏览器 / nginx / demo 后端）、桥接独立进程（cap 三端点 / 会话装配 / DSH core / 管理台 / panel 控制面 / SQLite / 数据根）、DSH GUI 进程与面板、开源能力源与发布链路">
+<title>biz-bridge 能力平台 · 0.2.0 架构总览</title>
+<style>
+svg {
+  --bg: #ffffff; --fg: #18181b; --muted: #52525b; --border: #d4d4d8;
+  --s1: #2563eb; --s2: #d97706; --s3: #7c3aed; --s4: #059669;
+  --box: #f4f4f5; --box-biz: #eef4ff; --box-bridge: #fff7ed; --box-gui: #f5f3ff; --box-src: #ecfdf5; --box-data: #f4f4f5;
+  background: var(--bg);
+  font-family: system-ui, "Segoe UI", "Microsoft YaHei", sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  svg {
+    --bg: #101012; --fg: #f4f4f5; --muted: #a1a1aa; --border: #3f3f46;
+    --s1: #7aa2f7; --s2: #e0a458; --s3: #b48ead; --s4: #5fd0a5;
+    --box: #1b1b1e; --box-biz: #14203a; --box-bridge: #2a1e10; --box-gui: #221a33; --box-src: #0f2a20; --box-data: #1b1b1e;
+  }
+}
+.t-title { font-size: 24px; font-weight: 600; fill: var(--fg); }
+.t-sub { font-size: 12px; fill: var(--muted); }
+.band-t { font-size: 14px; font-weight: 600; fill: var(--fg); }
+.t-box { font-size: 13px; font-weight: 600; fill: var(--fg); }
+.t-body { font-size: 12px; fill: var(--fg); }
+.t-mono { font-size: 10.5px; font-family: ui-monospace, Consolas, "Courier New", monospace; fill: var(--fg); }
+.t-note { font-size: 11px; fill: var(--muted); }
+.box { stroke: var(--border); stroke-width: 1; }
+.box-biz { fill: var(--box-biz); }
+.box-bridge { fill: var(--box-bridge); }
+.box-gui { fill: var(--box-gui); }
+.box-src { fill: var(--box-src); }
+.box-data { fill: var(--box-data); }
+.box-plain { fill: var(--box); }
+.a1 { stroke: var(--s1); stroke-width: 1.3; fill: none; }
+.a2 { stroke: var(--s2); stroke-width: 1.3; fill: none; }
+.a3 { stroke: var(--s3); stroke-width: 1.3; fill: none; }
+.a4 { stroke: var(--s4); stroke-width: 1.3; fill: none; }
+.an { stroke: var(--border); stroke-width: 1.2; stroke-dasharray: 5 4; fill: none; }
+.lbl { font-size: 11px; fill: var(--muted); }
+.lbl1 { font-size: 11px; fill: var(--s1); }
+.lbl2 { font-size: 11px; fill: var(--s2); }
+.lbl3 { font-size: 11px; fill: var(--s3); }
+.lbl4 { font-size: 11px; fill: var(--s4); }
+</style>
+<defs>
+  <marker id="m1" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="var(--s1)"/></marker>
+  <marker id="m2" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="var(--s2)"/></marker>
+  <marker id="m3" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="var(--s3)"/></marker>
+  <marker id="m4" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="var(--s4)"/></marker>
+</defs>
+
+<!-- 总标题 -->
+<text class="t-title" x="40" y="34">biz-bridge 能力平台 · 0.2.0 架构总览</text>
+<text class="t-sub" x="40" y="56">部署形态 / 进程模型 / 能力链路 / 数据落点（开源版，插件版本 0.2.0）</text>
+<text class="t-sub" x="1200" y="56" text-anchor="end">端口：42730 GUI · 42731 bridge · 42732 demo · 42733 nginx</text>
+
+<!-- ① 分发与安装 -->
+<text class="band-t" x="40" y="96">① 分发与安装 · dsh-biz-bridge-0.2.0.tgz 是唯一核心交付物，便携包只是分发壳</text>
+
+<rect class="box box-plain" x="40" y="108" width="350" height="116" rx="8"/>
+<text class="t-box" x="56" y="130">dsh-biz-bridge-0.2.0.tgz（唯一核心交付物）</text>
+<text class="t-body" x="56" y="152">index.mjs（runtime）· panel.mjs（GUI 面板）</text>
+<text class="t-body" x="56" y="169">client.js · locale · public/static/admin · yml</text>
+<text class="t-body" x="56" y="186">同一 tgz，装进不同 profile 就是不同角色</text>
+<text class="t-note" x="56" y="203">不依赖 npm registry：本地 tgz / Git / 市场均可安装</text>
+
+<rect class="box box-plain" x="410" y="108" width="390" height="116" rx="8"/>
+<text class="t-box" x="426" y="130">便携包 = 本机打 tgz + 拉取同版本 dsh 运行时</text>
+<text class="t-body" x="426" y="152">program/{node, dsh, packages, templates}</text>
+<text class="t-body" x="426" y="169">dsh-home/ = &lt;DSH_HOME&gt;（profiles/ sessions/ tmp/ …）</text>
+<text class="t-body" x="426" y="186">启动脚本：dsh-web.cmd 42730 · dsh-biz-bridge.cmd 42731</text>
+<text class="t-note" x="426" y="203">首次启动自动 dsh plugin add 同一个 tgz</text>
+
+<rect class="box box-plain" x="820" y="108" width="380" height="116" rx="8"/>
+<text class="t-box" x="836" y="130">安装到两个 profile（同一份 tgz）</text>
+<text class="t-body" x="836" y="152">GUI profile（web / desktop）：只装 panel 行</text>
+<text class="t-body" x="836" y="169">bizbridge profile：装 runtime 子路径入口</text>
+<text class="t-body" x="836" y="186">面板只监控 / 启停，不负责安装与更新</text>
+<text class="t-note" x="836" y="203">同一份 tgz，两种角色，安装责任在部署层</text>
+
+<!-- ② 业务系统侧 -->
+<text class="band-t" x="40" y="258">② 业务系统侧 · 浏览器（SDK）+ 网关（nginx 参考实现）+ 业务后端（demo）</text>
+
+<rect class="box box-biz" x="40" y="270" width="300" height="126" rx="8"/>
+<text class="t-box" x="56" y="294">浏览器（业务页面，原生 JS）</text>
+<text class="t-mono" x="56" y="316">&lt;script src="/bizbridge/cap/&lt;client&gt;/</text>
+<text class="t-mono" x="56" y="333">  &lt;slug&gt;/sdk.js?fp=sha256:…"</text>
+<text class="t-mono" x="56" y="350">  data-upload-mode=bridge · data-biz-id</text>
+<text class="t-body" x="56" y="367">能力选择 · 附件直传 · 三段回复 · 回填</text>
+<text class="t-note" x="56" y="387">origin / client / slug / 指纹从 script src 推导</text>
+
+<rect class="box box-biz" x="380" y="270" width="300" height="126" rx="8"/>
+<text class="t-box" x="396" y="294">网关 nginx :42733（可换业务网关）</text>
+<text class="t-body" x="396" y="316">/ → demo 静态页 :42732</text>
+<text class="t-body" x="396" y="333">/demo-api/ → demo 业务后端 :42732</text>
+<text class="t-body" x="396" y="350">/bizbridge/ → 127.0.0.1:42731</text>
+<text class="t-mono" x="396" y="367">proxy_buffering off · 300s · 20MB</text>
+<text class="t-note" x="396" y="387">SSE 关缓冲 / 直传 body 上限 / 同源</text>
+
+<rect class="box box-biz" x="720" y="270" width="280" height="126" rx="8"/>
+<text class="t-box" x="736" y="294">demo 业务后端 :42732</text>
+<text class="t-mono" x="736" y="316">POST /demo-api/authorize</text>
+<text class="t-body" x="736" y="333">  2s 超时 → fail-closed</text>
+<text class="t-mono" x="736" y="350">GET  /demo-api/snapshot</text>
+<text class="t-body" x="736" y="367">business 模式 /api/upload（可选）</text>
+<text class="t-note" x="736" y="387">字段快照 / options / 回填目标</text>
+
+<!-- ②→③ 跨带箭头 -->
+<path class="a1" d="M340 335 H378" marker-end="url(#m1)"/>
+<path class="a1" d="M680 335 H718" marker-end="url(#m1)"/>
+<path class="a1" d="M530 396 V440" marker-end="url(#m1)"/>
+<text class="lbl1" x="540" y="412">/bizbridge/ 反代 → 127.0.0.1:42731（关缓冲）</text>
+<path class="a2" d="M820 440 V396" marker-end="url(#m2)"/>
+<text class="lbl2" x="828" y="412">authorize（2s fail-closed）</text>
+
+<!-- ③ 桥接独立进程 -->
+<text class="band-t" x="40" y="428">③ 桥接独立进程 · bizbridge runtime（127.0.0.1:42731）</text>
+<rect class="box box-bridge" x="40" y="440" width="800" height="274" rx="10"/>
+
+<rect class="box box-plain" x="56" y="460" width="240" height="108" rx="8"/>
+<text class="t-box" x="72" y="482">cap 三端点</text>
+<text class="t-mono" x="72" y="504">GET  cap/&lt;c&gt;/&lt;s&gt;/sdk.js?fp=</text>
+<text class="t-mono" x="72" y="520">POST cap/&lt;c&gt;/&lt;s&gt;/chat</text>
+<text class="t-mono" x="72" y="536">POST cap/&lt;c&gt;/&lt;s&gt;/upload?name=</text>
+<text class="t-note" x="72" y="555">制品下发 · 指纹自愈 · 直传 20MB</text>
+<path class="a2" d="M296 514 H310" marker-end="url(#m2)"/>
+
+<rect class="box box-plain" x="312" y="460" width="240" height="108" rx="8"/>
+<text class="t-box" x="328" y="482">会话与装配</text>
+<text class="t-body" x="328" y="504">指纹校验 → client 启用 + grant</text>
+<text class="t-body" x="328" y="520">authorize → 提示词渲染</text>
+<text class="t-body" x="328" y="536">upload-store 取附件 → 组装消息</text>
+<text class="t-body" x="328" y="553">模型选择（client 模型锁）</text>
+<path class="a2" d="M552 514 H566" marker-end="url(#m2)"/>
+
+<rect class="box box-plain" x="568" y="460" width="256" height="108" rx="8"/>
+<text class="t-box" x="584" y="482">DSH core（进程内）</text>
+<text class="t-body" x="584" y="504">agent 会话 / 模型锁</text>
+<text class="t-body" x="584" y="520">流式调用模型</text>
+<text class="t-body" x="584" y="536">usage 回传 → tokens 计量</text>
+<text class="t-note" x="584" y="555">能力对话复用 DSH 官方流式链路</text>
+
+<rect class="box box-plain" x="56" y="584" width="300" height="112" rx="8"/>
+<text class="t-box" x="72" y="606">管理台 + 管理 API</text>
+<text class="t-mono" x="72" y="628">/bizbridge/admin（11 视图，静态包）</text>
+<text class="t-mono" x="72" y="644">/bizbridge/api/v1/admin/*</text>
+<text class="t-body" x="72" y="661">客户端 · 能力 · 制品 · 提示词</text>
+<text class="t-body" x="72" y="678">grant · 配额 · 审计 · 运行日志</text>
+
+<rect class="box box-plain" x="372" y="584" width="240" height="112" rx="8"/>
+<text class="t-box" x="388" y="606">panel 控制面（仅 GUI 调用）</text>
+<text class="t-mono" x="388" y="628">/bizbridge/panel/*</text>
+<text class="t-mono" x="388" y="644">status · start · stop · config</text>
+<text class="t-mono" x="388" y="660">open-logs · instances</text>
+<text class="t-note" x="388" y="678">同 home 单实例 · 接管判定</text>
+
+<rect class="box box-plain" x="628" y="584" width="196" height="112" rx="8"/>
+<text class="t-box" x="644" y="606">SQLite（biz_* 表）</text>
+<text class="t-mono" x="644" y="628">biz_capability</text>
+<text class="t-mono" x="644" y="644">biz_artifact / biz_prompt</text>
+<text class="t-mono" x="644" y="660">biz_usage_daily / biz_task</text>
+<text class="t-note" x="644" y="678">能力 / 版本 / grant / 用量</text>
+
+<!-- ③ 右侧数据落点 -->
+<rect class="box box-data" x="860" y="440" width="340" height="274" rx="10"/>
+<text class="t-box" x="876" y="464">&lt;DSH_HOME&gt;/dsh-biz-bridge-home/runtime/</text>
+<text class="t-mono" x="876" y="486">clients/       clients.json + &lt;clientId&gt;.pem</text>
+<text class="t-mono" x="876" y="504">data/          dsh-biz-bridge.db（SQLite）</text>
+<text class="t-mono" x="876" y="522">logs/          dsh_biz_bridge_YYYYMMDD.log</text>
+<text class="t-mono" x="876" y="540">workspace/     &lt;clientId&gt;/（任务工作区）</text>
+<text class="t-mono" x="876" y="558">capabilities/  &lt;slug&gt;/&lt;version&gt;/sdk.js</text>
+<text class="t-mono" x="876" y="576">上传暂存       进程内存 TTL 30min · 200 条（不落盘）</text>
+<text class="t-note" x="876" y="602">&lt;DSH_HOME&gt; 根：settings.yaml · .credentials.yaml</text>
+<text class="t-note" x="876" y="620">迁移 / 备份 = 整目录拷贝；换 home / 换机器不重配</text>
+<text class="t-note" x="876" y="646">制品行存相对路径；旧绝对路径按 capabilities/ 重定位</text>
+<text class="t-note" x="876" y="664">数据根跟随 DSH_HOME，不随 cwd</text>
+<path class="an" d="M840 640 H858"/>
+
+<!-- ④ DSH GUI 进程 -->
+<text class="band-t" x="40" y="748">④ DSH GUI 进程 · web / desktop profile（127.0.0.1:42730）</text>
+<rect class="box box-gui" x="40" y="760" width="560" height="100" rx="8"/>
+<text class="t-box" x="56" y="782">DSH GUI 进程（web / desktop profile，127.0.0.1:42730）</text>
+<text class="t-body" x="56" y="804">panel 插件（侧边栏）：状态 · 启停 · 日志 · 打开管理台 · 测试页</text>
+<text class="t-body" x="56" y="822">GUI 本体：会话 · 技能 · 模型配置 · 插件管理</text>
+
+<rect class="box box-gui" x="640" y="760" width="440" height="100" rx="8"/>
+<text class="t-box" x="656" y="782">两进程分离（核心不变量）</text>
+<text class="t-body" x="656" y="804">bridge 始终独立进程；面板只经 HTTP 监控 / 启停</text>
+<text class="t-body" x="656" y="822">同 home 单实例；外部实例只读展示、不接管</text>
+<text class="t-body" x="656" y="840">GUI 退出后 bridge 继续运行（detached）</text>
+<path class="a3" d="M560 760 V714" marker-end="url(#m3)"/>
+<text class="lbl3" x="570" y="736">/bizbridge/panel/*（仅面板调用）</text>
+
+<!-- ⑤ 开源能力源与发布链路 -->
+<text class="band-t" x="40" y="894">⑤ 开源仓库 code/ · 能力源与 demo（不随 tgz 分发，发布后成为运行时实例）</text>
+<rect class="box box-src" x="40" y="906" width="740" height="116" rx="8"/>
+<text class="t-box" x="56" y="928">code/capabilities/（能力源）</text>
+<text class="t-body" x="56" y="950">form-mate/   capability.json · prompt/{system,user,skill} · sdk/（src+vendor+build）</text>
+<text class="t-body" x="56" y="968">demo/        server 42732 · web/ 静态页 · nginx 42733 · scenarios/form-mate/</text>
+<text class="t-body" x="56" y="986">scripts/     publish-capability.mjs --slug form-mate --version 2.12.0</text>
+<text class="t-note" x="56" y="1008">能力包 = 可发布单元；demo = 接入示例（不发布）；两者同仓库、私有文档单向依赖</text>
+
+<rect class="box box-src" x="820" y="906" width="380" height="116" rx="8"/>
+<text class="t-box" x="836" y="928">发布链路（管理 API）</text>
+<text class="t-body" x="836" y="950">① 构建 SDK → ② upload artifact</text>
+<text class="t-body" x="836" y="968">③ save + publish prompt → ④ publish version</text>
+<text class="t-body" x="836" y="986">→ 制品落盘 + SQLite 指针更新</text>
+<text class="t-note" x="836" y="1008">页面 ?fp=sha256:… 锁定指纹，发布后可自愈</text>
+<path class="a4" d="M1150 906 V714" marker-end="url(#m4)"/>
+<text class="lbl4" transform="translate(1168 826) rotate(-90)">发布 / 更新实例</text>
+</svg>

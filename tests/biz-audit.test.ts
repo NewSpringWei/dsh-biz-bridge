@@ -121,6 +121,38 @@ test('tail：detail 非 JSON 时原样返回字符串', () => {
   }
 })
 
+test('query：服务端分页并按动作/结果过滤', () => {
+  const { db, audit } = open()
+  try {
+    const rows: Array<[string, 'ok' | 'deny']> = [
+      ['client.create', 'ok'],
+      ['client.update', 'ok'],
+      ['authorize.deny', 'deny'],
+      ['capability.publish', 'ok'],
+      ['admin.login', 'deny'],
+    ]
+    for (const [action, result] of rows) {
+      audit.write({ actor: 'admin', action, result })
+    }
+    const first = audit.query({ page: 1, pageSize: 2 })
+    assert.equal(first.total, 5)
+    assert.equal(first.items.length, 2)
+    const last = audit.query({ page: 3, pageSize: 2 })
+    assert.equal(last.items.length, 1)
+    const clients = audit.query({ action: 'client.', pageSize: 10 })
+    assert.equal(clients.total, 2)
+    assert.ok(clients.items.every((row) => row.action.startsWith('client.')))
+    const denies = audit.query({ result: 'deny', pageSize: 10 })
+    assert.equal(denies.total, 2)
+    assert.ok(denies.items.every((row) => row.result === 'deny'))
+    assert.equal(audit.query({ action: 'nobody', pageSize: 10 }).total, 0)
+    assert.throws(() => audit.query({ page: 0 }), Error)
+    assert.throws(() => audit.query({ pageSize: 500 }), Error)
+  } finally {
+    db.close()
+  }
+})
+
 test('redactDetail：非对象标量原样返回', () => {
   assert.equal(redactDetail(42), 42)
   assert.equal(redactDetail(true), true)

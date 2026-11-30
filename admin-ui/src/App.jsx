@@ -45,7 +45,7 @@ const PAGES = {
   },
   quota: {
     title: '用量',
-    hint: '只记录不拦截，BFF 每轮记 1 次 calls，token 由宿主回传后累加，按 UTC 天分桶',
+    hint: '只记录不拦截，BFF 每轮记 1 次 calls，token 由宿主回传后累加，按本地自然日聚合',
     element: <Quota />,
   },
   clients: {

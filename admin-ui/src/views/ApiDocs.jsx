@@ -4,8 +4,9 @@
  * 三类接口按分组拆成顶部 tab，一次只展开一类；每组自带说明、注意事项与请求样例。
  */
 import { useEffect, useMemo, useState } from 'react'
-import { Alert, Button, Card, Space, Table, Tabs, Tag, Typography } from 'antd'
+import { Alert, Button, Card, Space, Tabs, Tag, Typography } from 'antd'
 import { api } from '../api.js'
+import { LocalTable } from '../table'
 import { Section } from '../section'
 
 const { Text } = Typography
@@ -16,10 +17,8 @@ function GroupPanel({ group }) {
       <Text type="secondary" style={{ fontSize: 12 }}>
         {group.summary}
       </Text>
-      <Table
-        size="small"
+      <LocalTable
         rowKey={(record) => `${record.method} ${record.path}`}
-        pagination={false}
         dataSource={group.routes}
         columns={[
           {

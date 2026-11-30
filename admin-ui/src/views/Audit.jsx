@@ -1,116 +1,98 @@
-import { formatDetail, formatTime } from '../format'
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Button, Card, Flex, Input, Segmented, Select, Space, Table, Tag, Typography } from 'antd'
+import { useState } from 'react'
+import { Button, Input, Select, Space, Tag, Typography } from 'antd'
 import { ReloadOutlined } from '@ant-design/icons'
+import { PagedTable } from '../table'
 import { api } from '../api'
+import { formatDetail, formatTime } from '../format'
 
 const { Text } = Typography
 
-const LIMITS = [50, 200, 500]
+const RESULT_OPTIONS = [
+  { label: 'ok', value: 'ok' },
+  { label: 'deny', value: 'deny' },
+  { label: 'error', value: 'error' },
+]
+
+function resultTag(value) {
+  if (value === 'ok') return <Tag color="green">ok</Tag>
+  if (value === 'deny') return <Tag color="orange">deny</Tag>
+  return <Tag color="red">{value}</Tag>
+}
+
+const columns = [
+  {
+    title: '时间',
+    dataIndex: 'at',
+    width: 190,
+    render: (v) => <span className="biz-mono">{formatTime(v)}</span>,
+  },
+  { title: '动作', dataIndex: 'action', width: 200 },
+  {
+    title: '对象',
+    dataIndex: 'target',
+    width: 220,
+    render: (v) => v ?? '—',
+  },
+  { title: '发起者', dataIndex: 'actor', width: 120 },
+  { title: '结果', dataIndex: 'result', width: 90, render: resultTag },
+  {
+    title: '明细',
+    dataIndex: 'detail',
+    ellipsis: true,
+    render: (v) => (
+      <span className="biz-mono" style={{ fontSize: 12 }}>
+        {formatDetail(v)}
+      </span>
+    ),
+  },
+]
 
 export default function Audit() {
-  const [limit, setLimit] = useState(200)
-  const [loading, setLoading] = useState(false)
-  const [rows, setRows] = useState([])
-  const [action, setAction] = useState('')
-  const [result, setResult] = useState('')
-
-  const load = useCallback(async () => {
-    setLoading(true)
-    try {
-      const payload = await api('/audit', { action: 'tail', limit })
-      setRows(Array.isArray(payload?.items) ? payload.items : [])
-    } finally {
-      setLoading(false)
-    }
-  }, [limit])
-
-  useEffect(() => {
-    void load().catch(() => setRows([]))
-  }, [load])
-
-  const filtered = useMemo(() => {
-    return rows.filter((row) => {
-      if (action !== '' && !String(row.action ?? '').includes(action)) return false
-      if (result !== '' && row.result !== result) return false
-      return true
-    })
-  }, [rows, action, result])
-
-  const resultTag = (value) => {
-    if (value === 'ok') return <Tag color="green">ok</Tag>
-    if (value === 'deny') return <Tag color="orange">deny</Tag>
-    return <Tag color="red">{value}</Tag>
-  }
+  const [actionFilter, setActionFilter] = useState('')
+  const [resultFilter, setResultFilter] = useState('')
 
   return (
-    <Card size="small" styles={{ body: { padding: '12px 12px 0' } }}>
-      <Flex justify="flex-end" gap={8} style={{ marginBottom: 12 }}>
-        <Space>
+    <PagedTable
+      rowKey="id"
+      columns={columns}
+      deps={[actionFilter, resultFilter]}
+      toolbar={
+        <Space wrap>
           <Input
             placeholder="按动作过滤，如 client."
             allowClear
             style={{ width: 200 }}
-            value={action}
-            onChange={(event) => setAction(event.target.value)}
+            value={actionFilter}
+            onChange={(event) => setActionFilter(event.target.value)}
           />
           <Select
             allowClear
             placeholder="结果"
             style={{ width: 120 }}
-            value={result === '' ? undefined : result}
-            onChange={(value) => setResult(value ?? '')}
-            options={[
-              { label: 'ok', value: 'ok' },
-              { label: 'deny', value: 'deny' },
-              { label: 'error', value: 'error' },
-            ]}
+            value={resultFilter === '' ? undefined : resultFilter}
+            onChange={(value) => setResultFilter(value ?? '')}
+            options={RESULT_OPTIONS}
           />
-          <Segmented options={LIMITS} value={limit} onChange={(value) => setLimit(Number(value))} />
-          <Button icon={<ReloadOutlined />} onClick={() => void load()}>
-            刷新
-          </Button>
-        </Space>
-      </Flex>
-      <Table
-        size="small"
-        rowKey="id"
-        loading={loading}
-        dataSource={filtered}
-        pagination={{ pageSize: 50, showSizeChanger: false }}
-        footer={() => (
           <Text type="secondary" style={{ fontSize: 12 }}>
-            共 {filtered.length} 条
+            服务端分页，每页 20 条
           </Text>
-        )}
-        columns={[
-          {
-            title: '时间',
-            dataIndex: 'at',
-            width: 190,
-            render: (v) => <span className="biz-mono">{formatTime(v)}</span>,
-          },
-          { title: '动作', dataIndex: 'action', width: 200 },
-          {
-            title: '对象',
-            dataIndex: 'target',
-            width: 220,
-            render: (v) => v ?? '—',
-          },
-          { title: '发起者', dataIndex: 'actor', width: 120 },
-          { title: '结果', dataIndex: 'result', width: 90, render: resultTag },
-          {
-            title: '明细',
-            dataIndex: 'detail',
-            ellipsis: true,
-            render: (v) => (
-              <span className="biz-mono" style={{ fontSize: 12 }}>
-                {formatDetail(v)}
-              </span>
-            ),
-          },
-        ]}
-      />
-    </Card>
+        </Space>
+      }
+      actions={(reload) => (
+        <Button icon={<ReloadOutlined />} onClick={reload}>
+          刷新
+        </Button>
+      )}
+      fetchPage={async ({ page, pageSize }) => {
+        const body = { action: 'page', page, pageSize }
+        if (actionFilter.trim() !== '') body.actionLike = actionFilter.trim()
+        if (resultFilter !== '') body.result = resultFilter
+        const payload = await api('/audit', body)
+        return {
+          rows: Array.isArray(payload?.items) ? payload.items : [],
+          total: payload?.total ?? 0,
+        }
+      }}
+    />
   )
 }

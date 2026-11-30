@@ -3,12 +3,12 @@
  *
  * - RSA-2048 密钥对生成（公钥给客户端登记，私钥自行保管，管理台永不接收私钥）
  * - 模型配置同步（与 /api/v1/sync 同一实现）
- * - 时间转换（epoch 秒 ↔ UTC / 本地时区）
+ * - 时间转换（epoch 秒 ↔ 本地时区）
  * - 接入说明（签名头、签名串、错误体、路由表）
  */
 
 import { useEffect, useState } from 'react'
-import { Alert, Button, Card, Input, Space, Table, Tabs, Tag, Typography, App as AntApp, Form } from 'antd'
+import { Button, Card, Input, Space, Tabs, Tag, Typography, App as AntApp, Form } from 'antd'
 import { KeyOutlined, SyncOutlined } from '@ant-design/icons'
 import { api } from '../api.js'
 import { formatTime } from '../format'
@@ -110,11 +110,15 @@ export default function Tools() {
       setConverted('无法解析')
       return
     }
+    const offset = -parsed.getTimezoneOffset()
+    const sign = offset >= 0 ? '+' : '-'
+    const abs = Math.abs(offset)
+    const zone = `${sign}${String(Math.floor(abs / 60)).padStart(2, '0')}:${String(abs % 60).padStart(2, '0')}`
     setConverted(
       [
         `epoch 秒：${Math.floor(parsed.getTime() / 1000)}`,
-        `UTC：${parsed.toISOString()}`,
-        `本地：${formatTime(parsed.toISOString())}`,
+        `本地时间：${formatTime(parsed.toISOString())}`,
+        `时区：${Intl.DateTimeFormat().resolvedOptions().timeZone}（${zone}）`,
       ].join('\n'),
     )
   }
@@ -182,12 +186,12 @@ export default function Tools() {
         <Space direction="vertical" size={16} style={{ width: '100%' }}>
           <Form form={convertForm} layout="inline" onFinish={convertTime}>
             <Form.Item name="value" label="时间" rules={[{ required: true }]}>
-              <Input style={{ width: 320 }} placeholder="epoch 秒，或 2026-11-25T03:17:09Z" />
+              <Input style={{ width: 320 }} placeholder="epoch 秒，或 2026-11-25 11:17:09" />
             </Form.Item>
             <Button onClick={convertTime}>转换</Button>
           </Form>
           <Text type="secondary">
-            输入纯数字按 epoch 秒解析，否则按日期字符串解析；结果同时给出 epoch 秒、UTC 与本地时区表示。
+            输入纯数字按 epoch 秒解析，否则按本地日期时间解析；结果给出 epoch 秒与本地时区表示。
           </Text>
           {converted !== '' && <Input.TextArea readOnly autoSize value={converted} className="biz-mono" />}
         </Space>

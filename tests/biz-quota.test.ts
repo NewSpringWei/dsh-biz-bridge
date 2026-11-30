@@ -223,3 +223,54 @@ test('requests：按 client + UTC 日返回请求明细（来自 tasks，只带�
     db.close()
   }
 })
+
+test('summary：传 tzOffsetMinutes 时按本地日从 tasks 聚合', () => {
+  const { db, quota } = open()
+  try {
+    const lateUtc = '2026-11-25T20:00:00.000Z' // 东八区 11-26 04:00
+    const earlyUtc = '2026-11-25T03:00:00.000Z' // 东八区 11-25 11:00
+    db.createTask({ id: 't1', clientId: 'acme', bizId: 'b1', replaySeq: 0, sessionId: 's1', prompt: 'hi', type: 'stream', params: {}, priority: 0, scheduledAt: lateUtc, now: lateUtc })
+    db.createTask({ id: 't2', clientId: 'acme', bizId: 'b2', replaySeq: 0, sessionId: 's2', prompt: 'hi', type: 'callback', params: {}, callbackUrl: 'http://example.com/cb', priority: 0, scheduledAt: earlyUtc, now: earlyUtc })
+    db.markProcessing('t1', lateUtc)
+    db.completeTask('t1', { result: 'ok', usage: { totalTokens: 42, inputTokens: 12, outputTokens: 30 }, isCallback: false, now: lateUtc })
+    const rows = quota.summary({ clientId: 'acme', tzOffsetMinutes: 480 })
+    assert.equal(rows.length, 2)
+    const byDay = new Map(rows.map((row) => [row.day, row]))
+    assert.equal(byDay.get('2026-11-26')?.calls, 1)
+    assert.equal(byDay.get('2026-11-26')?.tokens, 42)
+    assert.equal(byDay.get('2026-11-26')?.input_tokens, 12)
+    assert.equal(byDay.get('2026-11-25')?.calls, 1)
+    assert.equal(byDay.get('2026-11-25')?.tokens, 0)
+    // 本地日区间过滤（含端点）
+    const window = quota.summary({ clientId: 'acme', from: '2026-11-26', to: '2026-11-26', tzOffsetMinutes: 480 })
+    assert.deepEqual(window.map((row) => row.day), ['2026-11-26'])
+    assert.throws(() => quota.summary({ tzOffsetMinutes: 9000 }), InvalidRequestError)
+  } finally {
+    db.close()
+  }
+})
+
+test('requestsPage：按本地日分页返回请求明细', () => {
+  const { db, quota } = open()
+  try {
+    const base = Date.parse('2026-11-25T20:00:00.000Z')
+    for (const index of [0, 1, 2]) {
+      const at = new Date(base + index * 1000).toISOString()
+      const id = 'p' + index
+      db.createTask({ id, clientId: 'acme', bizId: id, replaySeq: 0, sessionId: 's-' + id, prompt: 'hi', type: 'stream', params: {}, priority: 0, scheduledAt: at, now: at })
+    }
+    const first = quota.requestsPage({ clientId: 'acme', day: '2026-11-26', tzOffsetMinutes: 480, page: 1, pageSize: 2 })
+    assert.equal(first.total, 3)
+    assert.equal(first.items.length, 2)
+    const second = quota.requestsPage({ clientId: 'acme', day: '2026-11-26', tzOffsetMinutes: 480, page: 2, pageSize: 2 })
+    assert.equal(second.items.length, 1)
+    // 不传时区时仍按 UTC 日
+    assert.equal(quota.requestsPage({ clientId: 'acme', day: '2026-11-25', pageSize: 10 }).total, 3)
+    assert.equal(quota.requestsPage({ clientId: 'acme', day: '2026-11-24', pageSize: 10 }).total, 0)
+    assert.throws(() => quota.requestsPage({ day: '2026-11-26', page: 0 }), InvalidRequestError)
+    assert.throws(() => quota.requestsPage({ day: '2026-11-26', pageSize: 200 }), InvalidRequestError)
+    assert.throws(() => quota.requestsPage({ day: '2026-11-26', tzOffsetMinutes: 5000 }), InvalidRequestError)
+  } finally {
+    db.close()
+  }
+})

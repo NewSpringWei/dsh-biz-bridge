@@ -42,6 +42,22 @@ export interface AuditLogOptions {
   now?: () => string
 }
 
+/** 审计分页查询条件（管理台审计页）。 */
+export interface AuditQuery {
+  page?: number
+  pageSize?: number
+  /** 动作包含匹配（LIKE %value%）。 */
+  action?: string
+  /** 结果精确匹配。 */
+  result?: string
+}
+
+/** 审计分页结果。 */
+export interface AuditPage {
+  items: AuditRow[]
+  total: number
+}
+
 /** 键名命中即整值遮蔽：审计表不该出现凭证或密钥。 */
 const SECRET_KEY_RE = /^(password|passwd|secret|token|token_hash|authorization|cookie|signature|private[_-]?key|public[_-]?key)$/i
 
@@ -112,5 +128,35 @@ export class AuditLog {
       .prepare('SELECT * FROM biz_audit ORDER BY at DESC, id DESC LIMIT ?')
       .all(limit) as unknown as Array<Record<string, unknown>>
     return rows.map(mapRow)
+  }
+
+  /** 分页查询（管理台审计页）：动作包含、结果精确过滤，时间倒序。 */
+  query(filter: AuditQuery = {}): AuditPage {
+    const page = filter.page ?? 1
+    const pageSize = filter.pageSize ?? 20
+    if (!Number.isSafeInteger(page) || page < 1) {
+      throw new Error('audit page must be a positive integer')
+    }
+    if (!Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 100) {
+      throw new Error('audit pageSize must be an integer in 1..100')
+    }
+    const conditions: string[] = []
+    const params: string[] = []
+    if (filter.action !== undefined && filter.action.trim() !== '') {
+      conditions.push('action LIKE ?')
+      params.push('%' + filter.action + '%')
+    }
+    if (filter.result !== undefined && filter.result.trim() !== '') {
+      conditions.push('result = ?')
+      params.push(filter.result)
+    }
+    const where = conditions.length === 0 ? '' : ` WHERE ${conditions.join(' AND ')}`
+    const totalRow = this.db
+      .prepare(`SELECT COUNT(*) AS total FROM biz_audit${where}`)
+      .get(...params) as { total: number } | undefined
+    const rows = this.db
+      .prepare(`SELECT * FROM biz_audit${where} ORDER BY at DESC, id DESC LIMIT ? OFFSET ?`)
+      .all(...params, pageSize, (page - 1) * pageSize) as unknown as Array<Record<string, unknown>>
+    return { items: rows.map(mapRow), total: Number(totalRow?.total ?? 0) }
   }
 }

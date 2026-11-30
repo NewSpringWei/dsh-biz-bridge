@@ -18,7 +18,7 @@ import {
   Tag,
 } from 'antd'
 import { ReloadOutlined } from '@ant-design/icons'
-import { PagedTable } from '../table'
+import { LocalTable, PagedTable, paginationOf } from '../table'
 import { api } from '../api'
 import { Section } from '../section'
 import { formatDetail, formatTime } from '../format'
@@ -362,7 +362,6 @@ export default function Runtime() {
             </Button>
           </Space>
         }
-        sizeChanger
         fetchPage={async ({ page, pageSize }) => {
           try {
             const result = await api('/tasks', {
@@ -521,11 +520,9 @@ export default function Runtime() {
         destroyOnHidden
       >
         {sessions ? (
-          <Table
-            size="small"
+          <LocalTable
             rowKey={(row, index) => String(row.seq ?? index)}
             dataSource={sessions.messages}
-            pagination={{ defaultPageSize: 20, showSizeChanger: true }}
             columns={[
               { title: 'seq', dataIndex: 'seq', width: 70 },
               { title: '角色', dataIndex: 'role', width: 90 },
@@ -582,13 +579,7 @@ function LogTable({ taskId }) {
       rowKey="id"
       loading={loading}
       dataSource={rows}
-      onChange={(pagination) => void load(pagination.current ?? 1)}
-      pagination={{
-        current: page,
-        pageSize: 20,
-        total,
-        showSizeChanger: false,
-      }}
+      pagination={paginationOf({ current: page, total, onChange: (nextPage) => void load(nextPage) })}
       columns={[
         {
           title: '时间',

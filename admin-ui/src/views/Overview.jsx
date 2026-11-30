@@ -1,7 +1,8 @@
 import { formatTime } from '../format'
 import { useEffect, useState } from 'react'
-import { Card, Col, Descriptions, Row, Statistic, Table, Tag, Typography } from 'antd'
+import { Card, Col, Descriptions, Row, Statistic, Tag, Typography } from 'antd'
 import { api } from '../api'
+import { LocalTable } from '../table'
 
 const { Text } = Typography
 
@@ -28,7 +29,7 @@ export default function Overview() {
         api('/clients', { action: 'list' }),
         api('/capabilities', { action: 'list', page: 1, pageSize: 1 }),
         api('/audit', { action: 'tail', limit: 8 }),
-        api('/quota', { action: 'summary' }),
+        api('/quota', { action: 'summary', tzOffsetMinutes: -new Date().getTimezoneOffset() }),
       ])
       if (!alive) return
       const usageRows = Array.isArray(quota?.items) ? quota.items : []
@@ -83,10 +84,8 @@ export default function Overview() {
           </Text>
         }
       >
-        <Table
-          size="small"
+        <LocalTable
           rowKey="id"
-          pagination={false}
           loading={state.loading}
           dataSource={state.audit}
           columns={[

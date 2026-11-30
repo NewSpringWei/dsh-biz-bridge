@@ -570,6 +570,16 @@ export async function handleAdminDispatch(
   }
 
   if (pathname === '/bizbridge/api/v1/admin/audit') {
+    // 管理台审计页：服务端分页 + 动作/结果过滤；tail 仍给概览页取最近 N 条。
+    if (body.action === 'page') {
+      writeJson(res, 200, runtime.auditLog.query({
+        page: optInt(body, 'page'),
+        pageSize: optInt(body, 'pageSize'),
+        action: optStr(body, 'actionLike'),
+        result: optStr(body, 'result'),
+      }))
+      return
+    }
     const limit = optInt(body, 'limit')
     writeJson(res, 200, { items: runtime.auditLog.tail(limit ?? 50) })
     return
@@ -583,26 +593,27 @@ export async function handleAdminDispatch(
       })
       return
     }
-    // 管理台用量页：按客户端 + UTC 日聚合（默认近 10 天，不传 from/to 即全量）。
+    // 管理台用量页：按客户端 + 本地日聚合（传 tzOffsetMinutes；默认近 10 天，不传 from/to 即全量）。
     if (body.action === 'summary') {
       writeJson(res, 200, {
         items: runtime.quotaMeter.summary({
           clientId,
           from: optStr(body, 'from'),
           to: optStr(body, 'to'),
+          tzOffsetMinutes: optInt(body, 'tzOffsetMinutes'),
         }),
       })
       return
     }
-    // 每日展开：该 client 指定 UTC 日内每次请求的计量明细（来自 tasks）。
+    // 每日明细（管理台抽屉）：按本地日分页取 tasks 里的请求计量。
     if (body.action === 'requests') {
-      writeJson(res, 200, {
-        items: runtime.quotaMeter.requests({
-          clientId,
-          day: str(body, 'day'),
-          limit: optInt(body, 'limit'),
-        }),
-      })
+      writeJson(res, 200, runtime.quotaMeter.requestsPage({
+        clientId,
+        day: str(body, 'day'),
+        tzOffsetMinutes: optInt(body, 'tzOffsetMinutes'),
+        page: optInt(body, 'page'),
+        pageSize: optInt(body, 'pageSize'),
+      }))
       return
     }
     const day = optStr(body, 'day')

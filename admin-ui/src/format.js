@@ -1,6 +1,6 @@
 /**
  * 时间展示统一走访问者本地时区：ISO 时间戳 → 「YYYY-MM-DD HH:mm:ss」。
- * 后端存储与传输一律 UTC ISO（以 Z 结尾），这里只做展示层转换。
+ * 后端存储与传输为 ISO 时间戳，这里只做展示层转换（展示统一本地时区，不再标注 UTC）。
  */
 export function formatTime(value) {
   if (value === undefined || value === null || value === '') return '—'

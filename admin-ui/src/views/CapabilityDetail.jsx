@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 import {
-  Button, Descriptions, Empty, Form, Input, Modal, Popconfirm, Select, Space, Table, Tabs, Tag, Typography, Upload, message,
+  Button, Descriptions, Empty, Form, Input, Modal, Popconfirm, Select, Space, Tabs, Tag, Typography, Upload, message,
 } from 'antd'
 import { InboxOutlined } from '@ant-design/icons'
 import { api, downloadArtifact, uploadArtifact } from '../api'
 import { formatLocalTime } from '../format'
 import { Section } from '../section'
+import { LocalTable } from '../table'
 
 const { Text } = Typography
 
@@ -543,12 +544,10 @@ export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
         </Space>
       )}
     >
-      <Table
-        size="small"
+      <LocalTable
         rowKey="id"
         dataSource={versions}
         columns={versionColumns}
-        pagination={false}
         scroll={{ x: 1080 }}
         locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有发布过能力版本" /> }}
       />
@@ -580,12 +579,10 @@ export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
         </Form>
       </Section>
       <Section title="制品列表" extra={<Text type="secondary">生效版本：{activeArtifact ? <span className="biz-mono">{activeArtifact.version}</span> : '未选择'}</Text>}>
-        <Table
-          size="small"
+        <LocalTable
           rowKey="id"
           dataSource={artifacts}
           columns={artifactColumns}
-          pagination={false}
           locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有上传过 SDK 制品" /> }}
         />
       </Section>
@@ -617,12 +614,10 @@ export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
         </Form>
       </Section>
       <Section title="分配列表" extra={<Text type="secondary">{grants.filter((item) => item.status === 'active').length} 个生效</Text>}>
-        <Table
-          size="small"
+        <LocalTable
           rowKey="id"
           dataSource={grants}
           columns={grantColumns}
-          pagination={false}
           locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有分配给任何客户端" /> }}
         />
       </Section>

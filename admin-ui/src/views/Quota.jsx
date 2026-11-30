@@ -21,7 +21,7 @@ import { ReloadOutlined } from '@ant-design/icons'
 import dayjs from 'dayjs'
 import { api } from '../api'
 import { formatTime } from '../format'
-import { LocalTable, usePagedTable } from '../table'
+import { LocalTable, usePagedTable, withRowIndex } from '../table'
 
 const { Text } = Typography
 const { RangePicker } = DatePicker
@@ -112,7 +112,7 @@ const requestColumns = [
 
 /** 抽屉里的当日请求明细：服务端分页，每页 20 条。 */
 function RequestPane({ clientId, day }) {
-  const { total, tableProps } = usePagedTable(
+  const { total, offset, tableProps } = usePagedTable(
     async ({ page, pageSize }) => {
       const payload = await api('/quota', {
         action: 'requests',
@@ -131,7 +131,7 @@ function RequestPane({ clientId, day }) {
       <Text type="secondary" style={{ fontSize: 12 }}>
         共 {total} 条请求；时间按本地时区展示。
       </Text>
-      <Table rowKey="id" columns={requestColumns} scroll={{ x: 800 }} {...tableProps} />
+      <Table rowKey="id" columns={withRowIndex(requestColumns, offset)} scroll={{ x: 800 }} {...tableProps} />
     </Space>
   )
 }

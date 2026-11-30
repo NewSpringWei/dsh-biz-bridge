@@ -18,6 +18,7 @@ function GroupPanel({ group }) {
         {group.summary}
       </Text>
       <LocalTable
+        showIndex={false}
         rowKey={(record) => `${record.method} ${record.path}`}
         dataSource={group.routes}
         columns={[

@@ -207,10 +207,11 @@ export default function Clients() {
         ref={tableRef}
         rowKey="client_id"
         columns={columns}
-        fetchPage={async () => {
+        fetchPage={async ({ page, pageSize }) => {
           const payload = await api('/clients', { action: 'list' })
           const items = Array.isArray(payload?.items) ? payload.items : []
-          return { rows: items, total: items.length }
+          const start = (page - 1) * pageSize
+          return { rows: items.slice(start, start + pageSize), total: items.length }
         }}
         actions={(reload) => (
           <Space>

@@ -18,7 +18,7 @@ import {
   Tag,
 } from 'antd'
 import { ReloadOutlined } from '@ant-design/icons'
-import { LocalTable, PagedTable, paginationOf } from '../table'
+import { DEFAULT_PAGE_SIZE, LocalTable, PagedTable, paginationOf, withRowIndex } from '../table'
 import { api } from '../api'
 import { Section } from '../section'
 import { formatDetail, formatTime } from '../format'
@@ -521,6 +521,7 @@ export default function Runtime() {
       >
         {sessions ? (
           <LocalTable
+            showIndex={false}
             rowKey={(row, index) => String(row.seq ?? index)}
             dataSource={sessions.messages}
             columns={[
@@ -580,7 +581,7 @@ function LogTable({ taskId }) {
       loading={loading}
       dataSource={rows}
       pagination={paginationOf({ current: page, total, onChange: (nextPage) => void load(nextPage) })}
-      columns={[
+      columns={withRowIndex([
         {
           title: '时间',
           dataIndex: 'created_at',
@@ -603,7 +604,7 @@ function LogTable({ taskId }) {
             </span>
           ),
         },
-      ]}
+      ], (page - 1) * DEFAULT_PAGE_SIZE)}
     />
   )
 }

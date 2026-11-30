@@ -1,0 +1,126 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="920" viewBox="0 0 1240 920" role="img" aria-label="biz-bridge RSA 平台 API 时序：同步流式响应与异步回调响应两条链路">
+<title>biz-bridge · RSA 平台 API 时序（一代接口）</title>
+<style>
+svg {
+  --bg: #ffffff; --fg: #18181b; --muted: #52525b; --border: #d4d4d8;
+  --s1: #2563eb; --s2: #d97706; --s3: #7c3aed; --s4: #059669;
+  --box-biz: #eef4ff; --box-bridge: #fff7ed; --box-task: #f5f3ff; --box-cb: #ecfdf5;
+  background: var(--bg);
+  font-family: system-ui, "Segoe UI", "Microsoft YaHei", sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  svg {
+    --bg: #101012; --fg: #f4f4f5; --muted: #a1a1aa; --border: #3f3f46;
+    --s1: #7aa2f7; --s2: #e0a458; --s3: #b48ead; --s4: #5fd0a5;
+    --box-biz: #14203a; --box-bridge: #2a1e10; --box-task: #221a33; --box-cb: #0f2a20;
+  }
+}
+.t-title { font-size: 24px; font-weight: 600; fill: var(--fg); }
+.t-sub { font-size: 12px; fill: var(--muted); }
+.t-chain { font-size: 14px; font-weight: 600; fill: var(--fg); }
+.t-head { font-size: 12.5px; font-weight: 600; fill: var(--fg); }
+.t-head2 { font-size: 10.5px; fill: var(--muted); }
+.t-msg { font-size: 11.5px; fill: var(--fg); }
+.t-msg-b { font-size: 11.5px; fill: var(--fg); font-weight: 600; }
+.t-step { font-size: 10.5px; fill: var(--fg); }
+.t-leg { font-size: 11px; fill: var(--muted); }
+.lifeline { stroke: var(--border); stroke-width: 1; stroke-dasharray: 4 5; }
+.box-biz { fill: var(--box-biz); stroke: var(--border); }
+.box-bridge { fill: var(--box-bridge); stroke: var(--border); }
+.box-task { fill: var(--box-task); stroke: var(--border); }
+.box-cb { fill: var(--box-cb); stroke: var(--border); }
+.step { fill: none; stroke: var(--border); stroke-width: 1; }
+.req { stroke: var(--fg); stroke-width: 1.2; fill: none; }
+.res { stroke: var(--muted); stroke-width: 1.1; fill: none; stroke-dasharray: 5 4; }
+.sig { stroke: var(--s2); stroke-width: 1.6; fill: none; }
+</style>
+<defs>
+  <marker id="mr" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#71717a"/></marker>
+  <marker id="mq" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#a1a1aa"/></marker>
+  <marker id="ms" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#d97706"/></marker>
+</defs>
+
+<text class="t-title" x="40" y="34">biz-bridge · RSA 平台 API 时序（一代接口）</text>
+<text class="t-sub" x="40" y="56">链路① 同步流式：POST /api/v1/stream（SSE 直出）　·　链路② 异步回调：POST /api/v1/callback（调度器执行 + 回调投递）</text>
+<text class="t-sub" x="1200" y="56" text-anchor="end">全部 POST + RSA-SHA256 四头签名 · 端口 42731</text>
+
+<!-- 参与者 -->
+<rect class="box-biz" x="30" y="92" width="160" height="38" rx="6"/>
+<text class="t-head" x="110" y="110" text-anchor="middle">业务系统后端</text>
+<text class="t-head2" x="110" y="124" text-anchor="middle">签名调用方</text>
+<line class="lifeline" x1="110" y1="130" x2="110" y2="874"/>
+<rect class="box-bridge" x="220" y="92" width="160" height="38" rx="6"/>
+<text class="t-head" x="300" y="110" text-anchor="middle">桥接入口</text>
+<text class="t-head2" x="300" y="124" text-anchor="middle">验签 · 分发 :42731</text>
+<line class="lifeline" x1="300" y1="130" x2="300" y2="874"/>
+<rect class="box-task" x="410" y="92" width="160" height="38" rx="6"/>
+<text class="t-head" x="490" y="110" text-anchor="middle">任务面</text>
+<text class="t-head2" x="490" y="124" text-anchor="middle">SQLite 队列 · 调度器</text>
+<line class="lifeline" x1="490" y1="130" x2="490" y2="874"/>
+<rect class="box-task" x="600" y="92" width="160" height="38" rx="6"/>
+<text class="t-head" x="680" y="110" text-anchor="middle">DSH core</text>
+<text class="t-head2" x="680" y="124" text-anchor="middle">进程内 agent</text>
+<line class="lifeline" x1="680" y1="130" x2="680" y2="874"/>
+<rect class="box-task" x="790" y="92" width="160" height="38" rx="6"/>
+<text class="t-head" x="870" y="110" text-anchor="middle">模型 API</text>
+<text class="t-head2" x="870" y="124" text-anchor="middle">DSH provider</text>
+<line class="lifeline" x1="870" y1="130" x2="870" y2="874"/>
+<rect class="box-cb" x="980" y="92" width="160" height="38" rx="6"/>
+<text class="t-head" x="1060" y="110" text-anchor="middle">业务回调接收端</text>
+<text class="t-head2" x="1060" y="124" text-anchor="middle">callback_url</text>
+<line class="lifeline" x1="1060" y1="130" x2="1060" y2="874"/>
+
+<!-- 链路① 同步流式 -->
+<text class="t-chain" x="40" y="150">① 同步流式响应 · stream：一个请求一条 SSE 连接，逐帧回推直至完成</text>
+<line class="req" x1="110" y1="180" x2="300" y2="180" marker-end="url(#mr)"/>
+<text class="t-msg" x="205" y="174" text-anchor="middle">POST /api/v1/stream ＋ 四签名头（body 1MB 上限）</text>
+<rect class="step" x="140" y="193" width="320" height="24" rx="6"/>
+<text class="t-step" x="300" y="210" text-anchor="middle">验签：公钥 / 时间窗 / nonce / RSA-SHA256 / scope</text>
+<line class="req" x1="300" y1="236" x2="490" y2="236" marker-end="url(#mr)"/>
+<text class="t-msg" x="395" y="230" text-anchor="middle">建任务 received · 同 session 串行检查（忙则 409 SESSION_BUSY）</text>
+<line class="res" x1="490" y1="264" x2="300" y2="264" marker-end="url(#mq)"/>
+<text class="t-msg" x="395" y="258" text-anchor="middle">200 OK（回 status=processing）</text>
+<line class="req" x1="300" y1="292" x2="680" y2="292" marker-end="url(#mr)"/>
+<text class="t-msg" x="490" y="286" text-anchor="middle">执行 agent（模型 / 工具 / 工作区）</text>
+<line class="req" x1="680" y1="320" x2="870" y2="320" marker-end="url(#mr)"/>
+<text class="t-msg" x="775" y="314" text-anchor="middle">流式调用模型</text>
+<line class="res" x1="870" y1="348" x2="680" y2="348" marker-end="url(#mq)"/>
+<text class="t-msg" x="775" y="342" text-anchor="middle">delta 流</text>
+<line class="res" x1="680" y1="376" x2="300" y2="376" marker-end="url(#mq)"/>
+<text class="t-msg" x="490" y="370" text-anchor="middle">assistant 帧（逐 delta 转发）</text>
+<line class="res" x1="300" y1="404" x2="110" y2="404" marker-end="url(#mq)"/>
+<text class="t-msg" x="205" y="398" text-anchor="middle">SSE event: delta → 前端气泡逐段渲染（keepalive 15s）</text>
+<line class="res" x1="490" y1="432" x2="300" y2="432" marker-end="url(#mq)"/>
+<text class="t-msg" x="395" y="426" text-anchor="middle">任务 completed · usage 回填（calls/tokens）</text>
+
+<!-- 链路② 异步回调 -->
+<text class="t-chain" x="40" y="474">② 异步回调响应 · callback：入队即返回 task_id，调度器执行完成后 POST 回调结果</text>
+<line class="req" x1="110" y1="502" x2="300" y2="502" marker-end="url(#mr)"/>
+<text class="t-msg" x="205" y="496" text-anchor="middle">POST /api/v1/callback ＋ 四签名头</text>
+<rect class="step" x="140" y="515" width="320" height="24" rx="6"/>
+<text class="t-step" x="300" y="532" text-anchor="middle">验签 → 入站附件拉取落盘（SSRF 校验）</text>
+<line class="req" x1="300" y1="558" x2="490" y2="558" marker-end="url(#mr)"/>
+<text class="t-msg" x="395" y="552" text-anchor="middle">入队：任务 queued（入队前附件已落地）</text>
+<line class="res" x1="300" y1="586" x2="110" y2="586" marker-end="url(#mq)"/>
+<text class="t-msg" x="205" y="580" text-anchor="middle">200 { task_id, status: queued }</text>
+<rect class="step" x="330" y="599" width="320" height="24" rx="6"/>
+<text class="t-step" x="490" y="616" text-anchor="middle">pump 2s · 按 priority 认领 · 会话串行 · 乐观锁</text>
+<line class="req" x1="490" y1="642" x2="680" y2="642" marker-end="url(#mr)"/>
+<text class="t-msg" x="585" y="636" text-anchor="middle">执行 agent（processing）</text>
+<line class="req" x1="680" y1="670" x2="870" y2="670" marker-end="url(#mr)"/>
+<text class="t-msg" x="775" y="664" text-anchor="middle">调用模型</text>
+<line class="res" x1="870" y1="698" x2="680" y2="698" marker-end="url(#mq)"/>
+<text class="t-msg" x="775" y="692" text-anchor="middle">结果 ＋ usage</text>
+<line class="req" x1="490" y1="726" x2="1060" y2="726" marker-end="url(#mr)"/>
+<text class="t-msg" x="775" y="720" text-anchor="middle">POST callback_url（30s 超时，2xx 即成功）</text>
+<line class="res" x1="1060" y1="754" x2="490" y2="754" marker-end="url(#mq)"/>
+<text class="t-msg" x="775" y="748" text-anchor="middle">2xx succeeded</text>
+<rect class="step" x="330" y="767" width="320" height="24" rx="6"/>
+<text class="t-step" x="490" y="784" text-anchor="middle">失败 → retrying 30s×3 → exhausted → callback_failed</text>
+<line class="req" x1="490" y1="810" x2="1060" y2="810" marker-end="url(#mr)"/>
+<text class="t-msg" x="775" y="804" text-anchor="middle">redeliver 重投（不重跑模型）· replay 新任务（replay_seq+1）</text>
+<rect class="step" x="330" y="823" width="320" height="24" rx="6"/>
+<text class="t-step" x="490" y="840" text-anchor="middle">callback_status 落库：succeeded / exhausted</text>
+
+<text class="t-leg" x="40" y="896">实线 = 请求 / 调用（箭头指向接收方）；虚线 = 响应 / 回程；圆角小盒 = 桥接进程内步骤（无网络）。签名为 METHOD+PATH+TS+NONCE+SHA256(body) 的 RSA-SHA256。</text>
+</svg>

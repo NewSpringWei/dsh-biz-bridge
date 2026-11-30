@@ -1,0 +1,196 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="1320" viewBox="0 0 1240 1320" role="img" aria-label="biz-bridge RSA 平台 API 架构总览：业务系统 RSA 签名调用、桥接入口验签与路由、任务队列与调度、回调送达与附件转接、数据落点">
+<title>biz-bridge · RSA 平台 API 架构总览（一代接口）</title>
+<style>
+svg {
+  --bg: #ffffff; --fg: #18181b; --muted: #52525b; --border: #d4d4d8;
+  --s1: #2563eb; --s2: #d97706; --s3: #7c3aed; --s4: #059669;
+  --box: #f4f4f5; --box-biz: #eef4ff; --box-bridge: #fff7ed; --box-task: #f5f3ff; --box-cb: #ecfdf5; --box-data: #f4f4f5;
+  background: var(--bg);
+  font-family: system-ui, "Segoe UI", "Microsoft YaHei", sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  svg {
+    --bg: #101012; --fg: #f4f4f5; --muted: #a1a1aa; --border: #3f3f46;
+    --s1: #7aa2f7; --s2: #e0a458; --s3: #b48ead; --s4: #5fd0a5;
+    --box: #1b1b1e; --box-biz: #14203a; --box-bridge: #2a1e10; --box-task: #221a33; --box-cb: #0f2a20; --box-data: #1b1b1e;
+  }
+}
+.t-title { font-size: 24px; font-weight: 600; fill: var(--fg); }
+.t-sub { font-size: 12px; fill: var(--muted); }
+.band-t { font-size: 14px; font-weight: 600; fill: var(--fg); }
+.t-box { font-size: 13px; font-weight: 600; fill: var(--fg); }
+.t-body { font-size: 12px; fill: var(--fg); }
+.t-mono { font-size: 10.5px; font-family: ui-monospace, Consolas, "Courier New", monospace; fill: var(--fg); }
+.t-note { font-size: 11px; fill: var(--muted); }
+.box { stroke: var(--border); stroke-width: 1; }
+.box-biz { fill: var(--box-biz); }
+.box-bridge { fill: var(--box-bridge); }
+.box-task { fill: var(--box-task); }
+.box-cb { fill: var(--box-cb); }
+.box-data { fill: var(--box-data); }
+.a1 { stroke: var(--s1); stroke-width: 1.3; fill: none; }
+.a2 { stroke: var(--s2); stroke-width: 1.3; fill: none; }
+.a3 { stroke: var(--s3); stroke-width: 1.3; fill: none; }
+.a4 { stroke: var(--s4); stroke-width: 1.3; fill: none; }
+.lbl1 { font-size: 11px; fill: var(--s1); }
+.lbl2 { font-size: 11px; fill: var(--s2); }
+.lbl4 { font-size: 11px; fill: var(--s4); }
+</style>
+<defs>
+  <marker id="m1" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="var(--s1)"/></marker>
+  <marker id="m2" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="var(--s2)"/></marker>
+  <marker id="m3" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="var(--s3)"/></marker>
+  <marker id="m4" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="var(--s4)"/></marker>
+</defs>
+
+<text class="t-title" x="40" y="34">biz-bridge · RSA 平台 API 架构总览（一代接口）</text>
+<text class="t-sub" x="40" y="56">业务系统后端签名调用 / 任务队列与调度 / 回调送达 / 附件转接 / 数据落点（插件版本 0.2.0）</text>
+<text class="t-sub" x="1200" y="56" text-anchor="end">端口 42731 bridge · 参考页 /bizbridge/static</text>
+
+<!-- ① 业务系统侧 -->
+<text class="band-t" x="40" y="92">① 业务系统侧 · RSA 私钥只在业务系统，桥接只存公钥</text>
+<rect class="box box-biz" x="40" y="104" width="380" height="150" rx="8"/>
+<text class="t-box" x="56" y="126">业务系统后端（签名调用方）</text>
+<text class="t-body" x="56" y="148">四签名头：X-Client-Id / X-Timestamp / X-Nonce / X-Signature</text>
+<text class="t-body" x="56" y="166">签名串：METHOD + PATH + TS + NONCE + SHA256(body)</text>
+<text class="t-body" x="56" y="184">X-Signature = base64(RSA-SHA256(私钥, 签名串))</text>
+<text class="t-body" x="56" y="202">biz_id 幂等键 · session_id 会话串行 · priority 调度</text>
+<text class="t-body" x="56" y="220">双模式：stream 流式（同步 SSE）/ callback 回调（异步）</text>
+<text class="t-note" x="56" y="240">第一次调用前在管理台登记 client 公钥与 scope</text>
+<rect class="box box-biz" x="440" y="104" width="360" height="150" rx="8"/>
+<text class="t-box" x="456" y="126">业务前端 / 浏览器（可选）</text>
+<text class="t-body" x="456" y="148">public/static 参考页：WebCrypto 现场签名</text>
+<text class="t-body" x="456" y="166">流式 / 回调测试页 · 回调测试接收器（调试）</text>
+<text class="t-body" x="456" y="184">附件下载：GET /attachments/{id}（签名）</text>
+<text class="t-body" x="456" y="202">或 POST /attachments/download（推荐，同 POST 签名）</text>
+<text class="t-note" x="456" y="222">浏览器只做调试入口；生产集成走业务后端</text>
+<rect class="box box-cb" x="820" y="104" width="380" height="150" rx="8"/>
+<text class="t-box" x="836" y="126">业务回调接收端（callback_url，公网可达）</text>
+<text class="t-body" x="836" y="148">POST 回调体：task_id / biz_id / replay_seq / session_id</text>
+<text class="t-body" x="836" y="166">status=completed · result · usage · attachments · completed_at</text>
+<text class="t-body" x="836" y="184">30s 内返回 2xx 即送达成功（callbackTimeout）</text>
+<text class="t-body" x="836" y="202">失败按 30s 间隔重试，最多 3 次（maxRetry / retryInterval）</text>
+<text class="t-note" x="836" y="222">内网/环回地址默认拒绝（allowInternalCallbackHosts）</text>
+
+<!-- ② 桥接入口 -->
+<text class="band-t" x="40" y="290">② 桥接独立进程 · RSA 入口与路由（127.0.0.1:42731，统一 /bizbridge 前缀）</text>
+<rect class="box box-bridge" x="40" y="302" width="360" height="230" rx="8"/>
+<text class="t-box" x="56" y="324">RSA 验签（SignatureVerifier）</text>
+<text class="t-body" x="56" y="346">① 查公钥：biz_client 表（禁用与未知同口径 401）</text>
+<text class="t-body" x="56" y="364">② 时间戳容差 ±300s（auth.timestampWindow）</text>
+<text class="t-body" x="56" y="382">③ nonce 防重放：窗口 10000 条，按 client 登记</text>
+<text class="t-body" x="56" y="400">④ RSA-SHA256 验签通过后才登记 nonce</text>
+<text class="t-body" x="56" y="418">⑤ scope 校验：stream / callback / admin</text>
+<text class="t-note" x="56" y="444">免签名端点：/sync（模型同步）· /callback-test/receive</text>
+<text class="t-note" x="56" y="462">管理面登录：密码换 cookie（仅本机/内网）</text>
+<rect class="box box-bridge" x="420" y="302" width="500" height="230" rx="8"/>
+<text class="t-box" x="436" y="324">路由分发 · 全部 POST（附件下载支持 GET/POST）</text>
+<text class="t-body" x="436" y="346">POST /api/v1/stream —— 流式响应（SSE 直出）</text>
+<text class="t-body" x="436" y="364">POST /api/v1/callback —— 回调响应（入队立即返回 task_id）</text>
+<text class="t-body" x="436" y="382">POST /api/v1/tasks/list · tasks/{id}[/logs|cancel|replay|redeliver|priority]</text>
+<text class="t-body" x="436" y="400">POST /api/v1/stats · models · sessions/{id}/messages</text>
+<text class="t-body" x="436" y="418">POST /api/v1/attachments/download · GET /api/v1/attachments/{id}</text>
+<text class="t-body" x="436" y="436">POST /api/v1/admin/models · admin/models/providers · 管理面 /admin/*</text>
+<text class="t-body" x="436" y="454">POST /api/v1/sync（免签名，模型配置同步）</text>
+<text class="t-note" x="436" y="478">请求体上限 1MB（制品上传按 artifactMaxBytes+1024）</text>
+<text class="t-note" x="436" y="496">统一响应：{ error: { code, message, details } }</text>
+<rect class="box box-data" x="940" y="302" width="260" height="230" rx="8"/>
+<text class="t-box" x="956" y="324">错误码 → HTTP</text>
+<text class="t-mono" x="956" y="346">INVALID_REQUEST 400</text>
+<text class="t-mono" x="956" y="364">UNAUTHORIZED 401</text>
+<text class="t-mono" x="956" y="382">FORBIDDEN 403</text>
+<text class="t-mono" x="956" y="400">NOT_FOUND 404</text>
+<text class="t-mono" x="956" y="418">DUPLICATE_BIZ_ID 409</text>
+<text class="t-mono" x="956" y="436">SESSION_BUSY 409</text>
+<text class="t-mono" x="956" y="454">TASK_RUNNING 409</text>
+<text class="t-mono" x="956" y="472">PAYLOAD_TOO_LARGE 413</text>
+<text class="t-mono" x="956" y="490">INTERNAL 500</text>
+<text class="t-mono" x="956" y="508">NOT_IMPLEMENTED 501</text>
+
+<!-- 箭头 ① 签名请求；② 验签通过入任务面 -->
+<line x1="230" y1="254" x2="230" y2="298" class="a1" marker-end="url(#m1)"/>
+<text class="lbl1" x="240" y="270">① 每个请求带签名头</text>
+<line x1="400" y1="400" x2="416" y2="400" class="a1" marker-end="url(#m1)"/>
+<line x1="670" y1="532" x2="670" y2="568" class="a2" marker-end="url(#m2)"/>
+<text class="lbl2" x="700" y="566">② 验签通过 → stream / callback 分支</text>
+
+<!-- ③ 任务面 -->
+<text class="band-t" x="40" y="560">③ 任务面 · SQLite 任务队列 / 调度器 / 执行器（异步回调与同步流共用状态机）</text>
+<rect class="box box-task" x="40" y="572" width="380" height="210" rx="8"/>
+<text class="t-box" x="56" y="594">任务状态机（biz_task）</text>
+<text class="t-body" x="56" y="616">callback：queued → received → processing → completed</text>
+<text class="t-body" x="56" y="634">                     ↓ failed / callback_failed</text>
+<text class="t-body" x="56" y="652">stream：received → processing → completed / failed</text>
+<text class="t-body" x="56" y="670">幂等键 (client_id, biz_id, replay_seq) → 409</text>
+<text class="t-body" x="56" y="688">同 session 同时至多一个进行中任务 → SESSION_BUSY</text>
+<text class="t-note" x="56" y="710">priority 越小越优先；仅 queued 可调</text>
+<rect class="box box-task" x="440" y="572" width="360" height="210" rx="8"/>
+<text class="t-box" x="456" y="594">调度器 CallbackScheduler</text>
+<text class="t-body" x="456" y="616">pollInterval 2s · maxConcurrency 5</text>
+<text class="t-body" x="456" y="634">按 priority / scheduled_at / created_at 排序</text>
+<text class="t-body" x="456" y="652">定点乐观锁认领，避免认领空转</text>
+<text class="t-body" x="456" y="670">会话串行三查：pool / hub / tasks 表</text>
+<text class="t-body" x="456" y="688">激活救援：processing 孤儿 → 重排 / 取消</text>
+<text class="t-note" x="456" y="710">pump 单泵重入锁；执行 fire-and-forget</text>
+<rect class="box box-task" x="820" y="572" width="380" height="210" rx="8"/>
+<text class="t-box" x="836" y="594">执行器 + DSH core（进程内）</text>
+<text class="t-body" x="836" y="616">agent 会话 · 模型选择（params 覆盖 / 默认模型）</text>
+<text class="t-body" x="836" y="634">工具与沙箱策略 · 工作区 workspace/{clientId}/</text>
+<text class="t-body" x="836" y="652">流式帧逐 delta 转发（SSE keepalive 15s）</text>
+<text class="t-body" x="836" y="670">完成时 usage 回填 → 用量表 calls/tokens</text>
+<text class="t-body" x="836" y="688">回调任务完成 → 进入送达状态机</text>
+<text class="t-note" x="836" y="710">不设任务级时长上限；只在激活时救援</text>
+<line x1="800" y1="677" x2="816" y2="677" class="a3" marker-end="url(#m3)"/>
+
+<!-- ④ 回调送达与附件 -->
+<text class="band-t" x="40" y="810">④ 回调送达与附件转接 · 送达状态机 / 入站出站附件 / 管理台与参考页</text>
+<rect class="box box-cb" x="40" y="822" width="380" height="200" rx="8"/>
+<text class="t-box" x="56" y="844">管理台 / 参考页（HTTP）</text>
+<text class="t-body" x="56" y="866">/bizbridge/admin 管理台（cookie 会话）</text>
+<text class="t-body" x="56" y="884">/bizbridge/static/* 参考页 · 流式/回调测试页</text>
+<text class="t-body" x="56" y="902">runtime 管理 API：clients · models · sync</text>
+<text class="t-body" x="56" y="920">回调测试接收器 /callback-test/*（调试）</text>
+<text class="t-note" x="56" y="942">管理面只服务本机/内网；同源校验</text>
+<text class="t-note" x="56" y="960">插件在 DSH 面板里也可启停本进程</text>
+<rect class="box box-cb" x="440" y="822" width="360" height="200" rx="8"/>
+<text class="t-box" x="456" y="844">附件转接（入站 + 出站）</text>
+<text class="t-body" x="456" y="866">入站：attachments[{uri,name,mime}] 入队前拉取</text>
+<text class="t-body" x="456" y="884">失败 → 本次同步报错，任务不入队</text>
+<text class="t-body" x="456" y="902">SSRF：拒绝内网/环回附件主机（denyInternalHosts）</text>
+<text class="t-body" x="456" y="920">上限：10 项 / 单文件 32MB / 总量 64MB</text>
+<text class="t-body" x="456" y="938">出站：工作区产物登记 → 回调体清单 / 下载</text>
+<text class="t-body" x="456" y="956">GET /attachments/{id} · POST /attachments/download</text>
+<text class="t-note" x="456" y="978">下载需签名 + 归属校验；内容哈希校验（出站）</text>
+<rect class="box box-cb" x="820" y="822" width="380" height="200" rx="8"/>
+<text class="t-box" x="836" y="844">回调送达状态机</text>
+<text class="t-body" x="836" y="866">completed → callback_status=pending → POST callback_url</text>
+<text class="t-body" x="836" y="884">2xx → succeeded；超时/非 2xx → retrying</text>
+<text class="t-body" x="836" y="902">间隔 30s，最多 3 次；耗尽 → exhausted + callback_failed</text>
+<text class="t-body" x="836" y="920">redeliver 重新武装 · replay 新任务（replay_seq+1）</text>
+<text class="t-body" x="836" y="938">不重跑模型：redeliver 只重发结果</text>
+<text class="t-note" x="836" y="960">回调体含 usage 与出站附件清单</text>
+<text class="t-note" x="836" y="978">仅本插件回调测试接收器附带内部令牌</text>
+<line x1="1000" y1="782" x2="1000" y2="818" class="a3" marker-end="url(#m3)"/>
+<text class="lbl4" x="1010" y="806">③ 执行完成</text>
+<polyline points="1200,940 1220,940 1220,250 1204,250" class="a4" marker-end="url(#m4)"/>
+<text class="lbl4" x="1214" y="276" text-anchor="end">④ POST 回调结果到 callback_url（2xx 即成功）</text>
+
+<!-- ⑤ 数据落点与配置 -->
+<text class="band-t" x="40" y="1090">⑤ 数据落点与配置 · 数据根跟随 DSH_HOME，不依赖 cwd</text>
+<rect class="box box-data" x="40" y="1102" width="560" height="180" rx="8"/>
+<text class="t-box" x="56" y="1124">&lt;DSH_HOME&gt;/dsh-biz-bridge-home/runtime/</text>
+<text class="t-body" x="56" y="1146">data/dsh-biz-bridge.db：biz_task · biz_task_log · biz_attachment</text>
+<text class="t-body" x="56" y="1164">　　biz_client · biz_usage_daily · biz_task 状态与结果</text>
+<text class="t-body" x="56" y="1182">logs/dsh_biz_bridge_YYYYMMDD.log · workspace/{clientId}/（会话工作区）</text>
+<text class="t-body" x="56" y="1200">clients/clients.json + &lt;clientId&gt;.pem（RSA 公钥，改动即时生效）</text>
+<text class="t-body" x="56" y="1218">attachments/（入站/出站文件账本对应磁盘文件）</text>
+<text class="t-note" x="56" y="1244">整目录可拷贝迁移/备份；运行过即非干净交付物</text>
+<rect class="box box-data" x="620" y="1102" width="580" height="180" rx="8"/>
+<text class="t-box" x="636" y="1124">配置（profile cordis.patch.yml）</text>
+<text class="t-body" x="636" y="1146">auth：timestampWindow 300 · nonceCacheSize 10000 · clients</text>
+<text class="t-body" x="636" y="1164">scheduler：pollInterval 2 · maxConcurrency 5 · callbackTimeout 30</text>
+<text class="t-body" x="636" y="1182">　　　　　 maxRetry 3 · retryInterval 30</text>
+<text class="t-body" x="636" y="1200">http.sseKeepalive 15 · attachments（enabled / denyInternalHosts / 上限）</text>
+<text class="t-body" x="636" y="1218">security（denyTools / sandboxMode）· models（settingsNamespace 等）</text>
+<text class="t-note" x="636" y="1244">数据库 WAL · busyTimeout 5000；公钥从 DB 热加载</text>
+</svg>

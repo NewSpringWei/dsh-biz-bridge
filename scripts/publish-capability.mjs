@@ -9,13 +9,13 @@
  *   node scripts/publish-capability.mjs --slug form-mate [--version 2.12.0]
  *     [--bridge http://127.0.0.1:42731] [--password bridge-admin]
  *     [--capability-version 2.9.0] [--artifact-version 2.12.0] [--prompt-version 2.5.0]
- *     [--skip-build] [--skip-artifact] [--skip-prompt] [--dry-run] [--note <说明>]
+ *     [--skip-build] [--skip-artifact] [--skip-prompt] [--dry-run] [--no-activate] [--note <说明>]
  *
  * 版本口径：--version 同时覆盖能力 / 制品 / 提示词三个版本；也可以分别指定。
  * 缺省版本取 capability.json 的 versions 字段（记录「当前已发布」的那一组）。
  *
  * 步骤：① 读能力包 → ② 构建 SDK → ③ 登录管理 API → ④ 确保能力存在并对齐元数据
- *       → ⑤ 上传制品 → ⑥ 保存并发布提示词 → ⑦ 发布能力版本（记录两个版本指针）。
+ *       → ⑤ 上传制品 → ⑥ 保存并发布提示词 → ⑦ 发布能力版本（记录两个版本指针）→ ⑧ 激活新版本。
  */
 
 import { execFileSync } from 'node:child_process'
@@ -278,6 +278,14 @@ try {
   } else {
     throw error
   }
+}
+
+// ⑧ 激活新版本：发布只登记版本，激活才切换运行时指针
+if (args.noActivate === true) {
+  console.log("跳过激活（--no-activate）")
+} else {
+  await call("/capabilities", { action: "activate", id: capability.id, version: capabilityVersion })
+  console.log("· 能力 " + meta.slug + " 已激活版本 " + capabilityVersion)
 }
 
 console.log("")

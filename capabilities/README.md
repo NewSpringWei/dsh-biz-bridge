@@ -110,7 +110,7 @@ node scripts/publish-capability.mjs --slug form-mate
 
 | 编号 | 内容 | 状态 |
 |---|---|---|
-| — | 主干 v0 + 附件直传（`data-upload-mode="bridge"`，不经业务后端） | 已落地（form-mate 2.12.0） |
+| — | 主干 v0 + 附件直传（`data-upload-mode="bridge"`，不经业务后端） | 已落地（form-mate 2.15.0） |
 | B1 | 回填钩子：`getContext` 取上下文、`applyResult` 回填、返回 false 阻断、异常隔离 | 已落地（form-mate 真机 9/9） |
 | B2 | 面板：消息流、输入框、停止 | 待做 |
 | B3 | 中止 + 超时 + 重试 | 待做 |

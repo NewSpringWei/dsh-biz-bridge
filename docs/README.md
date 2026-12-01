@@ -16,9 +16,9 @@
 
 ## 架构图
 
-四张图分两组，每组一张静态架构总览 + 一张动态时序，配套使用。文件名前缀区分两套平台：`capability-*` 是 0.2.0 能力平台（填表助手等能力接入），`rsa-*` 是既有 RSA 平台 API（业务系统后端签名调用）。
+四张图分两组，每组一张静态架构总览 + 一张动态时序，配套使用。文件名前缀区分两套平台：`capability-*` 是能力平台（填表助手等能力接入），`rsa-*` 是既有 RSA 平台 API（业务系统后端签名调用）。
 
-### 能力平台（0.2.0，capability-*）
+### 能力平台（capability-*）
 
 - `capability-architecture.svg`：静态架构总览，按 ① 分发与安装 → ② 业务系统侧 → ③ 桥接独立进程 → ④ DSH GUI 进程 → ⑤ 开源能力源 五个分区展开，回答「部署形态、进程模型、数据落点」。
 - `capability-sequence.svg`：动态时序，横向 7 个参与者（浏览器页面 / nginx / 桥接 cap / 业务后端 / DSH core / 模型 API / 数据落点），纵向两条链路：① 页面加载与附件直传（SDK 直传桥接，业务后端不参与）② 一次能力对话（BFF → authorize → DSH agent → SSE 三段回复 → 回填）。
@@ -33,4 +33,4 @@
 - 单文件矢量图，无外部依赖，深色模式自适应；浏览器直接打开（可缩放、文字可选中），GitHub 上点击即渲染，README 中可用 `![](docs/architecture/rsa-architecture.svg)` 嵌入。
 - 编辑：颜色变量在文件头 `<style>` 的 `--s1`～`--s4` / `--box-*`；`capability-architecture` 按五个分区带排布，`capability-sequence` 参与者列距 170px、消息行距 30px，`rsa-sequence` 列距 190px、消息行距 28px；改后分别用浅色/深色浏览器模式自检（无重叠、无色差）。
 
-> 版本口径：图对应插件 0.2.0；端口 42730（GUI）/ 42731（bridge）/ 42732（demo）/ 42733（nginx）。demo 与 capabilities/ 迁移为目标形态，落地后图不随代码变化。
+> 版本口径：图描述结构与链路，不绑定具体插件版本；端口 42730（GUI）/ 42731（bridge）/ 42732（demo）/ 42733（nginx）。实现变更引起结构变化时同步维护图。

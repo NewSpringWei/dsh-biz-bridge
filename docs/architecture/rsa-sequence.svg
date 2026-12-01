@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1240" height="920" viewBox="0 0 1240 920" role="img" aria-label="biz-bridge RSA 平台 API 时序：同步流式响应与异步回调响应两条链路">
-<title>biz-bridge · RSA 平台 API 时序（一代接口）</title>
+<title>biz-bridge · RSA 平台 API 时序</title>
 <style>
 svg {
   --bg: #ffffff; --fg: #18181b; --muted: #52525b; --border: #d4d4d8;
@@ -40,7 +40,7 @@ svg {
   <marker id="ms" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#d97706"/></marker>
 </defs>
 
-<text class="t-title" x="40" y="34">biz-bridge · RSA 平台 API 时序（一代接口）</text>
+<text class="t-title" x="40" y="34">biz-bridge · RSA 平台 API 时序</text>
 <text class="t-sub" x="40" y="56">链路① 同步流式：POST /api/v1/stream（SSE 直出）　·　链路② 异步回调：POST /api/v1/callback（调度器执行 + 回调投递）</text>
 <text class="t-sub" x="1200" y="56" text-anchor="end">全部 POST + RSA-SHA256 四头签名 · 端口 42731</text>
 

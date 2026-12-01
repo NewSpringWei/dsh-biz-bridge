@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="1060" viewBox="0 0 1240 1060" role="img" aria-label="biz-bridge 能力平台 0.2.0 架构总览：分发与安装、业务系统侧（浏览器 / nginx / demo 后端）、桥接独立进程（cap 三端点 / 会话装配 / DSH core / 管理台 / panel 控制面 / SQLite / 数据根）、DSH GUI 进程与面板、开源能力源与发布链路">
-<title>biz-bridge 能力平台 · 0.2.0 架构总览</title>
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="1060" viewBox="0 0 1240 1060" role="img" aria-label="biz-bridge 能力平台架构总览：分发与安装、业务系统侧（浏览器 / nginx / demo 后端）、桥接独立进程（cap 三端点 / 会话装配 / DSH core / 管理台 / panel 控制面 / SQLite / 数据根）、DSH GUI 进程与面板、开源能力源与发布链路">
+<title>biz-bridge 能力平台 · 架构总览</title>
 <style>
 svg {
   --bg: #ffffff; --fg: #18181b; --muted: #52525b; --border: #d4d4d8;
@@ -48,15 +48,15 @@ svg {
 </defs>
 
 <!-- 总标题 -->
-<text class="t-title" x="40" y="34">biz-bridge 能力平台 · 0.2.0 架构总览</text>
-<text class="t-sub" x="40" y="56">部署形态 / 进程模型 / 能力链路 / 数据落点（开源版，插件版本 0.2.0）</text>
+<text class="t-title" x="40" y="34">biz-bridge 能力平台 · 架构总览</text>
+<text class="t-sub" x="40" y="56">部署形态 / 进程模型 / 能力链路 / 数据落点（开源版）</text>
 <text class="t-sub" x="1200" y="56" text-anchor="end">端口：42730 GUI · 42731 bridge · 42732 demo · 42733 nginx</text>
 
 <!-- ① 分发与安装 -->
-<text class="band-t" x="40" y="96">① 分发与安装 · dsh-biz-bridge-0.2.0.tgz 是唯一核心交付物，便携包只是分发壳</text>
+<text class="band-t" x="40" y="96">① 分发与安装 · dsh-biz-bridge-*.tgz 是唯一核心交付物，便携包只是分发壳</text>
 
 <rect class="box box-plain" x="40" y="108" width="350" height="116" rx="8"/>
-<text class="t-box" x="56" y="130">dsh-biz-bridge-0.2.0.tgz（唯一核心交付物）</text>
+<text class="t-box" x="56" y="130">dsh-biz-bridge-*.tgz（唯一核心交付物）</text>
 <text class="t-body" x="56" y="152">index.mjs（runtime）· panel.mjs（GUI 面板）</text>
 <text class="t-body" x="56" y="169">client.js · locale · public/static/admin · yml</text>
 <text class="t-body" x="56" y="186">同一 tgz，装进不同 profile 就是不同角色</text>
@@ -195,7 +195,7 @@ svg {
 <text class="t-box" x="56" y="928">code/capabilities/（能力源）</text>
 <text class="t-body" x="56" y="950">form-mate/   capability.json · prompt/{system,user,skill} · sdk/（src+vendor+build）</text>
 <text class="t-body" x="56" y="968">demo/        server 42732 · web/ 静态页 · nginx 42733 · scenarios/form-mate/</text>
-<text class="t-body" x="56" y="986">scripts/     publish-capability.mjs --slug form-mate --version 2.12.0</text>
+<text class="t-body" x="56" y="986">scripts/     publish-capability.mjs --slug form-mate --version &lt;ver&gt;</text>
 <text class="t-note" x="56" y="1008">能力包 = 可发布单元；demo = 接入示例（不发布）；两者同仓库、私有文档单向依赖</text>
 
 <rect class="box box-src" x="820" y="906" width="380" height="116" rx="8"/>

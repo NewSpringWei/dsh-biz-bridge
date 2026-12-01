@@ -7,7 +7,17 @@
  */
 
 import { SdkError } from '../shared/errors.js'
-import { apply, assemble, intake, normalizeSessionId, present, receive, submit } from './pipeline.js'
+import {
+  apply,
+  assemble,
+  intake,
+  normalizeSessionId,
+  present,
+  receive,
+  // 管道阶段 submit 必须另起别名：本文件还有同名局部函数 submit（输入框提交），
+  // 直接 import 会被局部声明遮蔽，send() 会误调用输入框提交并静默空走。
+  submit as submitRequest,
+} from './pipeline.js'
 import { createSectionParser } from './sections.js'
 
 /** 一次对话最多带几个附件（与桥接侧上限一致）。 */
@@ -221,7 +231,7 @@ export function createCapability(config) {
 
     try {
       // ③ submit + ④ receive：发请求，事件归一
-      await submit(transport, request, {
+      await submitRequest(transport, request, {
         signal: controller.signal,
         onEvent(name, data) {
           const event = receive(name, data)

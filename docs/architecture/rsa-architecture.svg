@@ -91,9 +91,10 @@ svg {
 <text class="t-body" x="436" y="400">POST /api/v1/stats · models · sessions/{id}/messages</text>
 <text class="t-body" x="436" y="418">POST /api/v1/attachments/download · GET /api/v1/attachments/{id}</text>
 <text class="t-body" x="436" y="436">POST /api/v1/admin/models · admin/models/providers · 管理面 /admin/*</text>
-<text class="t-body" x="436" y="454">POST /api/v1/sync（免签名，模型配置同步）</text>
-<text class="t-note" x="436" y="478">请求体上限 1MB（制品上传按 artifactMaxBytes+1024）</text>
-<text class="t-note" x="436" y="496">统一响应：{ error: { code, message, details } }</text>
+<text class="t-body" x="436" y="454">POST /api/v1/sync · callback-test/receive（免签名，模型同步 / 调试）</text>
+<text class="t-body" x="436" y="472">POST /api/v1/callback-test/{id}（签名，回调追踪）</text>
+<text class="t-note" x="436" y="496">请求体上限 1MB（制品上传按 artifactMaxBytes+1024）</text>
+<text class="t-note" x="436" y="512">统一响应：{ error: { code, message, details } }</text>
 <rect class="box box-data" x="940" y="302" width="260" height="230" rx="8"/>
 <text class="t-box" x="956" y="324">错误码 → HTTP</text>
 <text class="t-mono" x="956" y="346">INVALID_REQUEST 400</text>
@@ -101,7 +102,7 @@ svg {
 <text class="t-mono" x="956" y="382">FORBIDDEN 403</text>
 <text class="t-mono" x="956" y="400">NOT_FOUND 404</text>
 <text class="t-mono" x="956" y="418">DUPLICATE_BIZ_ID 409</text>
-<text class="t-mono" x="956" y="436">SESSION_BUSY 409</text>
+<text class="t-mono" x="956" y="436">SESSION_BUSY / SESSION_ACTIVATING 409</text>
 <text class="t-mono" x="956" y="454">TASK_RUNNING 409</text>
 <text class="t-mono" x="956" y="472">PAYLOAD_TOO_LARGE 413</text>
 <text class="t-mono" x="956" y="490">INTERNAL 500</text>
@@ -118,12 +119,12 @@ svg {
 <text class="band-t" x="40" y="560">③ 任务面 · SQLite 任务队列 / 调度器 / 执行器（异步回调与同步流共用状态机）</text>
 <rect class="box box-task" x="40" y="572" width="380" height="210" rx="8"/>
 <text class="t-box" x="56" y="594">任务状态机（biz_task）</text>
-<text class="t-body" x="56" y="616">callback：queued → received → processing → completed</text>
-<text class="t-body" x="56" y="634">                     ↓ failed / callback_failed</text>
+<text class="t-body" x="56" y="616">callback：queued → processing → completed</text>
+<text class="t-body" x="56" y="634">                     ↓ failed / callback_failed / cancelled</text>
 <text class="t-body" x="56" y="652">stream：received → processing → completed / failed</text>
 <text class="t-body" x="56" y="670">幂等键 (client_id, biz_id, replay_seq) → 409</text>
 <text class="t-body" x="56" y="688">同 session 同时至多一个进行中任务 → SESSION_BUSY</text>
-<text class="t-note" x="56" y="710">priority 越小越优先；仅 queued 可调</text>
+<text class="t-note" x="56" y="710">stream 断连即取消；priority 越小越优先，仅 queued 可调</text>
 <rect class="box box-task" x="440" y="572" width="360" height="210" rx="8"/>
 <text class="t-box" x="456" y="594">调度器 CallbackScheduler</text>
 <text class="t-body" x="456" y="616">pollInterval 2s · maxConcurrency 5</text>
@@ -134,10 +135,10 @@ svg {
 <text class="t-note" x="456" y="710">pump 单泵重入锁；执行 fire-and-forget</text>
 <rect class="box box-task" x="820" y="572" width="380" height="210" rx="8"/>
 <text class="t-box" x="836" y="594">执行器 + DSH core（进程内）</text>
-<text class="t-body" x="836" y="616">agent 会话 · 模型选择（params 覆盖 / 默认模型）</text>
+<text class="t-body" x="836" y="616">agent 会话 · 模型：params → 会话 → profile 默认</text>
 <text class="t-body" x="836" y="634">工具与沙箱策略 · 工作区 workspace/{clientId}/</text>
-<text class="t-body" x="836" y="652">流式帧逐 delta 转发（SSE keepalive 15s）</text>
-<text class="t-body" x="836" y="670">完成时 usage 回填 → 用量表 calls/tokens</text>
+<text class="t-body" x="836" y="652">SSE：start / chunk / reasoning / done（keepalive 15s）</text>
+<text class="t-body" x="836" y="670">calls 入库即记 · 完成时回填 tokens</text>
 <text class="t-body" x="836" y="688">回调任务完成 → 进入送达状态机</text>
 <text class="t-note" x="836" y="710">不设任务级时长上限；只在激活时救援</text>
 <line x1="800" y1="677" x2="816" y2="677" class="a3" marker-end="url(#m3)"/>
@@ -182,7 +183,7 @@ svg {
 <text class="t-body" x="56" y="1146">data/dsh-biz-bridge.db：biz_task · biz_task_log · biz_attachment</text>
 <text class="t-body" x="56" y="1164">　　biz_client · biz_usage_daily · biz_task 状态与结果</text>
 <text class="t-body" x="56" y="1182">logs/dsh_biz_bridge_YYYYMMDD.log · workspace/{clientId}/（会话工作区）</text>
-<text class="t-body" x="56" y="1200">clients/clients.json + &lt;clientId&gt;.pem（RSA 公钥，改动即时生效）</text>
+<text class="t-body" x="56" y="1200">clients/clients.json + &lt;clientId&gt;.pem（公钥首启种子；权威在 biz_client 表）</text>
 <text class="t-body" x="56" y="1218">attachments/（入站/出站文件账本对应磁盘文件）</text>
 <text class="t-note" x="56" y="1244">整目录可拷贝迁移/备份；运行过即非干净交付物</text>
 <rect class="box box-data" x="620" y="1102" width="580" height="180" rx="8"/>
@@ -191,6 +192,7 @@ svg {
 <text class="t-body" x="636" y="1164">scheduler：pollInterval 2 · maxConcurrency 5 · callbackTimeout 30</text>
 <text class="t-body" x="636" y="1182">　　　　　 maxRetry 3 · retryInterval 30</text>
 <text class="t-body" x="636" y="1200">http.sseKeepalive 15 · attachments（enabled / denyInternalHosts / 上限）</text>
-<text class="t-body" x="636" y="1218">security（denyTools / sandboxMode）· models（settingsNamespace 等）</text>
-<text class="t-note" x="636" y="1244">数据库 WAL · busyTimeout 5000；公钥从 DB 热加载</text>
+<text class="t-body" x="636" y="1218">security（denyTools / sandboxMode）· models（settingsNamespace / syncFromProfile）</text>
+<text class="t-body" x="636" y="1236">biz（artifactMaxBytes 2MiB · authorizeTimeoutMs 2000 · sessionTtlMs 8h）</text>
+<text class="t-note" x="636" y="1262">数据库 WAL · busyTimeout 5000；公钥从 DB 热加载</text>
 </svg>

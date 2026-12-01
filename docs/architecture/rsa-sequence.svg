@@ -77,9 +77,9 @@ svg {
 <rect class="step" x="140" y="193" width="320" height="24" rx="6"/>
 <text class="t-step" x="300" y="210" text-anchor="middle">验签：公钥 / 时间窗 / nonce / RSA-SHA256 / scope</text>
 <line class="req" x1="300" y1="236" x2="490" y2="236" marker-end="url(#mr)"/>
-<text class="t-msg" x="395" y="230" text-anchor="middle">建任务 received · 同 session 串行检查（忙则 409 SESSION_BUSY）</text>
+<text class="t-msg" x="395" y="230" text-anchor="middle">会话串行占位（忙 409，不入库）→ 附件拉取 → 建任务 received</text>
 <line class="res" x1="490" y1="264" x2="300" y2="264" marker-end="url(#mq)"/>
-<text class="t-msg" x="395" y="258" text-anchor="middle">200 OK（回 status=processing）</text>
+<text class="t-msg" x="395" y="258" text-anchor="middle">HTTP 200 · text/event-stream（首帧 event: start）</text>
 <line class="req" x1="300" y1="292" x2="680" y2="292" marker-end="url(#mr)"/>
 <text class="t-msg" x="490" y="286" text-anchor="middle">执行 agent（模型 / 工具 / 工作区）</text>
 <line class="req" x1="680" y1="320" x2="870" y2="320" marker-end="url(#mr)"/>
@@ -87,11 +87,11 @@ svg {
 <line class="res" x1="870" y1="348" x2="680" y2="348" marker-end="url(#mq)"/>
 <text class="t-msg" x="775" y="342" text-anchor="middle">delta 流</text>
 <line class="res" x1="680" y1="376" x2="300" y2="376" marker-end="url(#mq)"/>
-<text class="t-msg" x="490" y="370" text-anchor="middle">assistant 帧（逐 delta 转发）</text>
+<text class="t-msg" x="490" y="370" text-anchor="middle">chunk / reasoning 帧（逐 delta 转发）</text>
 <line class="res" x1="300" y1="404" x2="110" y2="404" marker-end="url(#mq)"/>
-<text class="t-msg" x="205" y="398" text-anchor="middle">SSE event: delta → 前端气泡逐段渲染（keepalive 15s）</text>
+<text class="t-msg" x="205" y="398" text-anchor="middle">SSE event: chunk / reasoning（逐段渲染，keepalive 15s）</text>
 <line class="res" x1="490" y1="432" x2="300" y2="432" marker-end="url(#mq)"/>
-<text class="t-msg" x="395" y="426" text-anchor="middle">任务 completed · usage 回填（calls/tokens）</text>
+<text class="t-msg" x="395" y="426" text-anchor="middle">completed · 产物登记 · usage 回填 · SSE done</text>
 
 <!-- 链路② 异步回调 -->
 <text class="t-chain" x="40" y="474">② 异步回调响应 · callback：入队即返回 task_id，调度器执行完成后 POST 回调结果</text>

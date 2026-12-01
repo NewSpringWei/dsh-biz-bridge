@@ -10,11 +10,13 @@
 <script
   src="https://<桥接地址>/bizbridge/cap/<client>/form-mate/sdk.js?fp=sha256:<指纹>"
   data-biz-id="BIZ-123"
+  data-session-id="SESSION-1"
   data-upload-mode="bridge"></script>
 ```
 
 - `?fp=` 必填，必须与该能力**当前已发布制品**的 sha256 一致，否则 403
-- `data-biz-id` 可选；页面里也能在调用时再给
+- `data-biz-id` 可选初始值；真正发请求的 biz_id 由业务系统提供（钩子 `getBizId` 每轮现取，或 `send({ bizId })`）
+- `data-session-id` **必填**；业务系统在渲染页面时生成，刷新页面换新、页面内多轮复用；SDK 不生成、不兜底
 - `data-payload` 可选，JSON 字符串，作为初始 payload
 - `data-upload-mode` 可选：`bridge` 表示附件由 SDK 直传桥接（推荐，见下节）；缺省 `business` 沿用页面 `data-upload-url` 的旧上传方式
 
@@ -27,7 +29,7 @@ const sdk = window.__bb_formMate
 sdk.instance.on('done', ({ text }) => console.log(text))
 
 // 或者自己建一个（同一个页面可以挂多个，但每实例一个按钮）
-const one = sdk.create({ bizId: 'BIZ-456', container: document.querySelector('#box') })
+const one = sdk.create({ bizId: 'BIZ-456', sessionId: 'SESSION-456', container: document.querySelector('#box') })
 await one.send({ payload: { formId: 'leave', values: { days: '3' } } })
 ```
 
@@ -49,7 +51,8 @@ await one.send({ payload: { formId: 'leave', values: { days: '3' } } })
 <script src="poc.js"></script><!-- 先定义钩子 -->
 <script
   src="https://<桥接地址>/bizbridge/cap/<client>/form-mate/sdk.js?fp=sha256:<指纹>"
-  data-biz-id="BIZ-123"></script>
+  data-biz-id="BIZ-123"
+  data-session-id="SESSION-1"></script>
 ```
 
 ```js
@@ -77,9 +80,9 @@ window.__bbFormMateHooks = {
 
 | 字段 | 必填 | 说明 |
 |---|---|---|
-| `bizId` | 是 | 业务单据标识，`^[A-Za-z0-9_-]{1,128}$`；缺则 `E_NO_BIZ_ID`，不发请求 |
+| `bizId` | 是 | 业务单据标识，`^[A-Za-z0-9_-]{1,128}$`；业务系统提供（`getBizId` 每轮现取或 `send({ bizId })`），缺则 `E_NO_BIZ_ID`，拦截不发请求 |
 | `payload` | 否 | 不透明 JSON，原样进 `bff/req/1` 的 `payload`，由能力模板消费 |
-| `sessionId` | 否 | 缺则生成 `bb-<随机>`，实例内复用 |
+| `sessionId` | 是 | 页面会话标识，业务系统在初始化时提供（如 `data-session-id`）；SDK 不生成、不兜底，缺则 `E_NO_SESSION_ID`，拦截不发请求 |
 | `container` | 否 | 挂载容器，缺省 `document.body` 右下角 |
 | `labels` | 否 | 文案覆盖，如 `{ trigger: '帮我填' }` |
 | `hooks` | 否 | `{ getContext?, applyResult? }`，见上节；也可用全局 `window.__bbFormMateHooks` |

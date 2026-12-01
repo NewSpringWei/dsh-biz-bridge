@@ -10,6 +10,7 @@
 
 const MESSAGES = Object.freeze({
   E_NO_BIZ_ID: '缺少业务单据标识（bizId）',
+  E_NO_SESSION_ID: '缺少页面会话标识（sessionId）',
   E_NO_FP: '缺少 SDK 指纹（sdk.js?fp=sha256:…）',
   E_FP_INVALID: 'SDK 指纹格式不正确（应为 sha256: 加 64 位十六进制）',
   E_BAD_PAYLOAD: 'payload 不是可序列化的对象',

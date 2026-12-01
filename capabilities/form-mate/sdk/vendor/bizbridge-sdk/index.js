@@ -128,12 +128,9 @@ export function create(options) {
     }
   }
 
-  function ensureSessionId() {
-    if (!sessionId) {
-      const random = Math.random().toString(36).slice(2, 10)
-      sessionId = `bb-${random}-${Date.now().toString(36)}`
-    }
-    return sessionId
+  /** session_id 必须由业务系统提供：SDK 不生成、不兜底；空值由调用方拦截。 */
+  function normalizeSessionId() {
+    return typeof sessionId === 'string' ? sessionId.trim() : ''
   }
 
   /** 刷新窗口里的附件条。 */
@@ -256,6 +253,13 @@ export function create(options) {
     refreshAttachments()
   }
 
+  /** 拦截发送前的错误：提示、抛事件，并把用户文字放回输入框（输入框已由 UI 清空）。 */
+  function failBeforeSend(error, restoreText) {
+    if (typeof restoreText === 'string' && restoreText !== '') ui?.setValue(restoreText)
+    ui?.showError(error.message)
+    emit('error', error.toJSON())
+  }
+
   /** 对话发送：把输入框文字与附件条一起发出去，然后清空输入区。 */
   function submit(input) {
     if (state !== 'idle') return
@@ -264,10 +268,7 @@ export function create(options) {
       ui?.setValue('')
       return
     }
-    const outgoing = attachments.slice()
-    attachments = []
-    refreshAttachments()
-    // biz_id 由业务系统在每次请求时提供（同一次提交重试才复用），页面没给就沿用实例值。
+    // biz_id 与 session_id 都必须由业务系统提供：缺失时直接拦截，不发送。
     // 多轮对话的会话由 session_id 决定：同一页面内不变，刷新页面才换。
     let roundBizId = bizId
     if (typeof hooks.getBizId === 'function') {
@@ -276,11 +277,23 @@ export function create(options) {
         if (typeof next === 'string' && next.trim() !== '') roundBizId = next.trim()
       } catch (error) {
         const failed = new SdkError('E_HOOK_FAILED', { detail: String(error?.message ?? error) })
+        ui?.setValue(text)
         ui?.showError(failed.message)
         emit('error', failed.toJSON())
         return
       }
     }
+    if (!roundBizId) {
+      failBeforeSend(new SdkError('E_NO_BIZ_ID'), text)
+      return
+    }
+    if (normalizeSessionId() === '') {
+      failBeforeSend(new SdkError('E_NO_SESSION_ID'), text)
+      return
+    }
+    const outgoing = attachments.slice()
+    attachments = []
+    refreshAttachments()
     void send({ text, attachments: outgoing, bizId: roundBizId })
   }
 
@@ -300,6 +313,14 @@ export function create(options) {
     }
     if (!bizId) {
       const error = new SdkError('E_NO_BIZ_ID')
+      ui?.showError(error.message)
+      emit('error', error.toJSON())
+      return { ok: false, error: error.toJSON() }
+    }
+    const effectiveSessionId = normalizeSessionId()
+    if (effectiveSessionId === '') {
+      const error = new SdkError('E_NO_SESSION_ID')
+      ui?.showError(error.message)
       emit('error', error.toJSON())
       return { ok: false, error: error.toJSON() }
     }
@@ -329,7 +350,7 @@ export function create(options) {
     let body
     try {
       body = buildBody({
-        sessionId: ensureSessionId(),
+        sessionId: effectiveSessionId,
         bizId,
         sdkFingerprint: fingerprint,
         payload: effectivePayload,
@@ -496,7 +517,7 @@ export function create(options) {
       return state
     },
     get sessionId() {
-      return sessionId
+      return normalizeSessionId()
     },
     get bizId() {
       return bizId

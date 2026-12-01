@@ -121,7 +121,7 @@ node capabilities/form-mate/sdk/build.mjs
 node scripts/publish-capability.mjs --slug form-mate
 ```
 
-产物 `capabilities/form-mate/sdk/dist/sdk.js`（IIFE，es2018，minified，约 10 KB / gzip ≈ 3.5 KB）。esbuild 复用 `admin-ui/node_modules` 里那份，不额外引依赖。版本口径与发布参数见 `capabilities/README.md`。
+产物 `capabilities/form-mate/sdk/dist/sdk.js`（IIFE，es2018，minified，约 31 KB）。esbuild 复用 `admin-ui/node_modules` 里那份，不额外引依赖。版本口径与发布参数见 `capabilities/README.md`。
 
 ## 目录
 
@@ -134,14 +134,13 @@ capabilities/form-mate/
 │   └── skill.json          #   description / whenToUse / outputContract / examples
 ├── README.md               # 本文件
 └── sdk/
-    ├── vendor/bizbridge-sdk/   # 本能力自己的一份内核副本，可任意改，不影响其它能力
-    │   ├── index.js            # 自举 + 实例 + 事件
-    │   ├── request.js          # bff/req/1 组包 + fetch + SSE 解析
-    │   ├── ui.js               # Shadow DOM 触发器与输出区
-    │   └── errors.js           # 错误码与后端码映射
-    ├── src/sdk.js              # 本能力入口：全局名、按钮文案、script data 读取
+    ├── src/index.js            # 装配点：全局名、文案、script data、钩子 → 实例
+    ├── src/protocol/           # 协议层：bff/req/1 组包、SSE、上传、错误码
+    ├── src/capability/         # 能力层：端口 + 七阶段管道 + form-mate profile
+    ├── src/render/             # 渲染层：Shadow DOM 触发器与面板
+    ├── src/shared/             # 共享错误类型
     ├── build.mjs               # esbuild 打包
     └── dist/sdk.js             # 产物（发布脚本上传到桥接系统）
 ```
 
-`vendor/` 是从上层模板复制来的，复制之后归本能力所有：改这里只影响 form-mate。
+SDK 源码归本能力所有：改这里只影响 form-mate。三层结构与端口说明见 `capabilities/README.md`。

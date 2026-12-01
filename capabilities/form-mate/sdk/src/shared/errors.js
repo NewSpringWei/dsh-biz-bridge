@@ -1,5 +1,5 @@
 /**
- * 错误码与文案（主干 v0 最小集）。
+ * 公共错误码与文案（protocol 与 capability 共用；capability 定义语义，protocol 映射 HTTP）。
  *
  * 设计口径：
  * - 只有「浏览器能判断的」才在这里定义；业务语义错误（授权拒绝等）由后端给码，这里只做映射。
@@ -73,9 +73,7 @@ export async function errorFromResponse(response) {
     // 读不到错误体不影响分类
   }
   const mapped = BACKEND_CODES[code]
-  if (mapped) {
-    return new SdkError(mapped, { message: message || undefined, detail: code })
-  }
+  if (mapped) return new SdkError(mapped, { message: message || undefined, detail: code })
   return new SdkError('E_HTTP', {
     message: `服务返回 ${response.status}${message ? `：${message}` : ''}`,
     retryable: response.status >= 500,

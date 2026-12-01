@@ -1,147 +1,35 @@
 /**
- * 触发器 + 对话面板（视觉对齐 jsxmsp 填表助手窗口）。
+ * render 层入口：实现 capability 的 view 端口（触发器 + 对话面板）。
  *
  * 用 Shadow DOM 把样式关在内部，宿主只有一个 <div>，不碰业务页面的 CSS。
- * 本文件只负责「长什么样」与「输入怎么收集」：圆形入口、右侧抽屉、标题栏、消息气泡、
- * 附件条、输入区、等待动画；抓页面、上传、请求、回填都在内核里。
- *
- * 兼容旧内核的接口：setState / appendText / showError / showNote / clearNote / clear / open / destroy
- * 对话交互接口：say(role, text) / setAttachments(list) / onSend(fn) / onPickFiles(fn) /
- *              onRemoveAttachment(fn) / setValue(v) / value() / focus()
- * 三段回复接口：appendThinking(text) 写可折叠的思考块，appendReply(text) 写自然语言气泡；
- *              appendText 是 appendReply 的兼容别名。
+ * 本文件只负责「长什么样」与「输入怎么收集」；请求、解析、回填都在能力层。
+ * 所有面向用户的文案都由装配点通过 labels 注入（能力 profile 提供），这里只有中性兜底。
  */
 
-const STYLE = `
-:host { all: initial; }
-.fab {
-  position: fixed; right: 26px; bottom: 26px; width: 56px; height: 56px; border-radius: 50%;
-  border: 0; background: linear-gradient(140deg, #2b7fd8, #1c5fa8); color: #fff;
-  font-size: 26px; line-height: 1; cursor: pointer; z-index: 2147483000;
-  box-shadow: 0 6px 18px rgba(28, 95, 168, .42); transition: transform .18s;
-}
-.fab:hover { transform: scale(1.07); }
-.fab[data-busy="1"] { opacity: .6; cursor: default; transform: none; }
-.fab .tip {
-  position: absolute; right: 66px; top: 14px; white-space: nowrap; background: #1f2937;
-  color: #fff; font-size: 12px; padding: 4px 9px; border-radius: 4px; opacity: 0;
-  pointer-events: none; transition: opacity .18s;
-}
-.fab:hover .tip { opacity: 1; }
-.drawer {
-  position: fixed; right: 22px; bottom: 96px; top: 92px; width: 480px;
-  max-width: calc(100vw - 44px); background: #fff; border: 1px solid #cfdcea;
-  border-radius: 10px; overflow: hidden; display: flex; flex-direction: column;
-  box-shadow: 0 10px 34px rgba(20, 60, 120, .2); opacity: 0;
-  transform: translateY(12px) scale(.98); pointer-events: none;
-  transition: opacity .2s, transform .2s; z-index: 2147482999;
-  font: 13px/1.6 "Microsoft YaHei", "Segoe UI", sans-serif; color: #333;
-}
-.drawer.open { opacity: 1; transform: none; pointer-events: auto; }
-.hd {
-  display: flex; align-items: center; gap: 8px; padding: 11px 14px; color: #fff;
-  background: linear-gradient(120deg, #123a6b, #1e5490);
-}
-.hd b { font-size: 14px; }
-.hd button {
-  margin-left: auto; background: transparent; border: 0; color: #fff;
-  font-size: 20px; line-height: 1; cursor: pointer;
-}
-.msgs { flex: 1; overflow: auto; padding: 12px; background: #f7fafd; }
-.msg { display: flex; gap: 8px; margin-bottom: 12px; }
-.msg.user { flex-direction: row-reverse; }
-.who {
-  flex: 0 0 28px; height: 28px; border-radius: 50%; color: #fff; font-size: 11px;
-  display: flex; align-items: center; justify-content: center; background: #2b7fd8;
-}
-.msg.user .who { background: #5b7a9d; }
-.bubble {
-  background: #fff; border: 1px solid #dbe5ef; border-radius: 6px; padding: 8px 10px;
-  font-size: 12.5px; white-space: pre-wrap; word-break: break-word; flex: 1; min-width: 0;
-  max-width: 86%;
-}
-.msg.user .bubble { flex: 0 1 auto; background: #eaf3fd; border-color: #cfe2f7; }
-.bubble.err { border-color: #f3c2bd; background: #fef3f2; color: #b42318; }
-.bubble .files-line { margin-top: 5px; color: #4d6a8a; font-size: 11.5px; }
-.wait { display: flex; align-items: center; gap: 7px; color: #7b8794; font-size: 12px; }
-.wait .dots { display: inline-flex; gap: 3px; flex: 0 0 auto; }
-.wait .dots i {
-  width: 6px; height: 6px; border-radius: 50%; background: #6fa8e0;
-  animation: blip 1.2s infinite ease-in-out;
-}
-.wait .dots i:nth-child(2) { animation-delay: .15s; }
-.wait .dots i:nth-child(3) { animation-delay: .3s; }
-@keyframes blip {
-  0%, 80%, 100% { opacity: .25; transform: translateY(0); }
-  40% { opacity: 1; transform: translateY(-2px); }
-}
-.files {
-  display: none; flex-wrap: wrap; gap: 6px; padding: 8px 12px 0; background: #fff;
-  border-top: 1px solid #e6eef7;
-}
-.files.show { display: flex; }
-.chip {
-  display: inline-flex; align-items: center; gap: 5px; max-width: 100%;
-  background: #eef4fb; border: 1px solid #cfe2f7; border-radius: 12px; padding: 2px 8px;
-  font-size: 11.5px; color: #33506d;
-}
-.chip b { font-weight: 600; max-width: 210px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chip span { color: #7b8794; }
-.chip button {
-  border: 0; background: transparent; color: #7b8794; cursor: pointer;
-  font-size: 14px; line-height: 1; padding: 0 1px;
-}
-.chip button:hover { color: #b42318; }
-.composer { border-top: 1px solid #dbe5ef; padding: 10px; background: #fff; }
-.composer textarea {
-  width: 100%; box-sizing: border-box; min-height: 86px; max-height: 200px; resize: vertical;
-  border: 1px solid #cfdcea; border-radius: 6px; padding: 8px 10px; font: inherit;
-  font-size: 12.5px; color: #333; outline: none; background: #fbfdff;
-}
-.composer textarea:focus { border-color: #2b7fd8; background: #fff; }
-.composer textarea:disabled { background: #f2f5f9; color: #98a4b3; }
-.row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
-.row .grow { flex: 1; }
-.btn {
-  border: 1px solid #2b7fd8; background: #2b7fd8; color: #fff; border-radius: 4px;
-  padding: 5px 14px; font: inherit; font-size: 12.5px; cursor: pointer;
-}
-.btn:hover { background: #246cb8; }
-.btn:disabled { opacity: .55; cursor: default; }
-.btn.ghost { background: #fff; color: #2b7fd8; }
-.btn.ghost:hover { background: #eef4fb; }
-.btn.icon { padding: 4px 8px; display: inline-flex; align-items: center; justify-content: center; }
-.hint { color: #98a4b3; font-size: 11.5px; }
-.stat {
-  display: none; padding: 8px 12px; border-top: 1px solid #dbe5ef; background: #fff;
-  color: #7b8794; font-size: 11.5px;
-}
-.stat.show { display: block; }
-.think { display: none; margin: 0 0 6px; border-left: 3px solid #c9dcef; background: #f3f8fd; border-radius: 0 4px 4px 0; }
-.think.has { display: block; }
-.think-hd {
-  width: 100%; text-align: left; border: 0; background: transparent; color: #4d6a8a;
-  font: inherit; font-size: 11.5px; padding: 4px 8px; cursor: pointer;
-}
-.think-hd::before { content: '▸'; display: inline-block; margin-right: 4px; transition: transform .15s; }
-.think.open .think-hd::before { transform: rotate(90deg); }
-.think-body {
-  display: none; padding: 0 8px 6px; color: #5d7288; font-size: 11.8px;
-  white-space: pre-wrap; word-break: break-word; max-height: 220px; overflow: auto;
-}
-.think.open .think-body { display: block; }
-`
+import { formatBytes, STYLE } from './style.js'
 
-function formatBytes(bytes) {
-  const n = Number(bytes)
-  if (!Number.isFinite(n) || n <= 0) return '0 B'
-  if (n < 1024) return `${n} B`
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`
+/** 中性兜底文案：装配点总会用能力 profile 覆盖。 */
+const DEFAULT_LABELS = {
+  slug: 'capability',
+  trigger: '助手',
+  title: '助手',
+  placeholder: '输入内容…',
+  welcome: '你好，我能帮你做什么？',
+  hint: 'Enter 发送 · Shift+Enter 换行',
+  attach: '添加附件',
+  send: '发送',
+  waitingSending: '正在处理…',
+  waitingStreaming: '模型处理中…',
 }
 
-export function mount(options) {
-  const { container, labels, onClick } = options
+/**
+ * @param {{ container?: Element, labels?: object, onClick?: Function }} options
+ * @returns {import('../capability/ports.js').View}
+ */
+export function createView(options = {}) {
+  const labels = { ...DEFAULT_LABELS, ...(options.labels ?? {}) }
+  const { container, onClick } = options
+
   const host = document.createElement('div')
   host.setAttribute('data-bizbridge', labels.slug)
 
@@ -168,7 +56,7 @@ export function mount(options) {
   const hdIcon = document.createElement('span')
   hdIcon.textContent = '🤖'
   const hdTitle = document.createElement('b')
-  hdTitle.textContent = '智能填表助手'
+  hdTitle.textContent = labels.title
   const close = document.createElement('button')
   close.type = 'button'
   close.textContent = '×'
@@ -185,14 +73,14 @@ export function mount(options) {
   const composer = document.createElement('div')
   composer.className = 'composer'
   const input = document.createElement('textarea')
-  input.placeholder = '描述你要填的内容，或粘贴申报资料正文…'
+  input.placeholder = labels.placeholder
   input.rows = 3
   const row = document.createElement('div')
   row.className = 'row'
   const attachBtn = document.createElement('button')
   attachBtn.className = 'btn ghost'
   attachBtn.type = 'button'
-  attachBtn.textContent = '添加附件'
+  attachBtn.textContent = labels.attach
   // 语音输入入口：本轮只有图标与点击位，不接麦克风能力。
   const voiceBtn = document.createElement('button')
   voiceBtn.className = 'btn ghost icon'
@@ -208,11 +96,11 @@ export function mount(options) {
   grow.className = 'grow'
   const hint = document.createElement('span')
   hint.className = 'hint'
-  hint.textContent = 'Enter 发送 · Shift+Enter 换行'
+  hint.textContent = labels.hint
   const sendBtn = document.createElement('button')
   sendBtn.className = 'btn'
   sendBtn.type = 'button'
-  sendBtn.textContent = '发送'
+  sendBtn.textContent = labels.send
   row.append(attachBtn, voiceBtn, grow, hint, sendBtn)
   const fileInput = document.createElement('input')
   fileInput.type = 'file'
@@ -271,7 +159,7 @@ export function mount(options) {
 
   /**
    * 流式回答消息：一条消息里先放「思考过程」折叠块，再放自然语言气泡。
-   * 结构化数据段不进界面（由内核解析后交给业务页面回填）。
+   * 结构化数据段不进界面（由能力层解析后交给业务页面回填）。
    */
   function ensureAnswer() {
     if (stream !== null) return stream
@@ -416,7 +304,7 @@ export function mount(options) {
     if (picked.length > 0 && typeof onPickFilesHandler === 'function') onPickFilesHandler(picked)
   })
 
-  addBubble('我是填表助手：把申报资料贴进来或添加附件，我看完就帮你填；也可以直接说「帮我补全表单」。')
+  addBubble(labels.welcome)
 
   fab.addEventListener('click', () => {
     setOpen(true)
@@ -431,7 +319,7 @@ export function mount(options) {
       if (nextBusy) {
         setOpen(true)
         stream = null
-        showWait(state === 'sending' ? '正在读取页面表单…' : '模型处理中…')
+        showWait(state === 'sending' ? labels.waitingSending : labels.waitingStreaming)
       } else {
         removeWait()
         // 收尾后把思考过程折叠起来（回复保持展开），用户可点开回看

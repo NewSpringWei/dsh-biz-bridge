@@ -1,6 +1,7 @@
 /**
  * 构建 form-mate 的 SDK 产物：dist/sdk.js（IIFE，可被 <script> 直接引入）。
  *
+ * 入口是 src/index.js（装配点），由它把 protocol / capability / render 打成一个文件。
  * 用法：node capabilities/form-mate/sdk/build.mjs（或由 capabilities 发布脚本调用）
  * 依赖：esbuild（复用 admin-ui 已装的那份，不额外引入依赖）。
  */
@@ -27,7 +28,7 @@ const outfile = join(here, 'dist', 'sdk.js')
 mkdirSync(dirname(outfile), { recursive: true })
 
 const result = await esbuild.build({
-  entryPoints: [join(here, 'src/sdk.js')],
+  entryPoints: [join(here, 'src/index.js')],
   outfile,
   bundle: true,
   format: 'iife',

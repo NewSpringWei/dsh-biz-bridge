@@ -4,8 +4,8 @@
   "description": "读取业务页面表单快照，结合提示词补全应填未填字段；回复分思考、自然语言、结构化数据三段。",
   "authMode": "authorize",
   "versions": {
-    "capability": "2.13.0",
-    "artifact": "2.13.0",
+    "capability": "2.14.0",
+    "artifact": "2.14.0",
     "prompt": "2.5.0"
   },
   "artifact": {

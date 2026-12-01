@@ -21,15 +21,18 @@ capabilities/
 │   │   ├── system.md              #   systemPolicy：角色、规则、输出契约
 │   │   ├── user.md                #   userTemplate：{{bizId}} / {{payload}} 渲染
 │   │   └── skill.json             #   description / whenToUse / outputContract / examples
-│   └── sdk/                       # 浏览器端源码与构建
-│       ├── src/sdk.js             #   能力入口：全局名、文案、script data 读取
-│       ├── vendor/bizbridge-sdk/  #   内核副本（自举 / 请求 / 流式 / UI / 错误）
+│   └── sdk/                       # 浏览器端源码与构建（三层结构）
+│       ├── src/index.js           #   装配点：读 script data 与钩子，装配并挂载实例
+│       ├── src/protocol/          #   协议层：BFF 组包 / SSE / 上传 / 错误码，不含 UI
+│       ├── src/capability/        #   能力层：端口契约 + 七阶段管道 + 能力 profile
+│       ├── src/render/            #   渲染层：Shadow DOM 触发器与面板，文案由 profile 注入
+│       ├── src/shared/            #   层间共享：错误类型与常量
 │       ├── build.mjs              #   esbuild 打包成 IIFE 单文件
 │       └── dist/sdk.js            #   产物（gitignore，构建产生）
 └── demo/                          # 演示站（节点进程，见 demo/README.md）
 ```
 
-能力包内的目录按需增加：SDK 的内核副本、脚本工具、MCP server 配置、RAG 素材、静态资源都可以放在
+能力包内的目录按需增加：脚本工具、MCP server 配置、RAG 素材、静态资源都可以放在
 能力目录下，按包自身的方式组织。**包里有什么，能力就能做什么**——发布脚本只认识 `capability.json`
 声明的构建入口与提示词文件。
 
@@ -70,12 +73,25 @@ node scripts/publish-capability.mjs --slug form-mate
 
 1. **SDK 可有可无**。能力可以只提供 RSA 接口（服务端调 `/bizbridge/api/v1/callback`），不需要浏览器端代码。
 2. **一旦有，就独享**。一个 SDK 只服务一个能力，产物一对一。
-3. **可以拿走一份，不能完全复用**。允许把内核源码复制到 `vendor/` 后各自演化；禁止多个能力 `import` 同一份产物或同一份源码。
+3. **可以拿走一份，不能完全复用**。SDK 源码随能力包走，复制到新能力后各自演化；禁止多个能力 `import` 同一份产物或同一份源码。
 
 ## 为什么复制而不是共享
 
-共享内核意味着改动会同时打到所有能力：A 能力升级了流式解析，B 能力的产物行为跟着变，回归成本落在谁身上都不公平。
+共享同一份 SDK 源码意味着改动会同时打到所有能力：A 能力升级了流式解析，B 能力的产物行为跟着变，回归成本落在谁身上都不公平。
 复制的代价是重复——但重复是**显式**的，升级哪个能力由人决定。
+
+## SDK 三层结构
+
+每个能力的 SDK 按职责分三层，层间只通过端口（接口）交互：
+
+| 层 | 目录 | 职责 | 依赖方向 |
+|---|---|---|---|
+| 协议层 | `sdk/src/protocol/` | BFF 请求组包、SSE 解析、附件上传、错误码映射 | 无（纯协议） |
+| 能力层 | `sdk/src/capability/` | 端口契约、七阶段管道（intake→assemble→submit→receive→parse→present→apply）、能力 profile | 只依赖端口定义，不 import 协议层/渲染层 |
+| 渲染层 | `sdk/src/render/` | 触发器、对话面板、附件条、状态（Shadow DOM 隔离） | 无（只接收 labels 与回调） |
+
+`src/index.js` 是装配点：解析 script 地址与 `data-*`、读取全局钩子、创建协议与渲染适配器、注入能力层，
+最后挂到 `window`。协议层与渲染层互不 import；换协议或换 UI 不影响能力语义。
 
 ## 隔离点
 

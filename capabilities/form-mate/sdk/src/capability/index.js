@@ -1,0 +1,336 @@
+/**
+ * 能力层入口：把页面输入、页面钩子与注入的端口组合成一次能力对话。
+ *
+ * 依赖方向（六边形）：capability → ports（由装配点注入）。
+ * 本文件不 import protocol/ 与 render/，也不接触 BFF 报文与 DOM。
+ * 七阶段见 pipeline.js / sections.js；这里只做状态机与编排。
+ */
+
+import { SdkError } from '../shared/errors.js'
+import { apply, assemble, intake, normalizeSessionId, present, receive, submit } from './pipeline.js'
+import { createSectionParser } from './sections.js'
+
+/** 一次对话最多带几个附件（与桥接侧上限一致）。 */
+const MAX_ATTACHMENTS = 20
+/** 单附件上限 20 MB。 */
+const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
+
+/**
+ * @param {{
+ *   transport: import('./ports.js').Transport,
+ *   viewFactory: () => import('./ports.js').View,
+ *   page?: import('./ports.js').Page,
+ *   profile: { sections: object[], labels?: object },
+ *   bizId?: string,
+ *   payload?: unknown,
+ *   sessionId?: string,
+ *   agentOptions?: object,
+ *   autoMount?: boolean,
+ * }} config
+ */
+export function createCapability(config) {
+  const { transport, viewFactory, profile, autoMount = true } = config
+  const sections = profile.sections
+  const hiddenKey = sections.find((item) => item.display === 'hidden')?.key
+  let page = config.page && typeof config.page === 'object' ? config.page : {}
+
+  /** 渲染适配器：首次 mount 时创建（autoMount=false 时保持 null）。 */
+  let view = null
+  /** @type {Map<string, Set<Function>>} */
+  const handlers = new Map()
+  let bizId = config.bizId
+  let payload = config.payload
+  let sessionId = config.sessionId
+  let agentOptions = config.agentOptions
+  /** 已上传、待随下一次请求带走的能力附件。 */
+  let attachments = []
+  let state = 'idle'
+  let controller = null
+  let destroyed = false
+
+  const chatUrl = transport.chatUrl
+
+  function on(event, fn) {
+    if (typeof fn !== 'function') return () => {}
+    if (!handlers.has(event)) handlers.set(event, new Set())
+    handlers.get(event).add(fn)
+    return () => off(event, fn)
+  }
+
+  function off(event, fn) {
+    handlers.get(event)?.delete(fn)
+  }
+
+  function emit(event, data) {
+    const set = handlers.get(event)
+    if (!set) return
+    for (const fn of [...set]) {
+      try {
+        fn(data)
+      } catch (error) {
+        // 业务回调自己报错，不能打断 SDK 的收尾
+        setTimeout(() => {
+          throw error
+        }, 0)
+      }
+    }
+  }
+
+  /** 刷新窗口里的附件条。 */
+  function refreshAttachments() {
+    view?.setAttachments(attachments)
+  }
+
+  /** 添加一批附件（逐个上传，成功的进附件条）。 */
+  async function addFiles(files) {
+    const list = Array.from(files ?? [])
+    if (list.length === 0) return []
+    const added = []
+    for (const file of list) {
+      if (!file || typeof file.size !== 'number') continue
+      if (attachments.length >= MAX_ATTACHMENTS) {
+        view?.showNote(`最多添加 ${MAX_ATTACHMENTS} 个附件`)
+        break
+      }
+      if (file.size > MAX_ATTACHMENT_BYTES) {
+        view?.showError(`附件过大：${file.name || '未命名文件'}（上限 20 MB）`)
+        continue
+      }
+      view?.showNote(`正在上传 ${file.name || '附件'}…`)
+      try {
+        const result = await transport.uploadFile(file)
+        if (result.ok) {
+          attachments.push(result.attachment)
+          added.push(result.attachment)
+          refreshAttachments()
+        } else {
+          view?.showError(result.message)
+        }
+      } finally {
+        view?.clearNote()
+      }
+    }
+    return added
+  }
+
+  function removeAttachment(id) {
+    attachments = attachments.filter((item) => item.id !== id)
+    refreshAttachments()
+  }
+
+  /** 拦截发送前的错误：提示、抛事件，并把用户文字放回输入框（输入框已由 UI 清空）。 */
+  function failBeforeSend(error, restoreText) {
+    if (typeof restoreText === 'string' && restoreText !== '') view?.setValue(restoreText)
+    view?.showError(error.message)
+    emit('error', error.toJSON())
+  }
+
+  /** 对话发送：把输入框文字与附件条一起发出去，然后清空输入区。 */
+  function submit(input) {
+    if (state !== 'idle') return
+    const text = typeof input === 'string' ? input.trim() : ''
+    if (text === '' && attachments.length === 0) {
+      view?.setValue('')
+      return
+    }
+    // biz_id 与 session_id 都必须由业务系统提供：缺失时直接拦截，不发送。
+    // 多轮对话的会话由 session_id 决定：同一页面内不变，刷新页面才换。
+    let roundBizId = bizId
+    if (typeof page.getBizId === 'function') {
+      try {
+        const next = page.getBizId()
+        if (typeof next === 'string' && next.trim() !== '') roundBizId = next.trim()
+      } catch (error) {
+        const failed = new SdkError('E_HOOK_FAILED', { detail: String(error?.message ?? error) })
+        view?.setValue(text)
+        view?.showError(failed.message)
+        emit('error', failed.toJSON())
+        return
+      }
+    }
+    if (!roundBizId) {
+      failBeforeSend(new SdkError('E_NO_BIZ_ID'), text)
+      return
+    }
+    if (normalizeSessionId(sessionId) === '') {
+      failBeforeSend(new SdkError('E_NO_SESSION_ID'), text)
+      return
+    }
+    const outgoing = attachments.slice()
+    attachments = []
+    refreshAttachments()
+    void send({ text, attachments: outgoing, bizId: roundBizId })
+  }
+
+  async function send(input = {}) {
+    if (destroyed) return { ok: false, error: new SdkError('E_DESTROYED').toJSON() }
+    if (state !== 'idle') {
+      return { ok: false, error: { code: 'E_BUSY', message: '上一次请求还在进行', retryable: false } }
+    }
+    if (input && typeof input !== 'object') {
+      return { ok: false, error: new SdkError('E_BAD_INPUT').toJSON() }
+    }
+    if (input.bizId !== undefined) bizId = input.bizId
+    if (input.payload !== undefined) payload = input.payload
+    if (input.options !== undefined) {
+      if (input.options === null || typeof input.options !== 'object') {
+        return { ok: false, error: new SdkError('E_BAD_INPUT', { detail: 'options must be an object' }).toJSON() }
+      }
+      agentOptions = input.options
+    }
+
+    // ① intake + ② assemble：取上下文、校验 biz_id/session_id
+    let draft
+    let request
+    try {
+      draft = intake({ input, hooks: page, current: { bizId, payload, sessionId }, maxAttachments: MAX_ATTACHMENTS })
+      request = assemble({ ...draft, options: agentOptions })
+    } catch (error) {
+      const normalized =
+        error instanceof SdkError ? error : new SdkError('E_NO_BIZ_ID', { detail: String(error?.message ?? error) })
+      view?.showError(normalized.message)
+      emit('error', normalized.toJSON())
+      return { ok: false, error: normalized.toJSON() }
+    }
+
+    // 对话内容：文字 + 附件元数据；先放进窗口，再发给桥接
+    if (draft.text !== '' || draft.attachments.length > 0) {
+      const fileNote =
+        draft.attachments.length > 0
+          ? `\n（附件：${draft.attachments.map((item) => item.name ?? '附件').join('、')}）`
+          : ''
+      view?.say('user', (draft.text + fileNote).trim() || '（已添加附件）')
+    }
+
+    state = 'sending'
+    controller = new AbortController()
+    view?.setState(state)
+
+    let taskId = null
+    /** 流式分段解析：思考与回复实时展示，数据段只收集不显示。 */
+    const parser = createSectionParser(sections, {
+      onThinking(piece) {
+        present(view, 'thinking', piece)
+        emit('thinking', { text: piece })
+      },
+      onReply(piece) {
+        present(view, 'reply', piece)
+        emit('chunk', { text: piece })
+      },
+    })
+
+    try {
+      // ③ submit + ④ receive：发请求，事件归一
+      await submit(transport, request, {
+        signal: controller.signal,
+        onEvent(name, data) {
+          const event = receive(name, data)
+          if (event.kind === 'start') {
+            taskId = event.taskId
+            state = 'streaming'
+            view?.setState(state)
+            emit('start', { taskId })
+          } else if (event.kind === 'chunk') {
+            if (event.piece) parser.push(event.piece)
+          } else if (event.kind === 'error') {
+            throw event.error
+          }
+        },
+      })
+      // ⑤ parse（finish）+ ⑥ present（流式已逐段）+ ⑦ apply
+      const parsed = parser.finish()
+      const applied = apply(page, parsed, taskId)
+      if (applied) {
+        view?.showNote(applied.note)
+        if (applied.error) emit('applyError', { message: applied.error })
+      }
+      const resultPayload = hiddenKey ? (parsed[hiddenKey] ?? '') : (parsed.payload ?? '')
+      emit('done', {
+        text: parsed.reply,
+        thinking: parsed.thinking,
+        payload: resultPayload,
+        taskId,
+        applied,
+      })
+      return {
+        ok: true,
+        text: parsed.reply,
+        thinking: parsed.thinking,
+        payload: resultPayload,
+        taskId,
+        applied,
+      }
+    } catch (error) {
+      const normalized =
+        error instanceof SdkError ? error : new SdkError('E_NETWORK', { detail: String(error?.message ?? error) })
+      view?.showError(normalized.message)
+      emit('error', normalized.toJSON())
+      return { ok: false, error: normalized.toJSON() }
+    } finally {
+      controller = null
+      state = 'idle'
+      view?.setState(state)
+    }
+  }
+
+  /** 创建并绑定渲染适配器（幂等）；autoMount=true 时构造完立即挂载。 */
+  function mountView() {
+    if (view) return view
+    view = viewFactory()
+    view.onSend(submit)
+    view.onPickFiles((files) => {
+      void addFiles(files)
+    })
+    view.onRemoveAttachment((id) => removeAttachment(id))
+    refreshAttachments()
+    return view
+  }
+
+  function destroy() {
+    destroyed = true
+    controller?.abort()
+    view?.destroy()
+    view = null
+    handlers.clear()
+  }
+
+  const instance = {
+    send,
+    on,
+    off,
+    destroy,
+    mount: mountView,
+    /** 对话发送：文字 + 附件条里已上传的附件。 */
+    submit,
+    /** 直接添加附件（File/Blob 数组），返回上传成功的元数据。 */
+    upload(files) {
+      return addFiles(files)
+    },
+    /** 运行期替换钩子（页面脚本晚于 SDK 加载时可用） */
+    setHooks(next) {
+      page = next && typeof next === 'object' ? next : {}
+      return instance
+    },
+    get hooks() {
+      return page
+    },
+    get state() {
+      return state
+    },
+    get sessionId() {
+      return normalizeSessionId(sessionId)
+    },
+    get bizId() {
+      return bizId
+    },
+    get chatUrl() {
+      return chatUrl
+    },
+    get attachments() {
+      return attachments.slice()
+    },
+  }
+
+  if (autoMount) mountView()
+  return instance
+}

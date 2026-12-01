@@ -1,37 +1,14 @@
 /**
- * 请求与流式响应（主干 v0）。
+ * 流式请求与 SSE 读取。
  *
- * 只做两件事：把 `bff/req/1` 发出去；把 SSE 的五类事件读出来交给上层。
- * 不重试、不超时（B3 分支再加）。
+ * 只做两件事：把请求发出去；把 SSE 事件读出来交给上层（不重试、不超时）。
+ * 事件名两处都认：标准 `event:` 行，以及 data JSON 里的 event 字段（桥接系统 sseData 用后者）。
  */
 
-import { SdkError, errorFromResponse } from './errors.js'
-
-export const BFF_VERSION = 'bff/req/1'
-export const FINGERPRINT_PATTERN = /^sha256:[0-9a-f]{64}$/
+import { SdkError, errorFromResponse } from '../shared/errors.js'
 
 /**
- * 组装请求体。payload 原样透传（业务不透明数据），这里不解析。
- * @param {{ sessionId: string, bizId: string, sdkFingerprint: string, payload?: unknown, options?: object, text?: string, attachments?: object[] }} input
- */
-export function buildBody(input) {
-  const { sessionId, bizId, sdkFingerprint, payload, options, text, attachments } = input
-  const body = { version: BFF_VERSION, sessionId, bizId, sdkFingerprint }
-  if (payload !== undefined) {
-    if (payload === null || typeof payload !== 'object') {
-      throw new SdkError('E_BAD_PAYLOAD', { detail: typeof payload })
-    }
-    body.payload = payload
-  }
-  if (options && typeof options === 'object') body.options = options
-  // 对话输入与附件（BFF 校验：text ≤ 20000 字符，attachments ≤ 20 条）
-  if (typeof text === 'string' && text !== '') body.text = text
-  if (Array.isArray(attachments) && attachments.length > 0) body.attachments = attachments
-  return body
-}
-
-/**
- * 发起 BFF 请求并按事件回调。返回 Promise，流结束（done/error）后 resolve。
+ * 发起请求并按事件回调。返回 Promise，流结束（done/error）后 resolve。
  * @param {{ url: string, body: object, signal?: AbortSignal, onEvent: (name: string, data: any) => void }} args
  */
 export async function requestChat({ url, body, signal, onEvent }) {
@@ -103,7 +80,7 @@ export async function readEvents(stream, onEvent, signal) {
 /**
  * 解析一个 SSE 块。
  *
- * 注意：桥接系统的 sseData 把事件名写在 JSON 里（`data: {"event":"chunk",...}`），
+ * 桥接系统的 sseData 把事件名写在 JSON 里（`data: {"event":"chunk",...}`），
  * 不用标准的 `event:` 行；两种都要认。注释行（`: connected`）跳过。
  */
 function parseBlock(block) {

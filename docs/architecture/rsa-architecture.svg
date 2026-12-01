@@ -65,7 +65,7 @@ svg {
 <text class="t-body" x="456" y="202">或 POST /attachments/download（推荐，同 POST 签名）</text>
 <text class="t-note" x="456" y="222">浏览器只做调试入口；生产集成走业务后端</text>
 <rect class="box box-cb" x="820" y="104" width="380" height="150" rx="8"/>
-<text class="t-box" x="836" y="126">业务回调接收端（callback_url，公网可达）</text>
+<text class="t-box" x="836" y="126">业务回调接收端（callback_url，网络可达）</text>
 <text class="t-body" x="836" y="148">POST 回调体：task_id / biz_id / replay_seq / session_id</text>
 <text class="t-body" x="836" y="166">status=completed · result · usage · attachments · completed_at</text>
 <text class="t-body" x="836" y="184">30s 内返回 2xx 即送达成功（callbackTimeout）</text>

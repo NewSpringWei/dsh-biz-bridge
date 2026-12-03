@@ -46,6 +46,8 @@ npm run release     # scripts/release.mjs → 产出 release/dsh-biz-bridge-<ver
 ④ 用干净 profile 安装 tgz 做一次装载/启动/回归（见 `docs/release-checklist.md` 若有，或
 [README](../README.md) 第五步的最小闭环）。
 
+**分支策略（2026-12-03 起）**：日常改动提交到 `dev` 分支并推 `origin/dev`（小步提交、`git push origin dev` 及时推送）；开发与测试通过后再把 `dev` 合并回 `main`、提升版本号、重建 tgz 与便携包并打 `v<版本>` tag。`main` 只承载可发布的稳定版本。
+
 ## 3. 在 DSH 工程内做源码级开发调试（推荐）
 
 插件是随 DSH profile 运行的，改完想立刻试，最顺的路径是**让它以本地源码/构建产物

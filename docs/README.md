@@ -8,6 +8,8 @@
 | [config.md](config.md) | 配置文件字段、数据根、部署形态与端口约定 |
 | [building.md](building.md) | 构建、打包与发布流程 |
 | [security.md](security.md) | 安全模型（指纹、authorize、grant、回调校验） |
+| [plugin.zh.md](plugin.zh.md) | 插件详情（插件页展示的中文说明；同目录 `plugin.en.md` 为英文版） |
+| [../capabilities/README.md](../capabilities/README.md) | 能力平台：能力包结构、SDK 三层结构、发布脚本与分支队列 |
 | [cordis.patch.yml](cordis.patch.yml) | 插件配置模板（profile 层补丁） |
 | [architecture/capability-architecture.svg](architecture/capability-architecture.svg) | 能力平台架构总览：部署形态 / 进程模型 / 能力链路 / 数据落点 |
 | [architecture/capability-sequence.svg](architecture/capability-sequence.svg) | 一次能力对话与附件直传时序：直传链路与对话链路 |

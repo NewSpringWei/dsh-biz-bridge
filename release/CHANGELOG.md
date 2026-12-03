@@ -5,6 +5,8 @@
 详见 [`logs/0.2.0-20261029.md`](logs/0.2.0-20261029.md)
 一个包两种角色（P1）：默认入口改为 GUI 面板 `lib/panel.mjs`（不建目录、不开 DB、不起进程），服务本体移到 `./runtime`，浏览器半边走 `./client`；随包 patch 只声明 panel 行。面板提供三个可由 `ui.*` 开关运行期挂载的入口（左侧边栏 / 设置·导航栏 / 设置·内置插件），详情页四卡只读；**不占用** `plugins.tab`（宿主留给发现位），激活改为 `ctx.inject(['webServer'], …)` 延迟注册而非 patch 里 `!!js` 门禁。产品名统一「业务桥接服务」。便携包（P2）的 `dsh-web` 启动器首次运行把随包插件装进 `web` profile，开箱即「纯 web + 自带桥接服务」；启动器把临时目录指向包内 `runtime/tmp`（规避安全软件对系统临时目录的写入拦截，曾有 `spill-local` EPERM 致 `1 entry did not activate`）。修复 `release.mjs` 在 Git Bash 下 tar 误把盘符当远程主机的问题。发布 `dsh-biz-bridge-0.2.0-win-x64` 便携包。
 
+**业务能力平台（P4）**：新增「能力 → 能力版本 → 提示词模板 / SDK 制品」的运行时模型与数据表（SQLite schema v7 增量迁移）。能力以 slug 标识、绑定 client，业务方经 `/bizbridge/cap/<client>/<slug>/chat|upload` 调用；提示词模板与 SDK 制品各自独立版本轴、可自由组合。模板引入**草稿 / 已发布 / 生效**三态：草稿（`published=0`）可编辑；已发布（`published=1`）内容冻结、修改须另存新草稿；生效由能力当前版本引用或 `active_prompt_version` 指针决定，运行时按「生效指针 → 能力当前版本引用 → 最新已发布」解析，草稿不参与运行；多个模板版本可同时处于已发布状态，便于发布前对照与历史回切。新增管理台（`/bizbridge/admin`，scrypt 密码哈希 + 8h 会话 Cookie）管理能力、提示词模板三态、SDK 制品直传/下载、客户端分配与授权、审计日志与 token 用量计量，管理 API 统一为 `POST /bizbridge/api/v1/admin/*`（action 风格）。**SDK 直传**：浏览器端能力 SDK 直接把附件上传到桥接（`data-upload-mode="bridge"`），业务后端不参与文件中转；`sdk.js` 按制品 sha256 指纹锁定（`?fp=sha256:<指纹>`，不符 403 `E_SDK_FINGERPRINT_MISMATCH`，制品过期回 `x-sdk-stale: 1` 触发页面重拉）。数据根统一跟随 `DSH_HOME`（`<DSH_HOME>/dsh-biz-bridge-home/runtime`）；面板按实例流水 + health pid 自证识别「本 home 实例」，端口被另一 `DSH_HOME` 的桥接占用时显示「外部实例」、不接管不启停。管理台资产按请求实时读盘，重新构建产物后无需重启桥接。
+
 ## 0.1.5-20261019
 
 详见 [`logs/0.1.5-20261019.md`](logs/0.1.5-20261019.md)

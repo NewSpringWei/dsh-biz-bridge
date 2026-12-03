@@ -140,3 +140,12 @@
       # 内网联调（回调地址指向本机）时必须显式放开，且仅放开回调：
       # allowInternalCallbackHosts: true
       # allowedHosts: ["files.biz.example.com"]   # 收紧拉取来源（空 = 不限制）
+
+    # 业务能力平台（P4）：一般无需改；默认制品目录为 <runtime>/capabilities
+    # 字段说明见 config.md §2「biz（业务能力平台）」
+    # biz:
+    #   artifactMaxBytes: 2097152        # 单个 SDK 制品字节上限（2 MiB）
+    #   authorizeTimeoutMs: 2000         # 业务方 authorize 回调超时（毫秒）；超时按拒绝处理
+    #   # 管理台密码哈希；留空 = 管理台不开放密码登录，只认 admin scope 的 RSA client
+    #   adminPasswordHash: ''
+    #   sessionTtlMs: 28800000           # 管理台会话有效期（8h）

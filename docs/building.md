@@ -32,6 +32,20 @@ npm run release     # scripts/release.mjs → 产出 release/dsh-biz-bridge-<ver
   `dsh plugin add` 安装。
 - 版本号取自 `package.json#version`，如需发 0.1.1 先改版本再 `npm run release`。
 
+**发布前自检（`release.mjs` 已内置，失败即非零退出）**
+
+- `locale/*.json` 的 `meta.detail` 必须指向**包内真实存在**的 Markdown：包根相对、`/` 分隔、
+  `.md` / `.markdown` 结尾，不得含空段、`.`、`..`、反斜杠或绝对路径；写错时插件页不会回落到
+  README，而是直接显示 invalid。
+- `package.json#icon` 指向的图标文件必须存在；`repository` / `homepage` / `bugs` / `author` /
+  `keywords` / `publishConfig` 会原样透传进发布包元数据。
+- 包内会带上 `docs/`（`files` 白名单），改文档不需要单独拷贝。
+
+**版本发布流程**：① 改 `package.json#version` 与 `release/CHANGELOG.md` 条目 → ② `pnpm build`
+（同时构建管理台前端产物，见 `code/admin-ui`）→ ③ `npm run release` 产出 tgz →
+④ 用干净 profile 安装 tgz 做一次装载/启动/回归（见 `docs/release-checklist.md` 若有，或
+[README](../README.md) 第五步的最小闭环）。
+
 ## 3. 在 DSH 工程内做源码级开发调试（推荐）
 
 插件是随 DSH profile 运行的，改完想立刻试，最顺的路径是**让它以本地源码/构建产物

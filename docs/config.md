@@ -329,6 +329,251 @@ DSH 自带 `@deepseek-ai/dsh-skill-office`（提供 `office-docx` / `office-pptx
 
 > 纯文本业务可把 `enabled` 与 `outbound.enabled` 都设为 `false`，行为与 0.1.1 一致。
 
+### biz（业务能力平台）
+
+> 能力平台的数据面都在 SQLite 与 `<runtime>/capabilities/`，配置只保留“与根级服务相关”的几项：
+> 密码哈希、制品目录、上限、超时。能力 / 制品 / 提示词模板 / 授权 / 审计一律落库，
+> 通过管理台或管理 API 维护（见 [`api.md`](api.md) 的能力平台章节与
+> [`../capabilities/README.md`](../capabilities/README.md)）。
+
+| 键 | 缺省 | 说明 |
+|----|------|------|
+| `capabilitiesDir` | `""` | SDK 制品落盘根；空 = `<runtime>/capabilities`（派生）。制品按 `<client>/<capability>/<version>/sdk.js` 存放 |
+| `artifactMaxBytes` | `2097152`（2 MiB） | 单个 SDK 制品字节上限；上传超限 400 |
+| `authorizeTimeoutMs` | `2000` | 业务系统阻断性 authorize 回调的超时（毫秒）。超时按**拒绝**处理（fail-closed），不默认放行 |
+| `adminPasswordHash` | `""` | 管理员密码哈希，格式 `scrypt$<salt_hex 32>$<hash_hex 64>`。**空 = 管理台不开放密码登录**，管理面只认 `admin` scope 的 RSA client |
+| `sessionTtlMs` | `28800000`（8h） | 管理台会话 Cookie 有效期（毫秒） |
+
+**生成管理员密码哈希**（Node 一行，scrypt 缺省参数与校验一致）：
+
+```bash
+node -e "const c=require('node:crypto');const s=c.randomBytes(16);const h=c.scryptSync(process.argv[1],s,32);console.log('scrypt
+
+### logging（运行日志）
+
+> 运行日志记录插件的 HTTP 请求、任务生命周期（创建/完成/失败/取消）、调度器事件等，
+> 用于排查定位问题。与 `task_logs` 表分离——task_logs 是业务级任务日志，运行日志是
+> 插件级运维日志。日志中涉及任务操作时会携带 `task_id`，方便交叉定位。目录为
+> `<runtime>/logs/`（由 `runtime.path` 派生，按天生成 `dsh_biz_bridge_{yyyymmdd}.log`）。
+
+---
+
+## 3. 常见问题
+
+| 现象 | 处理 |
+|------|------|
+| 启动后访问 `/bizbridge/…` 404 | 插件行没加载：确认 bundles 含 `dsh-biz-bridge`（重新执行步骤 ①） |
+| `/bizbridge` 全 404 且日志无路由 | webServer 行未生效：确认配置覆盖到了正确的 profile 路径并重启 |
+| 请求返回 401 签名失败 | 公钥格式/内容不对：检查 PEM 是否整段粘贴、`scope` 是否包含对应接口 |
+| **启动报“profile 不存在”，但插件明明装过** | `DSH_HOME` 在 `add` 之后才设置——profile 留在了旧 home。见 §1 步骤 ⓪ |
+| **`add` 报 ENOENT（路径指向 profile 内）** | 插件包路径写法问题：带 `./` 前缀并用正斜杠，或用绝对路径 |
+| **服务正常但任务全部失败，报 `has no provider/model`** | **未配置 LLM**（见 §4.2）。这是最常见的“看起来服务是好的”故障 |
+| 端口被占 | 改 webServer `port` 后重启该进程 |
+| 想局域网访问 | `host` 填**本机网卡的具体 IP 字面量**（如 `192.168.1.10`）+ 防火墙（默认 127.0.0.1 只允许本机，更安全）；**`0.0.0.0` 从 DSH 0.2.1 起会在加载期被拒**；前置 nginx 时见 §4.3 |
+| 回调模式下业务方一直收不到结果 | 见 §4.4 |
+| 管理台打不开 / 登录 401 | 未配 `adminPasswordHash` 或格式不对：按 §2「biz」生成并填入后重启桥接；管理面也可只用 `admin` scope 的 RSA client，不开放密码登录 |
+
+---
+
+## 4. 独立部署要点（无 `dsh web`）
+
+本插件常以**独立 profile**部署（`dsh --profile bizbridge`），此时**没有 `dsh web` 的设置界面**。
+下面几件事必须靠配置完成。
+
+### 4.1 数据根与 `DSH_HOME`
+
+DSH 自身数据（`profiles/`、`sessions/`、`storages/`、`settings.yaml`、`.credentials.yaml`）
+统一落在 `DSH_HOME`（默认 `~/.dsh`）；插件数据不再另占一个平行目录，而是落在
+ **`<DSH_HOME>/dsh-biz-bridge-home/runtime`**：
+
+```
+<DSH_HOME>/
+├─ profiles/  sessions/  storages/  settings.yaml  .credentials.yaml   # DSH 自己的
+└─ dsh-biz-bridge-home/
+   ├─ README.md                  # 这份数据根的说明（首次启动生成）
+   └─ runtime/                   # 插件 runtime.path
+      ├─ clients/                # clients.json + <clientId>.pem
+      ├─ data/                   # SQLite（任务、能力、制品元数据、审计、实例流水）
+      ├─ capabilities/           # SDK 制品（<client>/<capability>/<version>/sdk.js）
+      ├─ logs/                   # dsh_biz_bridge_{yyyymmdd}.log
+      └─ workspace/<clientId>/   # agent 工作目录与附件
+```
+
+`runtime.path` 默认表达式 `!!js "dshHomePath('dsh-biz-bridge-home', 'runtime')"` 由启动器
+（面板 / 便携包 wrapper）写进 profile 补丁；它跟随 `DSH_HOME`，所以**搬 home 或整目录搬移都不丢数据**。
+便携包里 `DSH_HOME` 就是 `<包根>/dsh-home`，不再需要单独的 runtime 目录与 ACL 脚本。
+备份/迁移只需要拷贝整个 `DSH_HOME`（或整个部署目录）。
+
+> **面板与外部实例**：GUI 面板只接管「本 home 实例流水里最近启动、且 health 自证 pid 一致」的进程。
+> 端口被另一个 `DSH_HOME` 的桥接占着时，面板显示「外部实例」并允许看日志，不接管、不启停；
+> 此时服务端口仍可改（换端口绕开它），改完再启动本 home 的实例。
+
+### 4.2 LLM 配置（**不配则每个 agent 轮次都失败**）
+
+现象识别：**服务能启动、HTTP 接口全部正常返回，但每个请求都失败**，报 `has no provider/model`。
+
+| 配什么 | 放哪 |
+|---|---|
+| provider / model | `cordis.patch.yml` 覆盖 `agent-default-model` 行（样例已含，独立部署时启用） |
+| **API Key** | `<DSH_HOME>/.credentials.yaml`（**0.2.1 起优先**），或启动环境变量 |
+
+`llm-deepseek` 的配置项只有 `apiKeyEnv`（**环境变量名**，默认 `DEEPSEEK_API_KEY`），
+**没有 `apiKey` 字段**，所以 key 只能落在上面两处。
+凭据解析优先级：**`<DSH_HOME>/.credentials.yaml` > 启动环境变量 > 项目 .env > harness-home .env**
+（0.2.0 及以前是「环境变量优先」，0.2.1 起翻转；两个来源都配时必须知道谁赢）。
+
+改动 `.credentials.yaml` **无需重启**，下一个请求即生效（便于轮换）。
+
+> 安全提示：凭据文件仅你的 OS 用户可读，但 agent 的工具进程以同一用户运行，
+> 因此该存储**无法对 agent 隔离密钥**。
+
+其他 provider（`llm-pi-ai`）的路由段也落在**本 profile** 的 settings 文档里，
+写入方式见上文 [`### models`](#models模型面) 与 api.md §15（管理面接口）；
+凭据仍走 `<DSH_HOME>/.credentials.yaml`（runtime 级，两个 profile 共用）。
+
+### 4.3 对外服务与 nginx
+
+默认 `host: "127.0.0.1"` 只服务本机。对外两种方式：把 `host` 改成本机网卡的具体 IP 字面量
+（如 `192.168.1.10`，**DSH 0.2.1 起通配地址 `0.0.0.0` 会在加载期被拒**）+ 防火墙，
+或**前置 nginx（推荐）**。
+
+**前置 nginx 时必须注意 SSE** —— 插件 stream 的语义是**客户端断连即取消**，
+漏配会导致“**业务方早已放弃、agent 仍在烧 token，且不报错**”：
+
+```nginx
+location /bizbridge/ {
+    proxy_pass http://127.0.0.1:42731;
+    proxy_http_version 1.1;
+    proxy_buffering off;          # 否则流被缓冲成一坨
+    proxy_read_timeout 3600s;     # 长任务可达分钟级（插件侧 keepalive 为 15s）
+    proxy_set_header Connection '';
+    # 关键：下游断连须传播到上游，否则取消语义失效
+}
+```
+
+### 4.4 回调不通常见排查
+
+`callback` 模式下插件会**主动 POST 到业务方的 `callback_url`**（出站方向）。
+
+失败会记为 `callback_failed`，按 `maxRetry` / `retryInterval` 重试，详情见 `tasks/{id}/logs`。
+排查顺序：先看这些状态，再查网络与防火墙。
++s.toString('hex')+'
+
+### logging（运行日志）
+
+> 运行日志记录插件的 HTTP 请求、任务生命周期（创建/完成/失败/取消）、调度器事件等，
+> 用于排查定位问题。与 `task_logs` 表分离——task_logs 是业务级任务日志，运行日志是
+> 插件级运维日志。日志中涉及任务操作时会携带 `task_id`，方便交叉定位。目录为
+> `<runtime>/logs/`（由 `runtime.path` 派生，按天生成 `dsh_biz_bridge_{yyyymmdd}.log`）。
+
+---
+
+## 3. 常见问题
+
+| 现象 | 处理 |
+|------|------|
+| 启动后访问 `/bizbridge/…` 404 | 插件行没加载：确认 bundles 含 `dsh-biz-bridge`（重新执行步骤 ①） |
+| `/bizbridge` 全 404 且日志无路由 | webServer 行未生效：确认配置覆盖到了正确的 profile 路径并重启 |
+| 请求返回 401 签名失败 | 公钥格式/内容不对：检查 PEM 是否整段粘贴、`scope` 是否包含对应接口 |
+| **启动报“profile 不存在”，但插件明明装过** | `DSH_HOME` 在 `add` 之后才设置——profile 留在了旧 home。见 §1 步骤 ⓪ |
+| **`add` 报 ENOENT（路径指向 profile 内）** | 插件包路径写法问题：带 `./` 前缀并用正斜杠，或用绝对路径 |
+| **服务正常但任务全部失败，报 `has no provider/model`** | **未配置 LLM**（见 §4.2）。这是最常见的“看起来服务是好的”故障 |
+| 端口被占 | 改 webServer `port` 后重启该进程 |
+| 想局域网访问 | `host` 填**本机网卡的具体 IP 字面量**（如 `192.168.1.10`）+ 防火墙（默认 127.0.0.1 只允许本机，更安全）；**`0.0.0.0` 从 DSH 0.2.1 起会在加载期被拒**；前置 nginx 时见 §4.3 |
+| 回调模式下业务方一直收不到结果 | 见 §4.4 |
+
+---
+
+## 4. 独立部署要点（无 `dsh web`）
+
+本插件常以**独立 profile**部署（`dsh --profile bizbridge`），此时**没有 `dsh web` 的设置界面**。
+下面几件事必须靠配置完成。
+
+### 4.1 数据根与 `DSH_HOME`
+
+DSH 自身数据（`profiles/`、`sessions/`、`storages/`、`settings.yaml`、`.credentials.yaml`）
+统一落在 `DSH_HOME`（默认 `~/.dsh`）；插件数据不再另占一个平行目录，而是落在
+ **`<DSH_HOME>/dsh-biz-bridge-home/runtime`**：
+
+```
+<DSH_HOME>/
+├─ profiles/  sessions/  storages/  settings.yaml  .credentials.yaml   # DSH 自己的
+└─ dsh-biz-bridge-home/
+   ├─ README.md                  # 这份数据根的说明（首次启动生成）
+   └─ runtime/                   # 插件 runtime.path
+      ├─ clients/                # clients.json + <clientId>.pem
+      ├─ data/                   # SQLite（任务、能力、制品元数据、审计、实例流水）
+      ├─ logs/                   # dsh_biz_bridge_{yyyymmdd}.log
+      └─ workspace/<clientId>/   # agent 工作目录与附件
+```
+
+`runtime.path` 默认表达式 `!!js "dshHomePath('dsh-biz-bridge-home', 'runtime')"` 由启动器
+（面板 / 便携包 wrapper）写进 profile 补丁；它跟随 `DSH_HOME`，所以**搬 home 或整目录搬移都不丢数据**。
+便携包里 `DSH_HOME` 就是 `<包根>/dsh-home`，不再需要单独的 runtime 目录与 ACL 脚本。
+备份/迁移只需要拷贝整个 `DSH_HOME`（或整个部署目录）。
+
+> **面板与外部实例**：GUI 面板只接管「本 home 实例流水里最近启动、且 health 自证 pid 一致」的进程。
+> 端口被另一个 `DSH_HOME` 的桥接占着时，面板显示「外部实例」并允许看日志，不接管、不启停；
+> 此时服务端口仍可改（换端口绕开它），改完再启动本 home 的实例。
+
+### 4.2 LLM 配置（**不配则每个 agent 轮次都失败**）
+
+现象识别：**服务能启动、HTTP 接口全部正常返回，但每个请求都失败**，报 `has no provider/model`。
+
+| 配什么 | 放哪 |
+|---|---|
+| provider / model | `cordis.patch.yml` 覆盖 `agent-default-model` 行（样例已含，独立部署时启用） |
+| **API Key** | `<DSH_HOME>/.credentials.yaml`（**0.2.1 起优先**），或启动环境变量 |
+
+`llm-deepseek` 的配置项只有 `apiKeyEnv`（**环境变量名**，默认 `DEEPSEEK_API_KEY`），
+**没有 `apiKey` 字段**，所以 key 只能落在上面两处。
+凭据解析优先级：**`<DSH_HOME>/.credentials.yaml` > 启动环境变量 > 项目 .env > harness-home .env**
+（0.2.0 及以前是「环境变量优先」，0.2.1 起翻转；两个来源都配时必须知道谁赢）。
+
+改动 `.credentials.yaml` **无需重启**，下一个请求即生效（便于轮换）。
+
+> 安全提示：凭据文件仅你的 OS 用户可读，但 agent 的工具进程以同一用户运行，
+> 因此该存储**无法对 agent 隔离密钥**。
+
+其他 provider（`llm-pi-ai`）的路由段也落在**本 profile** 的 settings 文档里，
+写入方式见上文 [`### models`](#models模型面) 与 api.md §15（管理面接口）；
+凭据仍走 `<DSH_HOME>/.credentials.yaml`（runtime 级，两个 profile 共用）。
+
+### 4.3 对外服务与 nginx
+
+默认 `host: "127.0.0.1"` 只服务本机。对外两种方式：把 `host` 改成本机网卡的具体 IP 字面量
+（如 `192.168.1.10`，**DSH 0.2.1 起通配地址 `0.0.0.0` 会在加载期被拒**）+ 防火墙，
+或**前置 nginx（推荐）**。
+
+**前置 nginx 时必须注意 SSE** —— 插件 stream 的语义是**客户端断连即取消**，
+漏配会导致“**业务方早已放弃、agent 仍在烧 token，且不报错**”：
+
+```nginx
+location /bizbridge/ {
+    proxy_pass http://127.0.0.1:42731;
+    proxy_http_version 1.1;
+    proxy_buffering off;          # 否则流被缓冲成一坨
+    proxy_read_timeout 3600s;     # 长任务可达分钟级（插件侧 keepalive 为 15s）
+    proxy_set_header Connection '';
+    # 关键：下游断连须传播到上游，否则取消语义失效
+}
+```
+
+### 4.4 回调不通常见排查
+
+`callback` 模式下插件会**主动 POST 到业务方的 `callback_url`**（出站方向）。
+
+失败会记为 `callback_failed`，按 `maxRetry` / `retryInterval` 重试，详情见 `tasks/{id}/logs`。
+排查顺序：先看这些状态，再查网络与防火墙。
++h.toString('hex'))" '你的密码'
+```
+
+把输出整行填进 `adminPasswordHash` 后重启桥接。**密码只以哈希落盘**，登录成功后发 `HttpOnly`
+会话 Cookie；管理面所有写操作都是 `POST`。生产部署请在前面加 TLS 反代，不要把管理台直接暴露到公网。
+
+> 管理台入口：`http://<host>:42731/bizbridge/admin`（端口以 webServer 配置为准）。
+> 管理台前端资产按请求实时读盘，重新构建产物后**刷新页面即可，无需重启桥接**。
+
 ### logging（运行日志）
 
 > 运行日志记录插件的 HTTP 请求、任务生命周期（创建/完成/失败/取消）、调度器事件等，

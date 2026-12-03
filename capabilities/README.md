@@ -60,6 +60,11 @@ node scripts/publish-capability.mjs --slug form-mate
 缺省版本取 `capability.json` 的 `versions` 字段——它记录「当前已发布」的那一组版本；
 发布新版本时用 `--version` 显式指定，发布成功后再把 `versions` 更新为这一组。
 
+> 提示词模板分**草稿 / 已发布 / 生效**三态：脚本对草稿执行保存/更新后发布并设为生效；
+> **已发布**模板内容冻结、不能再改（重复发布会提示已是发布态并跳过），要改提示词需给新的
+> `--prompt-version`（或 `--version`）发一个新模板版本。SDK 制品同样按版本落盘，
+> 指纹由已发布制品决定，旧指纹访问会收到 `x-sdk-stale: 1` 触发页面重拉。
+
 页面仍按制品指纹锁定版本：
 
 ```html

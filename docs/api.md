@@ -940,7 +940,7 @@ stream:    received → processing → completed
 
 ---
 
-## 能力平台管理面（提示词模板三态）
+## 能力平台（能力 API 与管理面）
 
 能力平台的业务接口（`/bizbridge/cap/{client}/{slug}/chat|upload`）与 SDK 接入见
 [`capabilities/README.md`](../capabilities/README.md)。管理面
@@ -954,4 +954,38 @@ stream:    received → processing → completed
 
 运行时按「生效指针 → 当前能力版本引用的模板 → 最新已发布模板」解析，草稿不参与运行时；
 多个模板版本可同时处于已发布状态，用于发布前对照与历史回切。
+
+### 能力 API（浏览器 SDK 侧）
+
+浏览器端 SDK 与业务后端走同一套前缀，路径不带版本——版本由「已发布制品」指针决定：
+
+| 方法与路径 | 作用 |
+|------------|------|
+| `GET /bizbridge/cap/<slug>/sdk.js?fp=sha256:<指纹>` | 下发当前已发布制品；`fp` 与已发布制品 sha256 **不符**时 403 `E_SDK_FINGERPRINT_MISMATCH`；制品已被新版本替换时返回 200 + `x-sdk-stale: 1`，SDK 据此重拉 |
+| `POST /bizbridge/cap/<slug>/chat` | BFF：client → 客户端分配（grant）→ 指纹 → 业务方 authorize 回调 → agent → SSE 回传 |
+| `POST /bizbridge/cap/<slug>/upload?name=<文件名>` | SDK 直传附件；暂存于桥接进程内，`chat` 用返回的 id 引用（业务后端不参与文件中转） |
+
+> 旧形态 `/bizbridge/cap/<client>/<slug>/…` 仍兼容，路径里的 client 段作为请求的缺省 clientId。
+> 能力包结构、SDK 三层结构与发布流程见 [`capabilities/README.md`](../capabilities/README.md)。
+
+### 管理面端点
+
+管理面统一为 `POST /bizbridge/api/v1/admin/*`，请求体用 `action` 区分动作（缺省 `list`）。
+两种认证等价：`POST /bizbridge/api/v1/admin/session` 用密码换 `HttpOnly` 会话 Cookie
+（有效期见 `biz.sessionTtlMs`，默认 8h），或持 `admin` scope 的 RSA client 直接签名调用。
+
+| 端点 | 动作 |
+|------|------|
+| `/admin/capabilities` | `list` / `get` / `create` / `update` / `publish` / `activate` / `versions` / `disable` / `delete` |
+| `/admin/capabilities/prompt` | `list` / `save`（新建草稿）/ `update`（仅草稿）/ `publish` / `activate`（仅已发布）/ `resolve`（按运行时顺序解析生效模板） |
+| `/admin/capabilities/artifact/publish` | 制品直传：`publish`（上传并登记）/ `activate` / `rollback` |
+| `/admin/capabilities/artifact/list` | 列出某能力的制品版本；下载走 `/admin/capabilities/artifact/download` |
+| `/admin/capabilities/grants` | 客户端分配：`list` / `grant` / `revoke` |
+| `/admin/clients` | client 管理：`list` / `setStatus`（启用/停用）/ `create` / `update` |
+| `/admin/audit` | 管理操作审计分页（`page`） |
+| `/admin/quota` | token 用量：`snapshot` / `summary` / `requests` |
+| `/admin/stats`、`/admin/tasks`、`/admin/session-msgs`、`/admin/docs` | 运维查询（统计 / 任务 / 会话消息 / 文档） |
+
+> 管理台页面入口 `/bizbridge/admin`，前端资产按请求实时读盘——重新构建产物后刷新页面即可，无需重启桥接。
+> 认证与威胁模型见 [`security.md`](security.md) §三，配置项见 [`config.md`](config.md) 的 `### biz`。
 

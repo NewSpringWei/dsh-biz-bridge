@@ -1,4 +1,3 @@
-import { formatLocalTime } from '../format'
 import { useRef, useState } from 'react'
 import { Button, Drawer, Form, Input, Modal, Popconfirm, Select, Space, Tag, Typography, message } from 'antd'
 import { PlusOutlined, ReloadOutlined } from '@ant-design/icons'
@@ -96,18 +95,6 @@ export default function Capabilities() {
       dataIndex: 'enabled',
       width: 80,
       render: (enabled) => (enabled ? <Tag color="green">启用</Tag> : <Tag>停用</Tag>),
-    },
-    {
-      title: '当前版本',
-      dataIndex: 'current_version',
-      width: 100,
-      render: (v) => (v ? <span className="biz-mono">{v}</span> : <Text type="secondary">未发布</Text>),
-    },
-    {
-      title: '版本更新时间',
-      dataIndex: 'version_updated_at',
-      width: 170,
-      render: (v) => <span className="biz-mono">{formatLocalTime(v)}</span>,
     },
     {
       title: '操作',

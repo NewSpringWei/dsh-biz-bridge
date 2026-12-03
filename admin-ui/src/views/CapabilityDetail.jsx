@@ -13,6 +13,9 @@ const { Text } = Typography
 const VERSION_RE = /^(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})$/
 const VERSION_RULE = { pattern: VERSION_RE, message: '版本号必须是三段式（0–999），如 1.0.0' }
 
+/** 提示词模板编辑弹窗里所有文本域统一行数。 */
+const PROMPT_TEXTAREA_ROWS = 8
+
 const PROMPT_PREVIEW_FIELDS = [
   { key: 'description', label: '能力说明' },
   { key: 'when_to_use', label: '适用场景' },
@@ -23,12 +26,12 @@ const PROMPT_PREVIEW_FIELDS = [
 ]
 
 const PROMPT_FORM_FIELDS = [
-  { name: 'description', label: '能力说明', rows: 2 },
-  { name: 'whenToUse', label: '适用场景', rows: 2 },
-  { name: 'outputContract', label: '输出契约', rows: 2 },
-  { name: 'examples', label: '示例', rows: 3 },
-  { name: 'systemPolicy', label: '硬约束', rows: 3 },
-  { name: 'userTemplate', label: '用户模板（支持 {{变量}} 占位符）', rows: 6 },
+  { name: 'description', label: '能力说明' },
+  { name: 'whenToUse', label: '适用场景' },
+  { name: 'outputContract', label: '输出契约' },
+  { name: 'examples', label: '示例' },
+  { name: 'systemPolicy', label: '硬约束' },
+  { name: 'userTemplate', label: '用户模板（支持 {{变量}} 占位符）' },
 ]
 
 function formatBytes(bytes) {
@@ -80,33 +83,27 @@ export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
   const [clients, setClients] = useState([])
   const [file, setFile] = useState(null)
   const [busy, setBusy] = useState(false)
-  const [tab, setTab] = useState('versions')
-  const [publishOpen, setPublishOpen] = useState(false)
-  const [viewVersion, setViewVersion] = useState(null)
+  const [tab, setTab] = useState('prompts')
   const [promptOpen, setPromptOpen] = useState(false)
-  const [promptTargetVersion, setPromptTargetVersion] = useState(null)
+  /** create：新建草稿；edit：编辑草稿；view：只读查看已发布模板。 */
+  const [promptMode, setPromptMode] = useState('create')
+  const [promptTarget, setPromptTarget] = useState(null)
   const [newVersionOpen, setNewVersionOpen] = useState(false)
   const [pendingPromptValues, setPendingPromptValues] = useState(null)
 
   const [artifactForm] = Form.useForm()
   const [grantForm] = Form.useForm()
-  const [publishForm] = Form.useForm()
   const [promptForm] = Form.useForm()
   const [newVersionForm] = Form.useForm()
-  const publishPromptVersion = Form.useWatch('promptVersion', publishForm)
 
   const row = detail?.capability ?? capability
-  const versions = Array.isArray(detail?.versions) ? detail.versions : []
   const artifacts = Array.isArray(detail?.artifacts) ? detail.artifacts : []
   const prompts = Array.isArray(detail?.prompts) ? detail.prompts : []
   const grants = Array.isArray(detail?.grants) ? detail.grants : []
   const activePrompt = detail?.activePrompt ?? prompts.find((item) => item.version === row?.active_prompt_version) ?? null
   const activeArtifact = detail?.activeArtifact ?? artifacts.find((item) => item.version === row?.active_artifact_version) ?? null
-  const editingPrompt = promptTargetVersion === null
-    ? null
-    : (prompts.find((item) => item.version === promptTargetVersion) ?? null)
-  const publishPrompt = prompts.find((item) => item.version === publishPromptVersion) ?? activePrompt ?? prompts[0] ?? null
-  const viewPrompt = viewVersion === null ? null : prompts.find((item) => item.version === viewVersion.prompt_version) ?? null
+  const readonlyPrompt = promptMode === 'view'
+  const editingDraft = promptMode === 'edit' ? promptTarget : null
 
   useEffect(() => {
     let cancelled = false
@@ -143,6 +140,20 @@ export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
 
   const showError = (cause) => {
     messageApi.error(cause instanceof Error ? cause.message : String(cause))
+  }
+
+  /** 提示词三态：生效中（active_prompt_version 指针）→ 已发布 → 草稿。 */
+  const promptStatus = (item) => {
+    if (!item) return 'draft'
+    if (item.version === activePrompt?.version) return 'active'
+    return item.published ? 'published' : 'draft'
+  }
+
+  const promptStatusTag = (item) => {
+    const status = promptStatus(item)
+    if (status === 'active') return <Tag color="green">生效中</Tag>
+    if (status === 'published') return <Tag color="blue">已发布</Tag>
+    return <Tag>草稿</Tag>
   }
 
   const doUpload = async () => {
@@ -194,59 +205,14 @@ export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
     void downloadArtifact(record.id, row.slug + '-' + record.version + '.js').catch(showError)
   }
 
-  const activateVersion = async (record) => {
-    setBusy(true)
-    try {
-      await api('/capabilities', { action: 'activate', id: row.id, version: record.version })
-      messageApi.success('能力版本 ' + record.version + ' 已设为生效')
-      await reload()
-      onChanged?.()
-    } catch (cause) {
-      showError(cause)
-    } finally {
-      setBusy(false)
-    }
+  const openCreatePrompt = () => {
+    promptForm.resetFields()
+    setPromptTarget(null)
+    setPromptMode('create')
+    setPromptOpen(true)
   }
 
-  const openPublish = () => {
-    publishForm.resetFields()
-    publishForm.setFieldsValue({
-      promptVersion: activePrompt?.version,
-      artifactVersion: activeArtifact?.version,
-    })
-    setPublishOpen(true)
-  }
-
-  const doPublish = async () => {
-    const values = await publishForm.validateFields().catch(() => null)
-    if (values === null) return
-    setBusy(true)
-    try {
-      await api('/capabilities', {
-        action: 'publish',
-        id: row.id,
-        version: values.version.trim(),
-        promptVersion: values.promptVersion || undefined,
-        artifactVersion: values.artifactVersion || undefined,
-        note: values.note ?? '',
-      })
-      messageApi.success('已发布能力版本 ' + values.version.trim())
-      setPublishOpen(false)
-      await reload()
-      onChanged?.()
-    } catch (cause) {
-      showError(cause)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const openPromptEditor = (version) => {
-    const target = version ? prompts.find((item) => item.version === version) : null
-    if (!target) {
-      messageApi.warning('该版本没有关联的提示词模板')
-      return
-    }
+  const fillPromptForm = (target) => {
     promptForm.setFieldsValue({
       description: target.description ?? '',
       whenToUse: target.when_to_use ?? '',
@@ -255,8 +221,26 @@ export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
       systemPolicy: target.system_policy ?? '',
       userTemplate: target.user_template ?? '',
     })
-    setPromptTargetVersion(target.version)
+  }
+
+  const openEditPrompt = (target) => {
+    fillPromptForm(target)
+    setPromptTarget(target)
+    setPromptMode('edit')
     setPromptOpen(true)
+  }
+
+  const openViewPrompt = (target) => {
+    fillPromptForm(target)
+    setPromptTarget(target)
+    setPromptMode('view')
+    setPromptOpen(true)
+  }
+
+  const closePrompt = () => {
+    setPromptOpen(false)
+    setPromptTarget(null)
+    setPromptMode('create')
   }
 
   const readPromptForm = async () => {
@@ -280,18 +264,28 @@ export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
 
   const savePrompt = async () => {
     const values = await readPromptForm()
-    if (values === null || editingPrompt === null) return
+    if (values === null) return
     setBusy(true)
     try {
-      await api('/capabilities/prompt', {
-        action: 'update',
-        capabilityId: row.id,
-        version: editingPrompt.version,
-        ...values,
-      })
-      messageApi.success('已保存模板 v' + editingPrompt.version)
-      setPromptOpen(false)
-      setPromptTargetVersion(null)
+      if (promptMode === 'create') {
+        const version = String(promptForm.getFieldValue('version') ?? '').trim()
+        await api('/capabilities/prompt', {
+          action: 'save',
+          capabilityId: row.id,
+          version,
+          ...values,
+        })
+        messageApi.success('已创建草稿 v' + version + '，发布后可设为生效')
+      } else if (editingDraft !== null) {
+        await api('/capabilities/prompt', {
+          action: 'update',
+          capabilityId: row.id,
+          version: editingDraft.version,
+          ...values,
+        })
+        messageApi.success('已保存草稿 v' + editingDraft.version)
+      }
+      closePrompt()
       await reload()
       onChanged?.()
     } catch (cause) {
@@ -320,11 +314,38 @@ export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
         version: values.version.trim(),
         ...pendingPromptValues,
       })
-      messageApi.success('已存为模板 v' + String(payload?.prompt?.version ?? values.version.trim()) + '，发布新版本时选择它即可生效')
+      messageApi.success('已存为草稿 v' + String(payload?.prompt?.version ?? values.version.trim()) + '，发布后可设为生效')
       setNewVersionOpen(false)
-      setPromptOpen(false)
-      setPromptTargetVersion(null)
+      closePrompt()
       setPendingPromptValues(null)
+      await reload()
+      onChanged?.()
+    } catch (cause) {
+      showError(cause)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const publishPrompt = async (record) => {
+    setBusy(true)
+    try {
+      await api('/capabilities/prompt', { action: 'publish', capabilityId: row.id, version: record.version })
+      messageApi.success('提示词模板 v' + record.version + ' 已发布，可在列表中选择「设为生效」')
+      await reload()
+      onChanged?.()
+    } catch (cause) {
+      showError(cause)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const activatePrompt = async (record) => {
+    setBusy(true)
+    try {
+      await api('/capabilities/prompt', { action: 'activate', capabilityId: row.id, version: record.version })
+      messageApi.success('提示词模板 v' + record.version + ' 已设为生效')
       await reload()
       onChanged?.()
     } catch (cause) {
@@ -386,41 +407,25 @@ export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
 
   if (row === null || row === undefined) return null
 
-  const versionColumns = [
+  const promptColumns = [
     {
       title: '版本号',
       dataIndex: 'version',
-      width: 130,
-      render: (value) => (
+      width: 180,
+      render: (value, record) => (
         <Space size={6}>
           <span className="biz-mono">{value}</span>
-          {value === row.current_version && <Tag color="blue">当前</Tag>}
+          {promptStatusTag(record)}
         </Space>
       ),
     },
     {
-      title: '提示词模板',
-      dataIndex: 'prompt_version',
-      width: 150,
-      render: (value) => {
-        const prompt = prompts.find((item) => item.version === value)
-        return (
-          <Space size={4}>
-            <MonoText value={value} />
-            {prompt !== undefined && !prompt.published && <Tag>草稿</Tag>}
-          </Space>
-        )
-      },
+      title: '能力说明',
+      dataIndex: 'description',
+      ellipsis: true,
+      render: (value) => (value ? <span title={value}>{value}</span> : <Text type="secondary">—</Text>),
     },
-    { title: 'SDK 制品', dataIndex: 'artifact_version', width: 110, render: (value) => <MonoText value={value} /> },
-    { title: '说明', dataIndex: 'note', render: (value) => value || <Text type="secondary">—</Text> },
-    { title: '操作者', dataIndex: 'created_by', width: 100, render: (value) => value || <Text type="secondary">—</Text> },
-    {
-      title: '创建时间',
-      dataIndex: 'created_at',
-      width: 170,
-      render: (value) => <span className="biz-mono">{formatLocalTime(value)}</span>,
-    },
+    { title: '操作者', dataIndex: 'created_by', width: 110, render: (value) => value || <Text type="secondary">—</Text> },
     {
       title: '更新时间',
       dataIndex: 'updated_at',
@@ -430,30 +435,23 @@ export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
     {
       title: '操作',
       key: 'actions',
-      width: 210,
+      width: 200,
       render: (_, record) => {
-        const hasPrompt = Boolean(record.prompt_version) && prompts.some((item) => item.version === record.prompt_version)
+        const status = promptStatus(record)
+        if (status === 'draft') {
+          return (
+            <Space size={2}>
+              <Button type="link" size="small" onClick={() => openEditPrompt(record)}>编辑</Button>
+              <Button type="link" size="small" onClick={() => void publishPrompt(record)}>发布</Button>
+            </Space>
+          )
+        }
         return (
-          <Space size={0}>
-            <Button
-              type="link"
-              size="small"
-              disabled={record.version === row.current_version}
-              title="把该版本设为当前生效版本（同时生效它引用的模板与制品）"
-              onClick={() => void activateVersion(record)}
-            >
-              设为生效
-            </Button>
-            <Button
-              type="link"
-              size="small"
-              disabled={!hasPrompt}
-              title={hasPrompt ? '查看该版本引用的提示词模板（已发布内容只读，修改请另存新版本）' : '该版本没有关联的提示词模板'}
-              onClick={() => openPromptEditor(record.prompt_version)}
-            >
-              编辑
-            </Button>
-            <Button type="link" size="small" onClick={() => setViewVersion(record)}>查看</Button>
+          <Space size={2}>
+            <Button type="link" size="small" onClick={() => openViewPrompt(record)}>查看</Button>
+            {status === 'published' && (
+              <Button type="link" size="small" onClick={() => void activatePrompt(record)}>设为生效</Button>
+            )}
           </Space>
         )
       },
@@ -546,23 +544,19 @@ export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
     },
   ]
 
-  const versionsPane = (
+  const promptsPane = (
     <Section
-      title="版本信息"
-      hint="每行是一个能力版本：设为生效会同时切换它引用的提示词模板与 SDK 制品。提示词模板发布后内容冻结，修改请保存为新版本，再随能力版本发布生效。"
+      title="提示词模板"
+      hint="提示词模板独立按版本管理，共三态：草稿可编辑；发布后内容冻结；设为生效后运行时使用该版本。已发布版本不可修改，需要调整请另存新版本后重新发布。"
       extra={(
-        <Space>
-          <Button onClick={() => openPromptEditor(activePrompt?.version)} disabled={!activePrompt}>查看/另存生效模板</Button>
-          <Button type="primary" onClick={openPublish} disabled={prompts.length === 0}>发布新版本</Button>
-        </Space>
+        <Button type="primary" onClick={openCreatePrompt}>新建模板</Button>
       )}
     >
       <LocalTable
         rowKey="id"
-        dataSource={versions}
-        columns={versionColumns}
-        scroll={{ x: 1080 }}
-        locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有发布过能力版本" /> }}
+        dataSource={prompts}
+        columns={promptColumns}
+        locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有提示词模板，点击「新建模板」创建" /> }}
       />
     </Section>
   )
@@ -637,6 +631,27 @@ export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
     </div>
   )
 
+  const promptModalTitle = promptMode === 'create'
+    ? '新建提示词模板'
+    : (promptTarget === null
+      ? '提示词模板'
+      : '提示词模板 v' + promptTarget.version + (
+        promptMode === 'view'
+          ? (promptStatus(promptTarget) === 'active' ? '（生效中，只读）' : '（已发布，只读）')
+          : '（草稿）'
+      ))
+
+  const promptAlert = promptMode === 'create'
+    ? { type: 'info', title: '保存后为草稿，不会自动生效；发布并设为生效后才参与运行时。' }
+    : (promptMode === 'view'
+      ? {
+          type: 'warning',
+          title: promptStatus(promptTarget) === 'active'
+            ? '该模板已发布并正在生效，内容已冻结；需要调整请点「另存为新版本」，再发布并设为生效。'
+            : '该模板已发布，内容已冻结；需要调整请点「另存为新版本」，再发布并设为生效。',
+        }
+      : { type: 'info', title: '草稿模板可继续编辑；保存只更新草稿，不会自动生效。' })
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
       {holder}
@@ -675,19 +690,14 @@ export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
               children: row.enabled ? <Tag color="green">启用</Tag> : <Tag>停用</Tag>,
             },
             {
-              key: 'current',
-              label: '当前版本',
-              children: row.current_version ? <span className="biz-mono">{row.current_version}</span> : <Text type="secondary">未发布</Text>,
+              key: 'activePrompt',
+              label: '生效提示词模板',
+              children: activePrompt ? <span className="biz-mono">{activePrompt.version}</span> : <Text type="secondary">未选择</Text>,
             },
             {
               key: 'activeArtifact',
               label: '生效 SDK 制品',
               children: activeArtifact ? <span className="biz-mono">{activeArtifact.version}</span> : <Text type="secondary">未选择</Text>,
-            },
-            {
-              key: 'activePrompt',
-              label: '生效提示词模板',
-              children: activePrompt ? <span className="biz-mono">{activePrompt.version}</span> : <Text type="secondary">未选择</Text>,
             },
             { key: 'description', label: '说明', span: 2, children: row.description || <Text type="secondary">—</Text> },
           ]}
@@ -698,156 +708,57 @@ export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
         activeKey={tab}
         onChange={setTab}
         items={[
-          { key: 'versions', label: '版本信息', children: versionsPane },
+          { key: 'prompts', label: '提示词模板', children: promptsPane },
           { key: 'artifacts', label: 'SDK 制品', children: artifactsPane },
           { key: 'grants', label: '分配客户端', children: grantsPane },
         ]}
       />
 
       <Modal
-        title="发布新版本"
-        open={publishOpen}
-        onCancel={() => setPublishOpen(false)}
-        width={720}
-        destroyOnHidden
-        footer={[
-          <Button key="cancel" onClick={() => setPublishOpen(false)}>取消</Button>,
-          <Button key="save" type="primary" loading={busy} onClick={() => void doPublish()}>保存</Button>,
-        ]}
-      >
-        <Form form={publishForm} layout="vertical" requiredMark={false} style={{ marginTop: 8 }}>
-          <Form.Item
-            name="version"
-            label="能力版本号"
-            rules={[VERSION_RULE, { required: true, message: '请填写版本号' }]}
-            style={{ marginBottom: 12 }}
-          >
-            <Input placeholder="如 2.2.0" />
-          </Form.Item>
-          <Form.Item
-            name="promptVersion"
-            label="随版本生效的提示词模板"
-            extra="发布后该模板会被设为生效版本"
-            style={{ marginBottom: 12 }}
-          >
-            <Select
-              allowClear
-              placeholder="选择提示词模板版本"
-              options={prompts.map((item) => ({
-                value: item.version,
-                label: 'v' + item.version + (item.version === activePrompt?.version ? '（当前生效）' : ''),
-              }))}
-            />
-          </Form.Item>
-          <Form.Item
-            name="artifactVersion"
-            label="SDK 制品版本（可选）"
-            extra="留空表示沿用当前生效制品"
-            style={{ marginBottom: 12 }}
-          >
-            <Select
-              allowClear
-              placeholder="选择 SDK 制品版本"
-              options={artifacts.map((item) => ({
-                value: item.version,
-                label: 'v' + item.version + (item.version === activeArtifact?.version ? '（当前生效）' : ''),
-              }))}
-            />
-          </Form.Item>
-          <Form.Item name="note" label="说明（可选）" style={{ marginBottom: 12 }}>
-            <Input.TextArea rows={2} placeholder="这个版本改了什么" />
-          </Form.Item>
-        </Form>
-        <div>
-          <Text strong>所选提示词模板内容</Text>
-          <div style={{ marginTop: 8 }}><PromptContent prompt={publishPrompt} /></div>
-        </div>
-      </Modal>
-
-      <Modal
-        title={viewVersion === null ? '版本详情' : '能力版本 ' + viewVersion.version}
-        open={viewVersion !== null}
-        onCancel={() => setViewVersion(null)}
-        width={720}
-        destroyOnHidden
-        footer={[<Button key="close" onClick={() => setViewVersion(null)}>关闭</Button>]}
-      >
-        {viewVersion !== null && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-            <Descriptions
-              column={2}
-              size="small"
-              bordered
-              items={[
-                { key: 'version', label: '能力版本', children: <span className="biz-mono">{viewVersion.version}</span> },
-                { key: 'created', label: '发布时间', children: <span className="biz-mono">{formatLocalTime(viewVersion.created_at)}</span> },
-                { key: 'artifact', label: 'SDK 制品', children: <MonoText value={viewVersion.artifact_version} /> },
-                { key: 'prompt', label: '提示词模板', children: <MonoText value={viewVersion.prompt_version} /> },
-                { key: 'by', label: '操作者', children: viewVersion.created_by || <Text type="secondary">—</Text> },
-                { key: 'note', label: '说明', children: viewVersion.note || <Text type="secondary">—</Text> },
-              ]}
-            />
-            <div>
-              <Text strong>该版本使用的提示词模板</Text>
-              {viewPrompt ? (
-                <Descriptions
-                  style={{ marginTop: 8 }}
-                  column={2}
-                  size="small"
-                  bordered
-                  items={[
-                    { key: 'pv', label: '模板版本', children: <span className="biz-mono">{viewPrompt.version}</span> },
-                    {
-                      key: 'ps',
-                      label: '状态',
-                      children: viewPrompt.published
-                        ? (viewPrompt.version === activePrompt?.version
-                          ? <Tag color="green">生效中</Tag>
-                          : <Tag color="blue">已发布</Tag>)
-                        : <Tag>草稿</Tag>,
-                    },
-                    { key: 'pc', label: '创建时间', children: <span className="biz-mono">{formatLocalTime(viewPrompt.created_at)}</span> },
-                    { key: 'pu', label: '更新时间', children: <span className="biz-mono">{formatLocalTime(viewPrompt.updated_at)}</span> },
-                  ]}
-                />
-              ) : null}
-              <div style={{ marginTop: 8 }}><PromptContent prompt={viewPrompt} /></div>
-            </div>
-          </div>
-        )}
-      </Modal>
-
-      <Modal
-        title={editingPrompt === null
-          ? '提示词模板'
-          : '提示词模板 v' + editingPrompt.version + (editingPrompt.published
-            ? (editingPrompt.version === activePrompt?.version ? '（生效中，只读）' : '（已发布，只读）')
-            : '（草稿）')}
+        title={promptModalTitle}
         open={promptOpen}
-        onCancel={() => { setPromptOpen(false); setPromptTargetVersion(null) }}
-        width={960}
+        onCancel={closePrompt}
+        width={1200}
         destroyOnHidden
+        style={{ top: 24 }}
+        styles={{ body: { maxHeight: 'calc(100vh - 200px)', overflowY: 'auto' } }}
         footer={[
-          <Button key="cancel" onClick={() => { setPromptOpen(false); setPromptTargetVersion(null) }}>取消</Button>,
-          <Button key="save" loading={busy} disabled={editingPrompt?.published === true} onClick={() => void savePrompt()}>保存</Button>,
-          <Button key="saveAsNew" type="primary" loading={busy} onClick={() => void openSaveAsNew()}>保存为新版本</Button>,
+          <Button key="cancel" onClick={closePrompt}>取消</Button>,
+          promptMode === 'create'
+            ? null
+            : <Button key="saveAsNew" loading={busy} onClick={() => void openSaveAsNew()}>另存为新版本</Button>,
+          <Button
+            key="save"
+            type="primary"
+            loading={busy}
+            disabled={readonlyPrompt}
+            onClick={() => void savePrompt()}
+          >
+            {promptMode === 'create' ? '保存草稿' : '保存'}
+          </Button>,
         ]}
       >
-        {editingPrompt !== null && (
-          <Alert
-            type={editingPrompt.published ? 'warning' : 'info'}
-            showIcon
-            style={{ marginBottom: 12 }}
-            title={editingPrompt.published
-              ? '该模板已发布，内容已冻结；要修改请点「保存为新版本」，再随能力版本发布生效。'
-              : '草稿模板可继续编辑；保存不会自动生效。'}
-          />
-        )}
+        <Alert
+          type={promptAlert.type}
+          showIcon
+          style={{ marginBottom: 16 }}
+          title={promptAlert.title}
+        />
         <Form form={promptForm} layout="vertical" requiredMark={false} style={{ marginTop: 8 }}>
+          {promptMode === 'create' && (
+            <Form.Item
+              name="version"
+              label="版本号"
+              rules={[VERSION_RULE, { required: true, message: '请填写版本号' }]}
+              style={{ marginBottom: 16, maxWidth: 240 }}
+            >
+              <Input placeholder="如 1.0.0" />
+            </Form.Item>
+          )}
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
             {PROMPT_FORM_FIELDS.map((field) => (
               <Form.Item key={field.name} name={field.name} label={field.label} style={{ marginBottom: 0 }}>
-                <Input.TextArea rows={field.rows} />
+                <Input.TextArea rows={PROMPT_TEXTAREA_ROWS} disabled={readonlyPrompt} />
               </Form.Item>
             ))}
           </div>
@@ -869,7 +780,7 @@ export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
             name="version"
             label="新版本号"
             rules={[VERSION_RULE, { required: true, message: '请填写版本号' }]}
-            extra="保存后不会自动生效，发布新版本时选择它即可生效"
+            extra="保存后为新草稿，不会自动生效；需要在「提示词模板」列表里发布并设为生效。"
           >
             <Input placeholder="如 1.1.0" />
           </Form.Item>

@@ -640,8 +640,8 @@ set "NODE=%ROOT%program\node\node.exe"
 set "CLI=%ROOT%program\dsh\node_modules\@deepseek-ai\dsh\lib\bin.js"
 set "PROFILE=web"
 set "PROFDIR=%ROOT%dsh-home\profiles\%PROFILE%"
-rem 避开 DSH 默认的 3080：桥在 42731，web 面固定 42730。
-rem --port 放在 %* 之前，所以传参仍可覆盖（Commander 后者优先）。
+rem avoid DSH's default port 3080: bridge listens on 42731, web is pinned to 42730.
+rem --port comes before %* so explicit arguments still override it (Commander: last wins).
 set "PORT=42730"
 
 rem ---- with arguments: pass straight through to dsh --------------------

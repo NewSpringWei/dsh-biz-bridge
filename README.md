@@ -136,6 +136,10 @@ dsh --profile bizbridge
 | 配置样例（直接复制到 profile 使用） | [`docs/cordis.patch.yml`](docs/cordis.patch.yml) |
 | 版本历史与发布说明 | [`release/CHANGELOG.md`](release/CHANGELOG.md) |
 
+## 社区市场上架
+
+暂不上架 DSH 插件社区市场：待 0.2.X 系列接口与能力平台稳定后再评估。当前分发方式为 GitHub 仓库源码、`npm pack` 生成的 tgz 与自带运行时的便携包（见 [`tools/bundle/README.md`](tools/bundle/README.md)）；上架计划变更时会在此同步。
+
 ## License
 
 MIT

@@ -2,6 +2,19 @@
   "name": "dsh-biz-bridge",
   "version": "0.2.0",
   "description": "DeepSeek Harness 业务桥接插件 — 让业务系统通过标准 HTTP 协议获得 DSH agent 能力（流式/回调两种响应模式，附件双向转接，SQLite 任务队列）",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/NewSpringWei/dsh-biz-bridge.git"
+  },
+  "homepage": "https://github.com/NewSpringWei/dsh-biz-bridge#readme",
+  "bugs": {
+    "url": "https://github.com/NewSpringWei/dsh-biz-bridge/issues"
+  },
+  "author": "newspringwei <wxc_2004_1988@126.com>",
+  "icon": "./docs/assets/icon.png",
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "main": "lib/panel.mjs",
   "exports": {
@@ -19,6 +32,7 @@
     "locale/*.json",
     "cordis.patch.yml",
     "public/static/**",
+    "docs/",
     "README.md"
   ],
   "scripts": {
@@ -29,6 +43,8 @@
   },
   "keywords": [
     "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
     "cordis-plugin",
     "bridge",
     "http",

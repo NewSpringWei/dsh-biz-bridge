@@ -48,6 +48,39 @@ requireFile('client.js', '浏览器半边（手写文件）缺失')
 requireFile(join('locale', 'zh.json'), '中文文案缺失')
 requireFile(join('locale', 'en.json'), '英文文案缺失')
 
+// A2：locale 的 meta.detail 与 package.json 的 icon 必须指向包内真实文件。
+// 详情页选择顺序是 meta.detail → README；写错时插件页会显示 invalid 而不是回落 README，
+// 所以在打包阶段就拦下来，而不是等安装后才暴露。
+function validateDetail(localeFile) {
+  const locale = JSON.parse(readFileSync(join(codeRoot, localeFile), 'utf8'))
+  const detail = locale?.meta?.detail
+  if (detail === undefined) return
+  const segments = typeof detail === 'string' ? detail.split('/') : []
+  const malformed =
+    typeof detail !== 'string' ||
+    detail.includes('\\') ||
+    detail.startsWith('/') ||
+    segments.some((segment) => segment === '' || segment === '.' || segment === '..') ||
+    !/\.(md|markdown)$/i.test(detail)
+  if (malformed) {
+    console.error(`${localeFile} 的 meta.detail 不合法（需包根相对、/ 分隔、.md 结尾）：${String(detail)}`)
+    process.exit(1)
+  }
+  if (!existsSync(join(codeRoot, detail))) {
+    console.error(`${localeFile} 的 meta.detail 指向不存在的文件：${detail}`)
+    process.exit(1)
+  }
+}
+validateDetail(join('locale', 'zh.json'))
+validateDetail(join('locale', 'en.json'))
+if (manifest.icon !== undefined) {
+  const iconRel = String(manifest.icon).replace(/^\.\//, '')
+  if (!existsSync(join(codeRoot, iconRel))) {
+    console.error(`package.json 的 icon 指向不存在的文件：${manifest.icon}`)
+    process.exit(1)
+  }
+}
+
 rmSync(staging, { recursive: true, force: true })
 mkdirSync(pkgDir, { recursive: true })
 
@@ -62,6 +95,8 @@ mkdirSync(join(pkgDir, 'public', 'static'), { recursive: true })
 cpSync(join(codeRoot, 'public', 'static'), join(pkgDir, 'public', 'static'), { recursive: true })
 cpSync(join(codeRoot, 'cordis.patch.yml'), join(pkgDir, 'cordis.patch.yml'))
 cpSync(join(codeRoot, 'README.md'), join(pkgDir, 'README.md'))
+// 插件详情长文档与图标（meta.detail / icon 指向 docs/ 下文件）。
+cpSync(join(codeRoot, 'docs'), join(pkgDir, 'docs'), { recursive: true })
 
 writeFileSync(join(pkgDir, 'package.json'), JSON.stringify({
   name: manifest.name,
@@ -77,8 +112,16 @@ writeFileSync(join(pkgDir, 'package.json'), JSON.stringify({
     './cordis.patch.yml': './cordis.patch.yml',
     './package.json': './package.json',
   },
-  files: ['lib/', 'client.js', 'locale/*.json', 'cordis.patch.yml', 'public/static/**', 'README.md'],
+  files: ['lib/', 'client.js', 'locale/*.json', 'cordis.patch.yml', 'public/static/**', 'docs/', 'README.md'],
   license: 'MIT',
+  // 安装信息与插件页素材随源码 manifest 透传，避免双源漂移。
+  ...(manifest.repository === undefined ? {} : { repository: manifest.repository }),
+  ...(manifest.homepage === undefined ? {} : { homepage: manifest.homepage }),
+  ...(manifest.bugs === undefined ? {} : { bugs: manifest.bugs }),
+  ...(manifest.author === undefined ? {} : { author: manifest.author }),
+  ...(manifest.icon === undefined ? {} : { icon: manifest.icon }),
+  ...(manifest.keywords === undefined ? {} : { keywords: manifest.keywords }),
+  ...(manifest.publishConfig === undefined ? {} : { publishConfig: manifest.publishConfig }),
   ...(manifest.engines === undefined ? {} : { engines: manifest.engines }),
   // patch 与浏览器半边声明都取自源码 manifest，避免双源漂移。
   ...(manifest.dsh === undefined ? {} : { dsh: manifest.dsh }),

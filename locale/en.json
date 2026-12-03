@@ -1,6 +1,7 @@
 {
   "meta": {
     "title": "Biz Bridge Service",
-    "description": "Connect a business system to DSH: capability registration, browser SDK and runtime management."
+    "description": "Connect a business system to DSH: capability registration, browser SDK and runtime management.",
+    "detail": "docs/plugin.en.md"
   }
 }

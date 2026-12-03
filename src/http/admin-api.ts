@@ -299,7 +299,7 @@ export async function handleAdminDispatch(
         },
         { actor },
       )
-      // 新能力默认带一个初始提示词模板，操作者可直接编辑后使用。
+      // 新能力默认带一个初始提示词模板草稿：编辑后发布、再激活即可使用。
       const prompt = runtime.promptTemplate.save(
         row.id,
         {
@@ -314,7 +314,6 @@ export async function handleAdminDispatch(
         },
         actor,
       )
-      runtime.promptTemplate.activate(row.id, prompt.version, actor)
       writeJson(res, 200, { capability: runtime.capabilityStore.byId(row.id), prompt })
       return
     }

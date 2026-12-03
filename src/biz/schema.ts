@@ -13,7 +13,7 @@
 import { BizError } from '../shared/errors.ts'
 
 /** 当前 biz 层 schema 版本。新增一组表/列时 +1，并补一条 `BIZ_MIGRATIONS`。 */
-export const BIZ_SCHEMA_VERSION = 6
+export const BIZ_SCHEMA_VERSION = 7
 
 /**
  * 迁移只需要的最小连接面（`BridgeDb` 内部的 `DbConnection` 结构兼容）：
@@ -218,6 +218,26 @@ ALTER TABLE biz_usage_daily ADD COLUMN input_tokens INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE biz_usage_daily ADD COLUMN output_tokens INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE biz_usage_daily ADD COLUMN cache_read_tokens INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE biz_usage_daily ADD COLUMN cache_write_tokens INTEGER NOT NULL DEFAULT 0;
+`,
+  7: `
+-- v7：提示词三态化——草稿（published=0）可编辑、已发布（published=1）冻结；
+-- 允许同一能力多个已发布版本共存，便于历史能力版本回切。
+-- 历史库中被能力版本或生效指针引用的旧模板补发布态，否则回切时无法激活。
+UPDATE biz_prompt
+   SET published = 1
+ WHERE published = 0
+   AND (
+     EXISTS (
+       SELECT 1 FROM biz_capability_version v
+        WHERE v.capability_id = biz_prompt.capability_id
+          AND v.prompt_version = biz_prompt.version
+     )
+     OR EXISTS (
+       SELECT 1 FROM biz_capability c
+        WHERE c.id = biz_prompt.capability_id
+          AND c.active_prompt_version = biz_prompt.version
+     )
+   );
 `,
 }
 

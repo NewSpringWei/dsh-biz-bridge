@@ -205,7 +205,8 @@ test('能力 CRUD：create → list → update → publish → disable，审计�
 
     const auditTail = h.runtime.auditLog.tail(20)
     const actions = auditTail.map((row) => row.action)
-    assert.deepEqual(actions.slice(0, 6).sort(), ['capability.create', 'capability.disable', 'capability.publish', 'capability.update', 'prompt.activate', 'prompt.save'])
+    // create 只落草稿（不再直接激活），发布/激活是后续独立动作。
+    assert.deepEqual(actions.slice(0, 5).sort(), ['capability.create', 'capability.disable', 'capability.publish', 'capability.update', 'prompt.save'])
   } finally {
     cleanup(h)
   }

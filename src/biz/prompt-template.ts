@@ -4,7 +4,9 @@
  * - 版本号由使用者填写三段式（0..999），系统只校验格式与唯一性，不比较大小、不自动递增。
  * - 提示词分块：description / when_to_use / examples / output_contract 是 skill 式说明，
  *   system_policy 是硬约束，user_template 用 `{{var}}` 变量渲染业务数据。
- * - 发布态由 `biz_prompt.published` 表达，同一能力至多一行 published=1。
+ * - 三态：草稿（published=0，可编辑）、已发布（published=1，内容冻结）、生效
+ *   （biz_capability.active_prompt_version 指针，只能指向已发布版本）。
+ *   允许同一能力多个已发布版本共存，便于历史能力版本回切。
  * - 渲染器自实现：只做 `{{name}}` / `{{a.b}}` 替换，缺失变量为空串；
  *   单次替换，替换结果里再次出现的占位符不会二次展开（防注入递归）。
  */
@@ -144,7 +146,7 @@ export class PromptTemplate {
     return saved
   }
 
-  /** 覆盖已有版本内容（不新增版本、不改发布态）。 */
+  /** 覆盖草稿内容（不新增版本、不改发布态）；已发布版本冻结 → 400。 */
   update(capabilityId: number, version: string, input: Omit<SavePromptInput, 'version'>, actor = 'admin'): PromptRow {
     if (this.findCapability(capabilityId) === null) {
       throw new CapabilityNotFoundError(`capability ${capabilityId} does not exist`)
@@ -152,6 +154,9 @@ export class PromptTemplate {
     const target = this.findVersion(capabilityId, version)
     if (target === null) {
       throw new InvalidRequestError(`prompt version "${version}" does not exist for capability ${capabilityId}`)
+    }
+    if (target.published) {
+      throw new InvalidRequestError(`prompt version "${version}" is published; save a new draft instead`)
     }
     this.db
       .prepare(
@@ -182,25 +187,13 @@ export class PromptTemplate {
     return saved
   }
 
-  /** 发布某版本（同一能力其它版本 published 归零）。 */
+  /** 发布某版本：草稿转为已发布（内容冻结）。多个版本可同时处于发布态。 */
   publish(capabilityId: number, version: string, actor = 'admin'): PromptRow {
     const target = this.findVersion(capabilityId, version)
     if (target === null) {
       throw new InvalidRequestError(`prompt version "${version}" does not exist for capability ${capabilityId}`)
     }
-    this.db.exec('BEGIN')
-    try {
-      this.db.prepare('UPDATE biz_prompt SET published = 0 WHERE capability_id = ?').run(capabilityId)
-      this.db.prepare('UPDATE biz_prompt SET published = 1 WHERE id = ?').run(target.id)
-      this.db.exec('COMMIT')
-    } catch (error) {
-      try {
-        this.db.exec('ROLLBACK')
-      } catch {
-        // 回滚失败不掩盖原始错误。
-      }
-      throw error
-    }
+    this.db.prepare('UPDATE biz_prompt SET published = 1 WHERE id = ?').run(target.id)
     this.log(`prompt published: capability ${capabilityId} v${version}`)
     this.audit?.write({
       actor,
@@ -214,7 +207,7 @@ export class PromptTemplate {
     return saved
   }
 
-  /** 由操作者手动选择生效版本（写 biz_capability.active_prompt_version）。 */
+  /** 由操作者手动选择生效版本（写 biz_capability.active_prompt_version）；只能激活已发布版本。 */
   activate(capabilityId: number, version: string, actor = 'admin'): PromptRow {
     if (this.findCapability(capabilityId) === null) {
       throw new CapabilityNotFoundError(`capability ${capabilityId} does not exist`)
@@ -222,6 +215,9 @@ export class PromptTemplate {
     const target = this.findVersion(capabilityId, version)
     if (target === null) {
       throw new InvalidRequestError(`prompt version "${version}" does not exist for capability ${capabilityId}`)
+    }
+    if (!target.published) {
+      throw new InvalidRequestError(`prompt version "${version}" is not published; publish it first`)
     }
     this.db
       .prepare('UPDATE biz_capability SET active_prompt_version = ?, updated_at = ? WHERE id = ?')
@@ -249,10 +245,27 @@ export class PromptTemplate {
     return row === undefined ? null : mapRow(row)
   }
 
-  /** 当前发布版本；没有返回 null。 */
+  /**
+   * 运行时取模板：生效指针 → 能力当前版本引用 → 最新已发布版本。
+   * 指针或引用指向草稿（未发布）时视为未命中并继续回落，全部未命中返回 null。
+   */
+  resolveEffective(
+    capabilityId: number,
+    activeVersion: string | null,
+    currentVersion: string | null,
+  ): PromptRow | null {
+    for (const version of [activeVersion, currentVersion]) {
+      if (version === null || version === '') continue
+      const row = this.findVersion(capabilityId, version)
+      if (row !== null && row.published) return row
+    }
+    return this.resolvePublished(capabilityId)
+  }
+
+  /** 当前发布版本（多个已发布时取最新）；没有返回 null。 */
   resolvePublished(capabilityId: number): PromptRow | null {
     const row = this.db
-      .prepare('SELECT * FROM biz_prompt WHERE capability_id = ? AND published = 1')
+      .prepare('SELECT * FROM biz_prompt WHERE capability_id = ? AND published = 1 ORDER BY id DESC LIMIT 1')
       .get(capabilityId)
     return row === undefined ? null : mapRow(row)
   }

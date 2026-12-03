@@ -1,7 +1,7 @@
 /**
  * v3 `PromptTemplate` 测试：版本号由使用者填写（三段式），skill 化字段随版本保存。
  *
- * 验收门：同能力同版本重复 → 400；只增不删；同一能力至多一个 published；
+ * 验收门：同能力同版本重复 → 400；只增不删；草稿可编辑、已发布冻结、多个已发布可共存；
  * 渲染只做 {{var}} / {{a.b}} 替换、缺失变量为空串、不做二次展开；
  * 能力/版本不存在分别 404/400。
  */
@@ -63,18 +63,42 @@ test('save：版本号非法或重复 → InvalidRequestError；能力不存在 
   }
 })
 
-test('publish：切换发布态，同一能力只留一个 published', () => {
+test('publish：草稿转发布态，多个版本可共存，resolvePublished 取最新', () => {
   const { db, prompts, capabilityId } = open()
   try {
     prompts.save(capabilityId, { ...BASE, version: '1.0.0', userTemplate: 'v1' })
     prompts.save(capabilityId, { ...BASE, version: '1.0.1', userTemplate: 'v2' })
+    assert.equal(prompts.resolvePublished(capabilityId), null)
     prompts.publish(capabilityId, '1.0.0')
     assert.equal(prompts.resolvePublished(capabilityId)?.version, '1.0.0')
     prompts.publish(capabilityId, '1.0.1')
     assert.equal(prompts.resolvePublished(capabilityId)?.version, '1.0.1')
     const published = prompts.list(capabilityId).filter(row => row.published)
-    assert.equal(published.length, 1)
+    assert.deepEqual(published.map(row => row.version).sort(), ['1.0.0', '1.0.1'])
+    // 重复发布幂等，且不影响「取最新」的兜底。
+    prompts.publish(capabilityId, '1.0.0')
+    assert.equal(prompts.resolvePublished(capabilityId)?.version, '1.0.1')
     assert.throws(() => prompts.publish(capabilityId, '9.9.9'), InvalidRequestError)
+  } finally {
+    db.close()
+  }
+})
+
+test('resolveEffective：生效指针 → 当前版本引用 → 最新已发布，草稿一律跳过', () => {
+  const { db, prompts, capabilityId } = open()
+  try {
+    prompts.save(capabilityId, { ...BASE, version: '1.0.0', userTemplate: 'v1' })
+    prompts.save(capabilityId, { ...BASE, version: '1.0.1', userTemplate: 'v2' })
+    prompts.save(capabilityId, { ...BASE, version: '1.0.2', userTemplate: 'v3' })
+    prompts.publish(capabilityId, '1.0.0')
+    // 未命中任何指针 → 最新已发布版本。
+    assert.equal(prompts.resolveEffective(capabilityId, null, null)?.version, '1.0.0')
+    // 指针/引用指向草稿时视为未命中，回落到已发布版本。
+    assert.equal(prompts.resolveEffective(capabilityId, '1.0.2', null)?.version, '1.0.0')
+    assert.equal(prompts.resolveEffective(capabilityId, null, '1.0.1')?.version, '1.0.0')
+    prompts.publish(capabilityId, '1.0.1')
+    assert.equal(prompts.resolveEffective(capabilityId, '1.0.1', '1.0.0')?.version, '1.0.1')
+    assert.equal(prompts.resolveEffective(capabilityId, '9.9.9', '1.0.0')?.version, '1.0.0')
   } finally {
     db.close()
   }
@@ -144,7 +168,7 @@ test('systemText：systemPolicy 与 skill 段落拼接', () => {
   }
 })
 
-test('update：覆盖已有版本内容并刷新 updated_at；版本不存在 → 400', () => {
+test('update：仅草稿可编辑；已发布版本冻结 → 400', () => {
   const { db, prompts, capabilityId } = open()
   try {
     const saved = prompts.save(capabilityId, { ...BASE, version: '1.0.0', userTemplate: 'old' })
@@ -153,6 +177,8 @@ test('update：覆盖已有版本内容并刷新 updated_at；版本不存在 �
     assert.equal(updated.user_template, 'new {{name}}')
     assert.equal(updated.system_policy, '硬约束')
     assert.ok(typeof updated.updated_at === 'string' && updated.updated_at !== '')
+    prompts.publish(capabilityId, '1.0.0')
+    assert.throws(() => prompts.update(capabilityId, '1.0.0', { ...BASE }), InvalidRequestError)
     assert.throws(() => prompts.update(capabilityId, '9.9.9', { ...BASE }), InvalidRequestError)
     assert.throws(() => prompts.update(999, '1.0.0', { ...BASE }), CapabilityNotFoundError)
   } finally {
@@ -160,12 +186,15 @@ test('update：覆盖已有版本内容并刷新 updated_at；版本不存在 �
   }
 })
 
-test('activate/resolveActive：操作者选择的版本单独生效', () => {
+test('activate/resolveActive：只能激活已发布版本，生效可切换', () => {
   const { db, prompts, capabilityId } = open()
   try {
     prompts.save(capabilityId, { ...BASE, version: '1.0.0', userTemplate: 'v1' })
     prompts.save(capabilityId, { ...BASE, version: '1.0.1', userTemplate: 'v2' })
     assert.equal(prompts.resolveActive(capabilityId), null)
+    assert.throws(() => prompts.activate(capabilityId, '1.0.1'), InvalidRequestError)
+    prompts.publish(capabilityId, '1.0.0')
+    prompts.publish(capabilityId, '1.0.1')
     prompts.activate(capabilityId, '1.0.1')
     assert.equal(prompts.resolveActive(capabilityId)?.version, '1.0.1')
     assert.equal(prompts.resolveActive(capabilityId)?.user_template, 'v2')

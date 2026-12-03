@@ -14,6 +14,8 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { BridgeDb } from '../src/core/db.ts'
 import { BIZ_SCHEMA_VERSION, BIZ_MIGRATIONS, runBizMigrations, type MigratableDb } from '../src/biz/schema.ts'
+import { CapabilityStore } from '../src/biz/capability-store.ts'
+import { PromptTemplate } from '../src/biz/prompt-template.ts'
 import { BizError } from '../src/shared/errors.ts'
 
 /** 全部 `biz_*` 表（v3 起新增 grant 与 capability_version，测试要跟着 schema 演进）。 */
@@ -150,4 +152,51 @@ test('迁移脚本失败：回滚并抛 E_SCHEMA_MIGRATION', () => {
   )
   assert.equal(executed[0], 'BEGIN')
   assert.equal(executed.at(-1), 'ROLLBACK')
+})
+
+test('v7：历史被能力版本引用的提示词补发布态，未引用的草稿保持未发布', () => {
+  withTempDir((path) => {
+    {
+      const db = open(path)
+      try {
+        const capability = new CapabilityStore(db).create({ slug: 'chat' })
+        const prompts = new PromptTemplate(db)
+        prompts.save(capability.id, { version: '1.0.0', systemPolicy: '引用版', userTemplate: 't' })
+        prompts.save(capability.id, { version: '1.0.1', systemPolicy: '草稿', userTemplate: 't' })
+        // 历史发布记录：能力版本 2.0.0 引用提示词 1.0.0（旧库中该模板仍 published=0）。
+        new CapabilityStore(db).publishVersion({
+          capabilityId: capability.id,
+          version: '2.0.0',
+          promptVersion: '1.0.0',
+        })
+      } finally {
+        db.close()
+      }
+    }
+    // 退回 v6 并清掉发布态，模拟旧库。
+    {
+      const conn = new DatabaseSync(path)
+      try {
+        conn.exec('UPDATE biz_prompt SET published = 0')
+        conn.exec('PRAGMA user_version = 6')
+      } finally {
+        conn.close()
+      }
+    }
+    open(path).close() // 触发 v7 迁移
+    const conn = new DatabaseSync(path)
+    try {
+      const rows = conn.prepare('SELECT version, published FROM biz_prompt ORDER BY version').all() as unknown as Array<{
+        version: unknown
+        published: unknown
+      }>
+      assert.deepEqual(
+        rows.map(row => [String(row.version), Number(row.published)]),
+        [['1.0.0', 1], ['1.0.1', 0]],
+      )
+    } finally {
+      conn.close()
+    }
+    assert.equal(readUserVersion(path), BIZ_SCHEMA_VERSION)
+  })
 })

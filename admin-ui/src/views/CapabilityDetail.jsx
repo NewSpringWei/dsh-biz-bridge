@@ -676,7 +676,7 @@ export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
           items={[
             { key: 'name', label: '名称', children: row.name || row.slug },
             { key: 'slug', label: '标识', children: <span className="biz-mono">{row.slug}</span> },
-            { key: 'route', label: '路由', children: <span className="biz-mono">{row.route}</span> },
+            { key: 'route', label: '路由', span: 2, children: <span className="biz-mono">{row.route}</span> },
             {
               key: 'auth',
               label: '认证模式',

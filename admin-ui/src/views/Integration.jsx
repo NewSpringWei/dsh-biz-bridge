@@ -106,6 +106,7 @@ export default function Integration() {
   const [capabilities, setCapabilities] = useState([])
   const [capabilitySlug, setCapabilitySlug] = useState(undefined)
   const [capabilityInfo, setCapabilityInfo] = useState(null)
+  const [capabilityPrompts, setCapabilityPrompts] = useState([])
   const [capabilityLoading, setCapabilityLoading] = useState(false)
   const [capabilityForm] = Form.useForm()
   const [attachments, setAttachments] = useState([])
@@ -164,17 +165,30 @@ export default function Integration() {
   useEffect(() => {
     if (clientId === undefined || capabilitySlug === undefined) {
       setCapabilityInfo(null)
+      setCapabilityPrompts([])
       return undefined
     }
     let alive = true
     setCapabilityLoading(true)
     api('/integration/capability/sdk', { clientId, slug: capabilitySlug })
       .then((result) => {
-        if (alive) setCapabilityInfo(result)
+        if (!alive) return
+        setCapabilityInfo(result)
+        const capabilityId = result?.capability?.id
+        if (capabilityId === undefined) return
+        // 提示词版本下拉：已发布与草稿都列出，草稿用于发布前预览。
+        api('/capabilities', { action: 'get', id: capabilityId })
+          .then((payload) => {
+            if (alive) setCapabilityPrompts(Array.isArray(payload?.prompts) ? payload.prompts : [])
+          })
+          .catch(() => {
+            if (alive) setCapabilityPrompts([])
+          })
       })
       .catch((error) => {
         if (!alive) return
         setCapabilityInfo(null)
+        setCapabilityPrompts([])
         message.error(error.message)
       })
       .finally(() => {
@@ -292,6 +306,7 @@ export default function Integration() {
       slug: capabilityInfo.capability.slug,
       session_id: values.sessionId,
       biz_id: values.bizId,
+      promptVersion: values.promptVersion || undefined,
       prompt: values.prompt,
       attachments: attachments.map((item) => ({
         id: item.id,
@@ -602,6 +617,22 @@ export default function Integration() {
               }}
             >
               <IdFields />
+              <Form.Item
+                name="promptVersion"
+                label="提示词版本（可选）"
+                extra="留空用运行时生效版本；可选已发布版本或草稿，草稿用于发布前预览。"
+              >
+                <Select
+                  allowClear
+                  placeholder="生效版本"
+                  options={capabilityPrompts.map((item) => ({
+                    value: item.version,
+                    label: 'v' + item.version
+                      + (item.version === capabilityInfo?.prompt?.version ? '（当前生效）' : '')
+                      + (item.published ? '' : '（草稿）'),
+                  }))}
+                />
+              </Form.Item>
               <Form.Item name="prompt" label="prompt" rules={[{ required: true }]}>
                 <Input.TextArea autoSize={{ minRows: 3, maxRows: 8 }} />
               </Form.Item>

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import {
-  Button, Descriptions, Empty, Form, Input, Modal, Popconfirm, Select, Space, Tabs, Tag, Typography, Upload, message,
+  Alert, Button, Descriptions, Empty, Form, Input, Modal, Popconfirm, Select, Space, Tabs, Tag, Typography, Upload, message,
 } from 'antd'
 import { InboxOutlined } from '@ant-design/icons'
 import { api, downloadArtifact, uploadArtifact } from '../api'
@@ -398,7 +398,20 @@ export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
         </Space>
       ),
     },
-    { title: '提示词模板', dataIndex: 'prompt_version', width: 110, render: (value) => <MonoText value={value} /> },
+    {
+      title: '提示词模板',
+      dataIndex: 'prompt_version',
+      width: 150,
+      render: (value) => {
+        const prompt = prompts.find((item) => item.version === value)
+        return (
+          <Space size={4}>
+            <MonoText value={value} />
+            {prompt !== undefined && !prompt.published && <Tag>草稿</Tag>}
+          </Space>
+        )
+      },
+    },
     { title: 'SDK 制品', dataIndex: 'artifact_version', width: 110, render: (value) => <MonoText value={value} /> },
     { title: '说明', dataIndex: 'note', render: (value) => value || <Text type="secondary">—</Text> },
     { title: '操作者', dataIndex: 'created_by', width: 100, render: (value) => value || <Text type="secondary">—</Text> },
@@ -435,7 +448,7 @@ export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
               type="link"
               size="small"
               disabled={!hasPrompt}
-              title={hasPrompt ? '编辑该版本引用的提示词模板' : '该版本没有关联的提示词模板'}
+              title={hasPrompt ? '查看该版本引用的提示词模板（已发布内容只读，修改请另存新版本）' : '该版本没有关联的提示词模板'}
               onClick={() => openPromptEditor(record.prompt_version)}
             >
               编辑
@@ -536,10 +549,10 @@ export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
   const versionsPane = (
     <Section
       title="版本信息"
-      hint="每行是一个能力版本：设为生效会同时切换它引用的提示词模板与 SDK 制品；编辑修改该版本的提示词模板。"
+      hint="每行是一个能力版本：设为生效会同时切换它引用的提示词模板与 SDK 制品。提示词模板发布后内容冻结，修改请保存为新版本，再随能力版本发布生效。"
       extra={(
         <Space>
-          <Button onClick={() => openPromptEditor(activePrompt?.version)} disabled={!activePrompt}>编辑生效模板</Button>
+          <Button onClick={() => openPromptEditor(activePrompt?.version)} disabled={!activePrompt}>查看/另存生效模板</Button>
           <Button type="primary" onClick={openPublish} disabled={prompts.length === 0}>发布新版本</Button>
         </Space>
       )}
@@ -784,6 +797,15 @@ export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
                   bordered
                   items={[
                     { key: 'pv', label: '模板版本', children: <span className="biz-mono">{viewPrompt.version}</span> },
+                    {
+                      key: 'ps',
+                      label: '状态',
+                      children: viewPrompt.published
+                        ? (viewPrompt.version === activePrompt?.version
+                          ? <Tag color="green">生效中</Tag>
+                          : <Tag color="blue">已发布</Tag>)
+                        : <Tag>草稿</Tag>,
+                    },
                     { key: 'pc', label: '创建时间', children: <span className="biz-mono">{formatLocalTime(viewPrompt.created_at)}</span> },
                     { key: 'pu', label: '更新时间', children: <span className="biz-mono">{formatLocalTime(viewPrompt.updated_at)}</span> },
                   ]}
@@ -796,23 +818,39 @@ export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
       </Modal>
 
       <Modal
-        title={editingPrompt === null ? '编辑提示词模板' : '编辑提示词模板 v' + editingPrompt.version}
+        title={editingPrompt === null
+          ? '提示词模板'
+          : '提示词模板 v' + editingPrompt.version + (editingPrompt.published
+            ? (editingPrompt.version === activePrompt?.version ? '（生效中，只读）' : '（已发布，只读）')
+            : '（草稿）')}
         open={promptOpen}
         onCancel={() => { setPromptOpen(false); setPromptTargetVersion(null) }}
-        width={760}
+        width={960}
         destroyOnHidden
         footer={[
           <Button key="cancel" onClick={() => { setPromptOpen(false); setPromptTargetVersion(null) }}>取消</Button>,
-          <Button key="save" loading={busy} onClick={() => void savePrompt()}>保存</Button>,
+          <Button key="save" loading={busy} disabled={editingPrompt?.published === true} onClick={() => void savePrompt()}>保存</Button>,
           <Button key="saveAsNew" type="primary" loading={busy} onClick={() => void openSaveAsNew()}>保存为新版本</Button>,
         ]}
       >
+        {editingPrompt !== null && (
+          <Alert
+            type={editingPrompt.published ? 'warning' : 'info'}
+            showIcon
+            style={{ marginBottom: 12 }}
+            title={editingPrompt.published
+              ? '该模板已发布，内容已冻结；要修改请点「保存为新版本」，再随能力版本发布生效。'
+              : '草稿模板可继续编辑；保存不会自动生效。'}
+          />
+        )}
         <Form form={promptForm} layout="vertical" requiredMark={false} style={{ marginTop: 8 }}>
-          {PROMPT_FORM_FIELDS.map((field) => (
-            <Form.Item key={field.name} name={field.name} label={field.label} style={{ marginBottom: 12 }}>
-              <Input.TextArea rows={field.rows} />
-            </Form.Item>
-          ))}
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+            {PROMPT_FORM_FIELDS.map((field) => (
+              <Form.Item key={field.name} name={field.name} label={field.label} style={{ marginBottom: 0 }}>
+                <Input.TextArea rows={field.rows} />
+              </Form.Item>
+            ))}
+          </div>
         </Form>
       </Modal>
 

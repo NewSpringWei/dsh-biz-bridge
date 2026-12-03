@@ -499,13 +499,12 @@ export async function handleCapabilityChat(
   })
 
   // 4. 渲染 skill 提示词：手动选择的 active_prompt_version 优先，其次能力当前版本的
-  //    prompt_version，老数据回退到 published 标记。
-  const activePromptVersion = capability.active_prompt_version
-  const prompt = activePromptVersion !== null && activePromptVersion !== ''
-    ? runtime.promptTemplate.findVersion(capability.id, activePromptVersion)
-    : current !== null && current.prompt_version !== ''
-      ? runtime.promptTemplate.findVersion(capability.id, current.prompt_version)
-      : runtime.promptTemplate.resolvePublished(capability.id)
+  //    prompt_version，老数据回退到 published 标记；草稿版本不参与运行时。
+  const prompt = runtime.promptTemplate.resolveEffective(
+    capability.id,
+    capability.active_prompt_version,
+    current !== null ? current.prompt_version : null,
+  )
   if (prompt === null) {
     throw new InvalidRequestError(`capability "${target.slug}" has no published prompt template`)
   }

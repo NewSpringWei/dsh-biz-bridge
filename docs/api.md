@@ -937,3 +937,21 @@ stream:    received → processing → completed
 - `Bridge.makeHeaders(method, path, body)` — 构造签名头
 - `Bridge.request(path, body)` — 发送签名 POST 请求
 - `Bridge.sseOpen(path, body, handlers)` — 发送 SSE 请求并逐帧解析
+
+---
+
+## 能力平台管理面（提示词模板三态）
+
+能力平台的业务接口（`/bizbridge/cap/{client}/{slug}/chat|upload`）与 SDK 接入见
+[`capabilities/README.md`](../capabilities/README.md)。管理面
+（`/bizbridge/api/v1/admin/capabilities/prompt`）维护提示词模板，模板有三态：
+
+| 状态 | 判定 | 允许的操作 |
+|------|------|-----------|
+| 草稿 | `published = 0` | 编辑（`update`）、被接入测试通过 `promptVersion` 预览、发布（`publish`） |
+| 已发布 | `published = 1` | 只读；内容冻结，修改须 `save` 保存为新版本 |
+| 生效 | 能力当前版本引用、`active_prompt_version` 指向或最新已发布版本兜底 | 运行时渲染使用；生效指针只能指向已发布版本 |
+
+运行时按「生效指针 → 当前能力版本引用的模板 → 最新已发布模板」解析，草稿不参与运行时；
+多个模板版本可同时处于已发布状态，用于发布前对照与历史回切。
+

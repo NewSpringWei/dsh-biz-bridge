@@ -158,6 +158,31 @@ test('能力接口测试·SDK：分发路由同步返回 JSON', async () => {
   cleanup(harness)
 })
 
+test('能力接口测试·SDK：promptVersion 可指定草稿用于发布前预览；缺省走运行时生效版本', () => {
+  const harness = makeHarness()
+  try {
+    harness.runtime.promptTemplate.save(harness.capabilityId, {
+      version: '1.0.1',
+      systemPolicy: 'draft-policy',
+      userTemplate: 'draft',
+    })
+    const draft = handleIntegrationCapabilitySdk(harness.runtime, {
+      clientId: 'acme',
+      slug: 'hello',
+      promptVersion: '1.0.1',
+    }) as Record<string, any>
+    assert.equal(draft.prompt.version, '1.0.1')
+    const effective = handleIntegrationCapabilitySdk(harness.runtime, { clientId: 'acme', slug: 'hello' }) as Record<string, any>
+    assert.equal(effective.prompt.version, '1.0.0')
+    assert.throws(
+      () => handleIntegrationCapabilitySdk(harness.runtime, { clientId: 'acme', slug: 'hello', promptVersion: '9.9.9' }),
+      InvalidRequestError,
+    )
+  } finally {
+    cleanup(harness)
+  }
+})
+
 test('能力接口测试·chat：session_id/biz_id 与 sessionId/bizId 两种口径都能进入解析', async () => {
   const harness = makeHarness()
   const res = fakeRes() as unknown as ServerResponse

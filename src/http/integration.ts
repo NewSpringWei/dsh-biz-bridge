@@ -106,10 +106,16 @@ function requiredString(body: Record<string, unknown>, key: string, fallbackKey?
 }
 
 /**
- * 能力接口测试上下文：client 启用 → 能力启用且有生效制品 → 已分配给该 client → 生效提示词。
+ * 能力接口测试上下文：client 启用 → 能力启用且有生效制品 → 已分配给该 client → 提示词。
  * 与真实 chat 的差别只在「不校验浏览器指纹、不触达业务系统 authorize」，其余完全一致。
+ * 传入 promptVersion 时按该版本取（允许草稿，供发布前预览）；缺省走运行时生效链路（跳过草稿）。
  */
-function resolveCapabilityChatContext(runtime: BridgeRuntime, clientId: string, slug: string) {
+function resolveCapabilityChatContext(
+  runtime: BridgeRuntime,
+  clientId: string,
+  slug: string,
+  promptVersion?: string,
+) {
   const client = runtime.clientRegistry.get(clientId)
   if (client === null) throw new NotFoundError(`client "${clientId}" not found`)
   if (client.status !== 'active') throw new InvalidRequestError(`client "${clientId}" is disabled`)
@@ -117,12 +123,13 @@ function resolveCapabilityChatContext(runtime: BridgeRuntime, clientId: string, 
   if (runtime.capabilityGrantStore.active(capability.id, clientId) === null) {
     throw new ForbiddenError(`capability "${slug}" is not granted to client "${clientId}"`)
   }
-  const activePromptVersion = capability.active_prompt_version
-  const prompt = activePromptVersion !== null && activePromptVersion !== ''
-    ? runtime.promptTemplate.findVersion(capability.id, activePromptVersion)
-    : current !== null && current.prompt_version !== ''
-      ? runtime.promptTemplate.findVersion(capability.id, current.prompt_version)
-      : runtime.promptTemplate.resolvePublished(capability.id)
+  const prompt = promptVersion !== undefined && promptVersion !== ''
+    ? runtime.promptTemplate.findVersion(capability.id, promptVersion)
+    : runtime.promptTemplate.resolveEffective(
+        capability.id,
+        capability.active_prompt_version,
+        current !== null ? current.prompt_version : null,
+      )
   if (prompt === null) {
     throw new InvalidRequestError(`capability "${slug}" has no published prompt template`)
   }
@@ -136,7 +143,8 @@ export function handleIntegrationCapabilitySdk(
 ): unknown {
   const clientId = requiredString(body, 'clientId')
   const slug = requiredString(body, 'slug')
-  const { capability, artifact, prompt } = resolveCapabilityChatContext(runtime, clientId, slug)
+  const promptVersion = typeof body.promptVersion === 'string' && body.promptVersion !== '' ? body.promptVersion : undefined
+  const { capability, artifact, prompt } = resolveCapabilityChatContext(runtime, clientId, slug, promptVersion)
   const content = runtime.artifactStore.readBytes(artifact).toString('utf8')
   return {
     capability: { id: capability.id, slug: capability.slug, name: capability.name },
@@ -170,7 +178,8 @@ export async function handleIntegrationCapabilityChat(
   const text = typeof rawText === 'string' && rawText.trim() !== '' ? rawText.trim() : undefined
   const payload = body.payload
   const attachments = Array.isArray(body.attachments) ? body.attachments : undefined
-  const { client, capability, prompt } = resolveCapabilityChatContext(runtime, clientId, slug)
+  const promptVersion = typeof body.promptVersion === 'string' && body.promptVersion !== '' ? body.promptVersion : undefined
+  const { client, capability, prompt } = resolveCapabilityChatContext(runtime, clientId, slug, promptVersion)
   const rendered = runtime.promptTemplate.render(prompt, { bizId, sessionId, payload, options: undefined })
   const systemText = runtime.promptTemplate.systemText(prompt)
   const sections = [systemText, rendered]

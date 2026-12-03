@@ -18,10 +18,12 @@ pnpm install && pnpm build && npm run release   # 出插件 tgz（release/ 下�
 # 改 tools/bundle/bundle.config.json —— 至少确认 dshVersion / pnpmVersion / nodeVersion / platform
 node tools/bundle/bundle.mjs                    # 组装（联网：下载 Node + 安装 DSH）
 
-node tools/bundle/bundle.mjs --check dist/dsh-biz-bridge-0.1.4-win-x64   # 交付前自检
-tar -a -cf dist/dsh-biz-bridge-0.1.4-win-x64.zip -C dist dsh-biz-bridge-0.1.4-win-x64
+node tools/bundle/bundle.mjs --check dist/dsh-biz-bridge-0.2.0-win-x64   # 交付前自检
+tar -a -cf dist/dsh-biz-bridge-0.2.0-win-x64.zip -C dist dsh-biz-bridge-0.2.0-win-x64
 ```
 
+> 上面示例用 0.2.0 演示；实际目录名取 `package.json#version`（`<插件版本>-<平台>`）。
+>
 > 末条把 zip 写进 `dist/`（已被 gitignore）。若写在仓库根，`*.zip` 并不在忽略列表里，
 > 会留下一个数百 MB 的未跟踪文件。
 
@@ -70,7 +72,7 @@ dsh-biz-bridge-<插件版本>-<平台>/
 │  ├─ node/                    自带 Node（含官方 LICENSE）
 │  ├─ dsh/                     DSH 安装树 + pnpm
 │  ├─ packages/                插件 tgz
-│  └─ templates/               配置模板
+│  └─ templates/               配置模板（含 0.2.x biz 段：管理台密码 / 能力平台）
 ├─ dsh-home/                   本包 DSH_HOME（插件私有 home，两个启动器共用）
 │  └─ README.txt               目录说明；首启后长出 profiles/ settings.yaml tmp/…
 │                               以及 dsh-biz-bridge-home/runtime/（插件数据根）
@@ -90,12 +92,32 @@ dsh-biz-bridge-<插件版本>-<平台>/
 
 产物只带运行期的**骨架与说明**：`dsh-home/` 下只有 `README.txt`；`profiles/`、`settings.yaml`、
 `.credentials.yaml`、`tmp/` 都在首启后生成。插件数据根固定在 `dsh-home/dsh-biz-bridge-home/runtime/`
-（`clients/` 公钥表、`data/`、`logs/`、`workspace/`）。
+（`clients/` 公钥表、`capabilities/` SDK 制品、`data/` SQLite（任务 / 能力 / 提示词 / 审计 / 用量）、`logs/`、`workspace/`）。
 
 两个启动器都用包内运行时，且共用同一个 `dsh-home/`，所以 `dsh-web` 里配的模型桥服务直接读得到。
 模型与凭据请走 `dsh-web`，不要手工编辑 DSH 的配置文件。
 
 产物体积数百 MB（含 Node 与 DSH 安装树），输出到 `dist/`，不入库。
+
+## 0.2.x：能力平台与管理台
+
+0.2.0 起插件带业务能力平台，便携包构建要跟上：
+
+- **先出与 `package.json#version` 一致的插件 tgz**：`npm run release`。`--check` 会核对 `VERSION` 里的
+  插件版本与 `program/packages/*.tgz` 文件名一致，不一致当场报错（手工换 tgz 却忘重打包是常见事故）。
+- `program/templates/cordis.patch.yml` 带 0.2.x 的 `biz:` 段样例：管理台密码 `biz.adminPasswordHash`
+  （空 = 不开放密码登录，管理面只认 `admin` scope 的 RSA client）、制品上限、authorize 超时、会话有效期。
+  `--check` 会检查该段是否存在。
+- 管理台与能力服务同端口：`http://127.0.0.1:42731/bizbridge/admin`。启用密码登录需生成 scrypt 哈希
+  填进 profile 的 `biz.adminPasswordHash`，重启服务：
+
+```bash
+node -e "const c=require('node:crypto');const s=c.randomBytes(16);const h=c.scryptSync(process.argv[1],s,32);console.log('scrypt$'+s.toString('hex')+'$'+h.toString('hex'))" '你的密码'
+```
+
+- 运行期数据根在 `dsh-home/dsh-biz-bridge-home/runtime/`：`capabilities/`（SDK 制品）、
+  `data/`（SQLite：任务 / 能力 / 提示词 / 审计 / 用量）、`clients/`（公钥）、`workspace/`。
+- 能力对外接口：`/bizbridge/cap/<slug>/sdk.js`、`/chat`、`/upload`；SDK 制品带指纹（`?fp=sha256:...`）。
 
 ## 交付前自检
 
@@ -103,10 +125,12 @@ dsh-biz-bridge-<插件版本>-<平台>/
 `settings.yaml` `tmp/` 等——该目录**不再是干净交付物**，而且看不出区别。
 
 ```bash
-node tools/bundle/bundle.mjs --check dist/dsh-biz-bridge-0.1.4-win-x64
+node tools/bundle/bundle.mjs --check dist/dsh-biz-bridge-0.2.0-win-x64
 ```
 
-通过则回显 `✓`、退出码 0；被污染则列出多余项、退出码 1。**验收请在副本上做。**
+检查项：顶层交付项、启动器与平台匹配、运行期实物（Node / DSH / pnpm / 模板 / 插件包）、
+插件包版本与 `VERSION` 一致、模板含 0.2.x `biz` 段、`dsh-home/` 只有 `README.txt`。
+通过则回显 `✓`、退出码 0；有问题则列出原因、退出码 1。**验收请在副本上做。**
 
 ## 跨平台与离线
 
@@ -135,3 +159,5 @@ Linux / macOS 解压需要系统 `tar`；目标为 Linux 且用到 `.tar.xz` 时
 | 下载或安装失败 | 换 `--node-dist-mirror` / 配 registry；完全离线用 `--node-source` |
 | 校验和不匹配 | 下载中断或镜像不同步；脚本已删除坏包，重跑即可 |
 | `--check` 报 `dsh-home/ 已被运行污染` | 该目录已被当数据目录用过；重新构建 |
+| `--check` 报插件包版本与 `VERSION` 不一致 | 先 `npm run release` 出同版本 tgz 再重新打包，不要手工替换 tgz |
+| 管理台打不开 / 登录 500 或 401 | 未配 `biz.adminPasswordHash`（干净安装默认关闭密码登录）：按上文生成哈希填进 profile 并重启 |

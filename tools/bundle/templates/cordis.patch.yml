@@ -139,6 +139,29 @@
       # allowInternalCallbackHosts: true
       # allowedHosts: ["files.biz.example.com"]   # 收紧拉取来源（空 = 不限制）
 
+    # 业务能力平台（0.2.x，P4）：一般无需改。默认制品目录为 <runtime>/capabilities。
+    # 管理台（/bizbridge/admin）默认不开放密码登录：adminPasswordHash 留空时只认 admin scope 的 RSA client。
+    # 要启用密码登录，生成哈希后填入并重启本服务：
+    #   node -e "const c=require('node:crypto');const s=c.randomBytes(16);const h=c.scryptSync(process.argv[1],s,32);console.log('scrypt
+#    随包 patch 在**任何**包含本包的 profile 里都会 insert id=bizbridge-panel 行
+#    （name=dsh-biz-bridge，即面板入口）。桥接服务 profile 不需要面板：
+#    面板只在 dsh-web / desktop 里跑，服务本体没有 GUI。
+- id: bizbridge-panel
+  disabled: true
++s.toString('hex')+'
+#    随包 patch 在**任何**包含本包的 profile 里都会 insert id=bizbridge-panel 行
+#    （name=dsh-biz-bridge，即面板入口）。桥接服务 profile 不需要面板：
+#    面板只在 dsh-web / desktop 里跑，服务本体没有 GUI。
+- id: bizbridge-panel
+  disabled: true
++h.toString('hex'))" '你的密码'
+    # biz:
+    #   artifactMaxBytes: 2097152        # 单个 SDK 制品字节上限（2 MiB）；上传超限 400
+    #   authorizeTimeoutMs: 2000         # 业务方 authorize 回调超时（毫秒）；超时按拒绝处理
+    #   # 管理台密码哈希：scrypt$<salt_hex 32>$<hash_hex 64>；空 = 不开放密码登录
+    #   adminPasswordHash: ''
+    #   sessionTtlMs: 28800000           # 管理台会话有效期（8h）
+
 # 5) 禁用 GUI 面板行
 #    随包 patch 在**任何**包含本包的 profile 里都会 insert id=bizbridge-panel 行
 #    （name=dsh-biz-bridge，即面板入口）。桥接服务 profile 不需要面板：

@@ -103,8 +103,9 @@ function checkShippable(dir) {
   // 启动器按目标平台只有其一：从 VERSION 读平台，再核对对应那一个
   let platform = ''
   const versionFile = join(dir, 'VERSION')
-  if (existsSync(versionFile)) {
-    const m = readFileSync(versionFile, 'utf8').match(/^平台\s+(\S+)/m)
+  const versionFileText = existsSync(versionFile) ? readFileSync(versionFile, 'utf8') : ''
+  if (versionFileText) {
+    const m = versionFileText.match(/^平台\s+(\S+)/m)
     if (m) platform = m[1]
   }
   const winTarget = platform.startsWith('win')
@@ -138,6 +139,9 @@ function checkShippable(dir) {
   const hasPnpm = ['program/dsh/node_modules/.bin/pnpm.cmd', 'program/dsh/node_modules/.bin/pnpm']
     .some(f => existsSync(join(dir, f)))
   const hasTemplate = existsSync(join(dir, 'program/templates/cordis.patch.yml'))
+  const templateText = hasTemplate ? readFileSync(join(dir, 'program/templates/cordis.patch.yml'), 'utf8') : ''
+  // 0.2.x 起模板必须带 biz 段（管理台密码与能力平台配置都从这里抄）
+  const hasBizSection = templateText.includes('adminPasswordHash')
   const packagesDir = join(dir, 'program/packages')
   const tgzs = existsSync(packagesDir) ? readdirSync(packagesDir).filter(f => f.endsWith('.tgz')) : []
   const incomplete = [
@@ -145,6 +149,7 @@ function checkShippable(dir) {
     !hasCli && 'program/dsh/（DSH 安装树）',
     !hasPnpm && 'program/dsh/node_modules/.bin/pnpm',
     !hasTemplate && 'program/templates/cordis.patch.yml',
+    hasTemplate && !hasBizSection && 'program/templates/cordis.patch.yml 的 biz 段（0.2.x 管理台配置）',
     tgzs.length === 0 && 'program/packages/*.tgz（插件包）',
   ].filter(Boolean)
   if (incomplete.length) {
@@ -152,10 +157,26 @@ function checkShippable(dir) {
     for (const item of incomplete) console.error(`      ${item}`)
     console.error('      处置：重新构建；--skip-fetch 的产物只用于验证脚本，不可交付')
     bad = true
-  } else log(`✓ 运行期实物齐备（含 ${tgzs.length} 个插件包）`)
+  } else {
+    log(`✓ 运行期实物齐备（含 ${tgzs.length} 个插件包）`)
+    // 0.2.x：插件版本同时写进 VERSION 与所带 tgz，两者不一致说明手工换过包却没重打包
+    const vm = versionFileText.match(/^插件\s+dsh-biz-bridge\s+(\S+)/m)
+    if (!vm) {
+      console.error('  ✗ VERSION 缺少「插件     dsh-biz-bridge <version>」行，无法核对插件包版本'); bad = true
+    } else {
+      const expected = `dsh-biz-bridge-${vm[1]}.tgz`
+      if (!tgzs.includes(expected)) {
+        console.error(`  ✗ 插件包版本与 VERSION 不一致：VERSION=${vm[1]}，packages=${tgzs.join(', ')}`)
+        console.error('      处置：重跑 node scripts/release.mjs 生成 tgz 后再打包，不要手工替换')
+        bad = true
+      } else log(`✓ 插件包版本与 VERSION 一致（${vm[1]}）`)
+    }
+  }
 
   if (!existsSync(dshHomeDir)) { console.error('  ✗ 缺 dsh-home/'); bad = true }
-  else if (polluted.length) {
+  else if (!existsSync(join(dshHomeDir, 'README.txt'))) {
+    console.error('  ✗ dsh-home/README.txt 缺失（构建时应生成，运维靠它认目录）'); bad = true
+  } else if (polluted.length) {
     console.error(`  ✗ dsh-home/ 已被运行污染，本目录不再是干净交付物：`)
     console.error(`      ${polluted.join(', ')}`)
     console.error('      处置：重新构建，或把本目录当数据目录保留、另出干净产物')
@@ -421,11 +442,17 @@ writeText(join(outDir, 'dsh-home/README.txt'), `本目录是本包的 DSH_HOME�
         clients.json        元数据：[{ clientId, scope, enabled }]
         <clientId>.pem      该 client 的公钥（SPKI PEM，整段原文粘贴）
                             改动即时生效，**不需要重启**；enabled:false 即停用该 client
-      data/               插件 SQLite（任务 / 任务日志 / 结果）
+      data/               插件 SQLite（任务 / 任务日志 / 结果 / 能力 / 制品元数据 / 提示词 / 审计 / 用量）
+      capabilities/       SDK 制品，按 <client>/<capability>/<version>/sdk.js 存放
       logs/               插件运行日志（按天轮转）
       workspace/<clientId>/  各业务 client 的 agent 会话工作目录
 
-迁移 / 备份：整目录拷贝本目录即可。
+管理台：http://127.0.0.1:42731/bizbridge/admin
+  密码登录默认关闭（profile 里 biz.adminPasswordHash 为空时只认 admin scope 的 RSA client）。
+  要启用：按 readme.md「管理台与能力平台」生成 scrypt 哈希，填进
+  profiles/bizbridge/cordis.patch.yml 的 biz.adminPasswordHash，再重启桥服务。
+
+迁移 / 备份：整目录拷贝本目录即可（升级时保留本目录，数据与配置都在这里）。
 
 注意：本目录一旦被运行过（出现 profiles/ settings.yaml 等），本包即不再是
 干净交付物。要产出可交付的包，请在副本上做验收。
@@ -530,6 +557,7 @@ if defined SEED_CFG (
   copy /y "%ROOT%program\templates\cordis.patch.yml" "%PROFDIR%\cordis.patch.yml" >nul
   echo [bizbridge] profile config written: %PROFDIR%\cordis.patch.yml
   echo [bizbridge]   set webServer port in it; add clients under dsh-home\dsh-biz-bridge-home\runtime\clients\
+  echo [bizbridge]   admin console: http://127.0.0.1:42731/bizbridge/admin (set biz.adminPasswordHash to enable password login)
 )
 echo [bizbridge] starting ...
 echo [bizbridge]   if agent tool calls fail, run fix-sandbox-acl.cmd
@@ -607,6 +635,7 @@ if [ -n "$FRESH" ] || [ ! -f "$PROFDIR/cordis.patch.yml" ]; then
   cp "$ROOT/program/templates/cordis.patch.yml" "$PROFDIR/cordis.patch.yml"
   echo "[bizbridge] profile config written: $PROFDIR/cordis.patch.yml"
   echo "[bizbridge]   set webServer port in it; add clients under dsh-home/dsh-biz-bridge-home/runtime/clients/"
+  echo "[bizbridge]   admin console: http://127.0.0.1:42731/bizbridge/admin (set biz.adminPasswordHash to enable password login)"
 fi
 echo "[bizbridge] starting ..."
 exec "$NODE" "$CLI" --profile "$PROFILE"
@@ -844,7 +873,36 @@ dsh-home/dsh-biz-bridge-home/runtime/clients/<clientId>.pem   该 client 的公�
 > 字段与格式说明见 \`dsh-home/README.txt\`（JSON 本身写不了注释）。
 > \`enabled: false\` 即停用该 client，不必删文件。
 
-### ④ 读 Office 文档（可选）
+### ④ 管理台与能力平台（0.2.x，可选）
+
+管理台与能力服务同端口：\`http://127.0.0.1:42731/bizbridge/admin\`。
+
+**密码登录默认关闭**（\`biz.adminPasswordHash\` 为空时，管理面只接受 \`admin\` scope 的 RSA client）。
+要启用，先生成 scrypt 哈希：
+
+\`\`\`bash
+node -e "const c=require('node:crypto');const s=c.randomBytes(16);const h=c.scryptSync(process.argv[1],s,32);console.log('scrypt$'+s.toString('hex')+'$'+h.toString('hex'))" '你的密码'
+\`\`\`
+
+把输出整行填进 \`dsh-home/profiles/bizbridge/cordis.patch.yml\` 的 \`biz.adminPasswordHash\`
+（没有 biz 段就从 \`program/templates/cordis.patch.yml\` 复制），**重启桥服务**后生效。
+
+管理台里可以：建能力（slug 绑定 client）、编辑/发布/生效提示词模板（草稿 → 已发布 → 生效三态）、
+上传并发布 SDK 制品、分配客户端、查审计与 token 用量。
+
+能力对外的接入地址（浏览器 SDK 直连业务页面）：
+
+\`\`\`text
+GET  /bizbridge/cap/<slug>/sdk.js      浏览器 SDK（带指纹校验）
+POST /bizbridge/cap/<slug>/chat        对话（SSE 流式）
+POST /bizbridge/cap/<slug>/upload      附件上传
+\`\`\`
+
+> SDK 制品带内容指纹，业务页面加载时须匹配 \`?fp=sha256:<指纹>\`，否则 403。
+> 提示词模板的「已发布」是**冻结**的：要改就另存为新草稿，发布后在管理台「设为生效」。
+> 能力数据在 \`dsh-home/dsh-biz-bridge-home/runtime/\`：\`capabilities/\`（制品）、\`data/\`（SQLite）。
+
+### ⑤ 读 Office 文档（可选）
 
 桥接会话要读 \`.docx\` / \`.xlsx\` / \`.pptx\`，需要 DSH 自带的 Office 技能 —— 它默认只挂在
 sdk-app bundle，**本包的 profile 模板已经挂上**；但它依赖一个**含 Python（python-docx）的运行时**，
@@ -860,7 +918,7 @@ set DSH_PRIMARY_RUNTIME=D:\\path\\to\\primary-runtime
 dsh-biz-bridge.cmd
 \`\`\`
 
-### ⑤ 如果 agent 无法执行命令（Windows 权限）
+### ⑥ 如果 agent 无法执行命令（Windows 权限）
 
 **现象**：agent 说它起不了 \`pwsh\` / \`bash\`，报类似
 
@@ -936,6 +994,11 @@ location /bizbridge/ {
 替换 \`program/\`，\`dsh-home/\` 原地保留（profile、配置与数据都在 dsh-home 下），然后**重新运行启动脚本**。
 
 脚本会比对 profile 里记录的插件包名与随包 tgz 的名称：**不一致就自动重装**，
+
+> **0.1.x → 0.2.x 升级**：数据库 schema 在首次启动时自动增量迁移，无需手工处理；
+> 旧 \`dsh-home\` 的 \`cordis.patch.yml\` 不含 0.2.x 的 \`biz\` 段 —— 要用管理台密码登录，
+> 把 \`program/templates/cordis.patch.yml\` 里的 biz 段并进去后重启（不并则管理面只认 admin RSA client）。
+
 不需要手工执行 \`dsh plugin add\`，也不会碰你改过的配置。
 `)
 

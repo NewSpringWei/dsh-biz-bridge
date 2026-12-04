@@ -113,6 +113,12 @@ dsh-biz-bridge-<插件版本>-<平台>/
   能力包放 `capabilities/<slug>/`（含 `capability.json`），起桥服务后用 `capabilities/publish-capability.mjs` 发布。
 - 运行期数据根在 `runtime/dsh-home/dsh-biz-bridge-home/runtime/`：`capabilities/`（SDK 制品）、
   `data/`（SQLite：任务 / 能力 / 提示词 / 审计 / 用量）、`clients/`（公钥）、`workspace/`。
+- 桥接 profile 模板已挂 Office 消费链：`tool-office`（office_convert / office_render / office_recalculate）
+  与 `skill-office`（office-docx / office-xlsx / office-pptx 技能）。转换引擎是随包的
+  `@deepseek-ai/libreoffice-kit`（内含 LibreOffice 运行时），**不依赖系统 Python**；
+  `workspace-dependencies` 才是可选项，随 `DSH_PRIMARY_RUNTIME` 开关。
+- `scripts/init.cmd` / `start-dsh.cmd` 把 `TEMP`/`TMP` 指到 `%LOCALAPPDATA%\dsh-biz-bridge\tmp`，
+  **不再落在包内**：包根常位于盘符或用户目录之外，TEMP 写在包内会让包根会话被 DSH 沙箱拒绝。
 
 ## 交付前自检
 
@@ -127,7 +133,24 @@ node tools/bundle/bundle.mjs --check dist/dsh-biz-bridge-0.2.0-win-x64
 `runtime/program` 实物（Node / DSH CLI / pnpm / 含 biz 段的模板 / 插件包版本与 `VERSION` 一致）、
 `runtime/dsh-home/` 只有 `README.txt`、`nginx/` 可执行文件与两份配置（12062 入口 + `/bizbridge/` 反代）、
 `capabilities/` 有能力包 + 发布脚本 + 说明、`scripts/` 四个脚本且 init 含管理员密码配置逻辑。
+另外会解析 `templates/cordis.patch.yml`（先剥离 `!!js` 自定义标签）确认 YAML 可解析，并检查随包的
+`runtime/fix-sandbox-acl.ps1/.cmd` 为纯 ASCII（PowerShell 5.1 + GBK 控制台下非 ASCII 脚本会乱码）。
 通过则回显 `✓`、退出码 0；有问题则列出原因、退出码 1。**验收请在副本上做。**
+
+## Windows 沙箱权限（盘根部署）
+
+包放在盘根（如 `D:\dsh-biz-bridge`）时，agent 可能报 `SetNamedSecurityInfoW failed (Win32 5)`：
+盘根下新建目录默认只给管理员组「完全控制」，普通身份拿不到 `WRITE_OWNER`，沙箱无法建会话工作区。
+
+跑一次随包脚本（**不需要管理员权限**，会打印回滚命令）：
+
+```bat
+runtime\fix-sandbox-acl.cmd          :: 只检测
+runtime\fix-sandbox-acl.cmd --fix    :: 应用授权；然后重启 GUI 与桥服务
+```
+
+脚本按当前布局定位 `<runtime>`、`<runtime>\workspace`、`<runtime>\dsh-home\dsh-biz-bridge-home\runtime\workspace`
+及其已存在的每个 client 子目录（`-Root` 可显式指定包根或 runtime 目录）。
 
 ## 跨平台与离线
 

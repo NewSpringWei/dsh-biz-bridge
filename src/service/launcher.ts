@@ -27,9 +27,11 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import {
   appendFileSync,
+  closeSync,
   copyFileSync,
   existsSync,
   mkdirSync,
+  openSync,
   readFileSync,
   readdirSync,
   writeFileSync,
@@ -39,7 +41,7 @@ import { computeEsign } from './esign.ts'
 import { isProcessAlive, originOf, resolveDshHome } from './descriptor.ts'
 import { probeService, type ServiceProbe } from './probe.ts'
 import { ownVersion } from './runtime-endpoint.ts'
-import { BRIDGE_RUNTIME_PATH_EXPRESSION } from './paths.ts'
+import { BRIDGE_RUNTIME_PATH_EXPRESSION, bridgeRuntimeDir } from './paths.ts'
 import { renderProfilePatch } from './profile-template.ts'
 import type { ServiceConfig, ServiceEventRow, ServiceStore } from './store.ts'
 import { DEFAULT_SERVICE_PROFILE } from './store.ts'
@@ -412,17 +414,34 @@ async function startServiceInner(options: { store: ServiceStore; env?: HostingEn
     appendKilled(store, existing.row, 'pid no longer alive before start')
   }
   if (!env.available) {
-    return { ok: false, status: env.reason ?? 'no-cli', runtime: existing, message: unavailableMessage(env, config) }
+    const reason = env.reason ?? 'no-cli'
+    // 前置检查失败也落一条 failed（复盘 P2-4）：事后能从流水区分「没装」与「没启动」。
+    recordFailed(store, config.host, config.port, null, `unavailable: ${reason}: ${unavailableMessage(env, config)}`)
+    return { ok: false, status: reason, runtime: existing, message: unavailableMessage(env, config) }
   }
   ensureProfilePatch(env, config)
 
+  // 子进程 stdio 落到 panel-spawn.log（复盘 P2-1）：秒退时面板与流水能看到原因，
+  // 而不是只有 90 秒后的一条 timeout。日志不可写时退回 ignore，不阻止启动。
+  const spawnLogPath = join(bridgeRuntimeDir(env.dshHome), 'logs', 'panel-spawn.log')
+  let spawnLogFd: number | null = null
+  try {
+    mkdirSync(dirname(spawnLogPath), { recursive: true })
+    spawnLogFd = openSync(spawnLogPath, 'a')
+  } catch {
+    spawnLogFd = null
+  }
   const child = spawn(env.nodePath, [env.cliPath, '--profile', config.profile], {
     cwd: env.bundleRoot ?? env.dshHome,
     env: childEnv(),
     detached: true,
     windowsHide: true,
-    stdio: 'ignore',
+    stdio: spawnLogFd === null ? 'ignore' : ['ignore', spawnLogFd, spawnLogFd],
   })
+  if (spawnLogFd !== null) {
+    // 子进程继承了这个 fd，父进程关闭自己的副本即可。
+    try { closeSync(spawnLogFd) } catch { /* ignore */ }
+  }
   child.unref()
   const timeoutMs = options.startTimeoutMs ?? START_TIMEOUT_MS
   if (child.pid === undefined) {
@@ -431,7 +450,9 @@ async function startServiceInner(options: { store: ServiceStore; env?: HostingEn
   }
   const probe = await waitForRunning(store, timeoutMs)
   if (probe.state === 'running') return { ok: true, status: 'started', runtime: probe }
+  const tail = spawnLogTail(spawnLogPath, 20)
   const detail = `started pid ${child.pid} but health did not answer within ${Math.round(timeoutMs / 1000)}s`
+    + (tail === '' ? '' : `; spawn log tail:\n${tail}`)
   recordFailed(store, config.host, config.port, child.pid, detail)
   return { ok: false, status: 'timeout', runtime: probe, message: detail }
 }
@@ -445,6 +466,17 @@ function unavailableMessage(env: HostingEnv, config: ServiceConfig): string {
     return 'portable bundle is incomplete: program/packages has no dsh-biz-bridge-*.tgz'
   }
   return 'cannot locate a usable dsh CLI from this host; start the panel from a dsh runtime or a portable bundle'
+}
+
+/** 读 spawn 日志末尾若干行，附在失败原因里（复盘 P2-1）；读不到返回空串。 */
+function spawnLogTail(file: string, lines: number): string {
+  try {
+    const text = readFileSync(file, 'utf8').trimEnd()
+    if (text === '') return ''
+    return text.split(/\r?\n/).slice(-lines).join('\n').slice(-4000)
+  } catch {
+    return ''
+  }
 }
 
 /** 追加一条 failed（写失败不影响主流程）。 */

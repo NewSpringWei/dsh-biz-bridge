@@ -8,6 +8,15 @@
 # "Modify" -- which does not include WRITE_OWNER. This script grants the current
 # user FullControl (which does include it), inheritable by new children.
 #
+# Targets (only those that already exist are touched):
+#   <bundle>\runtime
+#   <bundle>\runtime\workspace
+#   <bundle>\runtime\dsh-home\dsh-biz-bridge-home\runtime\workspace
+#     ... plus every client subdirectory already present inside it
+# The bridge provisions one workspace per client; inheritance covers new ones,
+# but a directory created before its parent was repaired can keep its own DACL,
+# so each existing one is checked explicitly.
+#
 # It changes no owner, removes nothing, and prints the exact rollback command.
 # Output is ASCII only: the console code page may be GBK, and Windows PowerShell
 # 5.1 mis-decodes a non-ASCII script body saved without a BOM.
@@ -15,6 +24,7 @@
 # Usage (normally via fix-sandbox-acl.cmd, which passes arguments through):
 #     fix-sandbox-acl.cmd            check only, change nothing
 #     fix-sandbox-acl.cmd --fix      apply the grant
+#     fix-sandbox-acl.cmd -Root D:\some\bundle
 #
 # Exit codes: 0 = nothing to do / all fixed, 1 = check found work to do,
 #             2 = bundle layout not recognised.
@@ -22,35 +32,51 @@
 [CmdletBinding()]
 param(
   [switch]$Fix,
-  [string]$Root = ''
+  [string]$Root = ""
 )
 
-$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = "Stop"
 
-# Default: the bundle root (this script ships beside the launchers). -Root exists
-# for advanced use and for self-testing the script against another tree.
+# The script ships in <bundle>\runtime\, so the default anchor is that directory;
+# -Root may point at either the bundle root or the runtime directory.
 if ([string]::IsNullOrWhiteSpace($Root)) {
-  $root = Split-Path -Parent $MyInvocation.MyCommand.Path
+  $anchor = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {
-  $root = (Resolve-Path -LiteralPath $Root).Path
+  $anchor = (Resolve-Path -LiteralPath $Root).Path
 }
+if (Test-Path -LiteralPath (Join-Path $anchor "runtime\program")) {
+  $bundle = $anchor
+} elseif (Test-Path -LiteralPath (Join-Path $anchor "program")) {
+  $bundle = Split-Path -Parent $anchor
+} else {
+  Write-Host "ERROR: cannot find runtime\program under $anchor" -ForegroundColor Red
+  Write-Host "       pass -Root <bundle root> or -Root <bundle>\runtime"
+  exit 2
+}
+$runtime = Join-Path $bundle "runtime"
+
 $me = "$env:USERDOMAIN\$env:USERNAME"
 $full = [System.Security.AccessControl.FileSystemRights]::FullControl
 
-$targets = @(
-  @(
-    $root,
-    (Join-Path $root 'runtime'),
-    (Join-Path $root 'runtime\workspace')
-  ) | Where-Object { Test-Path -LiteralPath $_ }
+$bridgeWs = Join-Path $runtime "dsh-home\dsh-biz-bridge-home\runtime\workspace"
+$candidates = @(
+  $runtime,
+  (Join-Path $runtime "workspace"),
+  $bridgeWs
 )
-
+if (Test-Path -LiteralPath $bridgeWs) {
+  Get-ChildItem -LiteralPath $bridgeWs -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+    $candidates += $_.FullName
+  }
+}
+$targets = @($candidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -Unique)
 if ($targets.Count -eq 0) {
-  Write-Host "ERROR: cannot find the bundle layout under $root" -ForegroundColor Red
+  Write-Host "ERROR: no workspace directory found under $runtime" -ForegroundColor Red
   exit 2
 }
 
-Write-Host "bundle : $root"
+Write-Host "bundle : $bundle"
+Write-Host "runtime: $runtime"
 Write-Host "user   : $me"
 if ($Fix) { Write-Host "mode   : FIX" } else { Write-Host "mode   : CHECK (no changes)" }
 Write-Host ""
@@ -58,7 +84,7 @@ Write-Host ""
 function Test-MyFullControl([string]$path) {
   $acl = Get-Acl -LiteralPath $path
   foreach ($ace in $acl.Access) {
-    if ($ace.AccessControlType -ne 'Allow') { continue }
+    if ($ace.AccessControlType -ne "Allow") { continue }
     try { $id = $ace.IdentityReference.Translate([System.Security.Principal.NTAccount]).Value }
     catch { $id = $ace.IdentityReference.Value }
     if ($id -ne $me) { continue }
@@ -95,7 +121,7 @@ foreach ($path in $needsFix) {
   try {
     $acl = Get-Acl -LiteralPath $path
     $rule = New-Object System.Security.AccessControl.FileSystemAccessRule(
-      $me, 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow')
+      $me, "FullControl", "ContainerInherit, ObjectInherit", "None", "Allow")
     $acl.AddAccessRule($rule)
     Set-Acl -LiteralPath $path -AclObject $acl
     if (Test-MyFullControl $path) {
@@ -125,5 +151,5 @@ if ($failed.Count -gt 0) {
 }
 
 Write-Host ""
-Write-Host "Done. Restart dsh-biz-bridge.cmd so the sandbox can provision workspaces."
+Write-Host "Done. Restart the bridge (and the DSH GUI) so the sandbox can provision workspaces."
 exit 0

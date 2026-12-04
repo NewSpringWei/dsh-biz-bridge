@@ -323,7 +323,16 @@ function resolveClientId(
 }
 
 /** 透传给业务后端的凭证头：cookie / authorization / 自定义 x-*（内部头除外）。 */
-const INTERNAL_HEADERS = new Set(['x-client-id', 'x-timestamp', 'x-nonce', 'x-signature', 'x-file-name'])
+const INTERNAL_HEADERS = new Set([
+  'x-client-id',
+  'x-timestamp',
+  'x-nonce',
+  'x-signature',
+  'x-file-name',
+  // 指纹是桥接内部协议头，不是业务凭证：透传会让业务侧误以为它是登录信息，
+  // 也会把桥接 SDK 版本泄露给业务后端（复盘 P1-4）。
+  'x-sdk-fingerprint',
+])
 
 function credentialHeaders(headers: IncomingMessage['headers']): Record<string, string> {
   const credentials: Record<string, string> = {}

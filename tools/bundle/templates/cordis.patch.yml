@@ -32,13 +32,16 @@
       name: dsh-biz-bridge/runtime
 
     # ── Office 技能（可选）：让桥接会话能读/写 docx、xlsx、pptx ──────────
-    # DSH 自带这两个插件（dsh-skill-office 提供 office-docx / office-pptx / office-xlsx），
+    # DSH 自带这三个插件（dsh-tool-office 提供 office_convert / office_render /
+    # office_recalculate，dsh-skill-office 提供 office-docx / office-pptx / office-xlsx 技能），
     # 但它们默认只挂在 sdk-app bundle；桥接 profile = dsh-base + 本插件，需在此显式挂上。
     # 不挂的后果：agent 拿到 docx 后 `read` 只回 "binary file"，会如实拒绝处理。
     #
-    # 它们依赖一个含 Python（python-docx）的运行时；**本包不自带 Python**，由环境变量
-    # DSH_PRIMARY_RUNTIME 供给 —— 启动器会探测 ~/.dsh/dsh-runtimes/dsh-primary-runtime，
-    # 探测不到就不设该变量，下面两行随之禁用（不影响 profile 正常激活）。
+    # tool-office / skill-office 的转换引擎是随包分发的 @deepseek-ai/libreoffice-kit
+    # （内含 LibreOffice 运行时），**不依赖系统 Python**，故两者不设门控；
+    # 只有 workspace-dependencies（可选增强）跟随 DSH_PRIMARY_RUNTIME 开关。
+    - id: tool-office
+      name: '@deepseek-ai/dsh-tool-office'
     - id: workspace-dependencies
       name: '@deepseek-ai/dsh-tool-workspace-dependencies'
       disabled: !!js "!process.env.DSH_PRIMARY_RUNTIME"
@@ -47,7 +50,6 @@
         source: !!js "process.getBuiltinModule('node:path').resolve(process.env.DSH_PRIMARY_RUNTIME)"
     - id: skill-office
       name: '@deepseek-ai/dsh-skill-office'
-      disabled: !!js "!process.env.DSH_PRIMARY_RUNTIME"
       config:
         # 技能资源用**本包自带**那份 assets/（0.2.1 起 assetRoot 已可选，这里显式指定以固定到本包）。
         # 推导依据：process.execPath = <包根>/program/node/node.exe，
@@ -148,7 +150,7 @@
     # 生效的 biz 段形如（init.cmd 会自动插入到 config 下）：
     #   biz:
     #     artifactMaxBytes: 2097152        # 单个 SDK 制品字节上限（2 MiB）；上传超限 400
-    #     authorizeTimeoutMs: 2000         # 业务方 authorize 回调超时（毫秒）；超时按拒绝处理
+    #     authorizeTimeoutMs: 5000         # 业务方 authorize 回调超时（毫秒）；超时按拒绝处理
     #     adminPasswordHash: 'scrypt$<salt_hex 32>$<hash_hex 64>'
     #     sessionTtlMs: 28800000           # 管理台会话有效期（8h）
 

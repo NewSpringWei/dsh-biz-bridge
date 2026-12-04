@@ -14,8 +14,12 @@ import type { AuditLog } from './audit.ts'
 import type { CapabilityRow } from './capability-store.ts'
 import { AuthModeMismatchError, AuthorizeDeniedError } from '../shared/errors.ts'
 
-/** 默认确认超时（文档 §7：biz.authorizeTimeoutMs 默认 2000ms）。 */
-export const DEFAULT_AUTHORIZE_TIMEOUT_MS = 2000
+/**
+ * 默认确认超时（文档 §7：biz.authorizeTimeoutMs 默认 5000ms）。
+ * 2s 在冷启动 / 首次编译的授权端点上容易踩线，而超时按 fail-closed 处理，
+ * 表现为「部署后第一次真实对话莫名 403」——默认值放宽到 5s（复盘 P1-5）。
+ */
+export const DEFAULT_AUTHORIZE_TIMEOUT_MS = 5000
 
 export interface AuthorizeInput {
   clientId: string

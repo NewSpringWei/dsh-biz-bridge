@@ -191,7 +191,7 @@ export const DEFAULTS = {
   biz: {
     capabilitiesDir: '',
     artifactMaxBytes: 2 * 1024 * 1024,
-    authorizeTimeoutMs: 2000,
+    authorizeTimeoutMs: 5000,
     adminPasswordHash: '',
     sessionTtlMs: 8 * 60 * 60 * 1000,
   },
@@ -233,7 +233,7 @@ export interface RuntimeLayout {
   workspaceDir: string
   /** client 公钥表目录：clients.json + <clientId>.pem，运行期热重载（见 core/clients-store.ts）。 */
   clientsDir: string
-  /** SDK 制品落盘根（P4）：<runtime>/capabilities/<client>/<capability>/<version>/sdk.js。 */
+  /** SDK 制品落盘根（P4）：<runtime>/capabilities/<capability>/<version>/sdk.js。 */
   capabilitiesDir: string
   /** SQLite 文件（位于 dataDir 下）。 */
   dbFile: string

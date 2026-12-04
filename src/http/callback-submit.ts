@@ -16,7 +16,7 @@ import { validateSubmitInput } from '../core/submission.ts'
 import { internalSessionId } from '../shared/session-id.ts'
 import { nowIso } from '../core/db.ts'
 import { discardInbound, downloadInbound, recordInbound } from '../core/attachment-flow.ts'
-import { toAttachmentEntry } from '../core/attachments.ts'
+import { inboundDirFor, toAttachmentEntry } from '../core/attachments.ts'
 import { writeJson } from './http-util.ts'
 
 /**
@@ -44,13 +44,18 @@ export async function enqueueCallback(
     taskId,
     requests: input.attachmentRequests,
   })
+  // 本轮附件目录直接写进执行 prompt（复盘 P1-8 根治）；回调任务在调度器里执行，
+  // 这里入队时就把路径固化下来，模型不必 glob 猜「最新」目录。
+  const runPrompt = prepared.length > 0
+    ? `${input.prompt}\n\n## 本轮附件\n本轮附件目录（相对会话工作区）：${inboundDirFor(taskId)}\n只读取该目录内的文件；不要扫描 attachments/inbound 下的其它历史目录，找不到就如实说明。`
+    : input.prompt
   runtime.db.createTask({
     id: taskId,
     clientId: input.clientId,
     bizId: input.bizId,
     replaySeq: 0,
     sessionId: sid,
-    prompt: input.prompt,
+    prompt: runPrompt,
     type: 'callback',
     params: input.params,
     callbackUrl: input.callbackUrl,

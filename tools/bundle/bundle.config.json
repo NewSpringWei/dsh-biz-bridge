@@ -6,5 +6,8 @@
   "nodeSource": "",
   "nodeDistMirror": "https://nodejs.org/dist",
   "out": "dist",
-  "work": ".work"
+  "work": ".work",
+  "nginxVersion": "1.30.8",
+  "nginxDistMirror": "https://nginx.org/download",
+  "nginxSource": ""
 }

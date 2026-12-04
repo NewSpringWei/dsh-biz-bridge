@@ -340,6 +340,21 @@ failIf(!existsSync(pluginTgz),
   `插件包不存在：${pluginTgz}\n  先执行：pnpm install && pnpm build && npm run release`)
 failIf(!existsSync(join(templateDir, 'cordis.patch.yml')), `缺模板：${templateDir}`)
 
+// 插件包是发布时预生成的（release/*.tgz），本构建器只做复制。若忘了重建 tgz，
+// 部署包里会静默带入上一次发布的旧 lib —— 这里用入口散列把这次教训钉死。
+function tgzEntrySha256(tgz, entry) {
+  const r = spawnSync('tar', ['-xOf', tgz, entry], { maxBuffer: 64 * 1024 * 1024 })
+  return r.status === 0 && r.stdout && r.stdout.length ? createHash('sha256').update(r.stdout).digest('hex') : null
+}
+for (const rel of ['lib/index.mjs', 'lib/panel.mjs']) {
+  const builtFile = join(codeRoot, rel)
+  if (!existsSync(builtFile)) continue
+  const packedSha = tgzEntrySha256(pluginTgz, `package/${rel}`)
+  failIf(!packedSha, `插件包内缺 ${rel}：${pluginTgz}`)
+  failIf(packedSha !== createHash('sha256').update(readFileSync(builtFile)).digest('hex'),
+    `插件包已过期：${pluginTgz} 里的 ${rel} 与 code/${rel} 不一致\n  先执行：node scripts/release.mjs（重建 release/*.tgz）再打包`)
+}
+
 function failIf(cond, m) { if (cond) fail(m) }
 
 const pkgName = `dsh-biz-bridge-${pluginVersion}-${cfg.platform}`

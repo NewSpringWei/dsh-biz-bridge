@@ -25,7 +25,7 @@
 
 | 防护 | 说明 | 配置 |
 |------|------|------|
-| 请求签名 | RSA-SHA256 + 时间戳窗口 + nonce 防重放；未知 client 401 | `auth` |
+| 请求签名（平台 API） | `/bizbridge/api/v1/*` 走 RSA-SHA256 + 时间戳窗口 + nonce 防重放；未知 client 401 | `auth` |
 | 权限隔离 | `stream`/`callback`/`admin` 三类 scope；跨 client 读写 403/404 | `auth.clients[].scope` |
 | 方法/协议 | 业务接口仅 POST；URI 仅 `http(s)` | 内置 |
 | SSRF | 拒绝内网/环回/链路本地地址，判定在 IP 字节层（含 IPv4 映射、NAT64、6to4）；重定向逐跳校验；同样约束 `callback_url` | `attachments.denyInternalHosts`、`maxRedirects` |
@@ -35,9 +35,11 @@
 | 出站防泄露 | 默认排除密钥类文件（目录 + glob） | `attachments.outbound.exclude`、`sensitivePatterns` |
 | 出站完整性 | 登记时记 SHA256，下载时校验，内容变更即拒绝 | 内置 |
 | 错误脱敏 | 对外错误不含内部会话 ID | 内置 |
-| 内容不可信声明 | 写入 agent 系统提示词，并附加在每条用户消息前 | `security.policySection` |
+| 内容不可信声明 | 写入 agent 系统提示词（稳定指令层），不逐条追加到用户消息 | `security.policySection` |
 | 工具限制 | 在桥接会话作用域内移除指定工具能力 | `security.denyTools` |
-| 沙箱模式 | `read-only` 时 DSH 拒绝该会话的一切写入与删除 | `security.sandboxMode` |
+| 沙箱模式 | `read-only` 时 DSH 拒绝该会话的一切写入与删除；依赖宿主提供 `sandboxPolicy` 服务，缺失时只告警、不生效 | `security.sandboxMode` |
+
+> **范围**：上表的「请求签名」只覆盖平台 API（`/bizbridge/api/v1/*`）。能力平台 `/bizbridge/cap/...` 路由不做 RSA 验签——`clientId` 取自请求自报（`body.clientId` / 路径段 / `x-client-id`），授权只靠 client 有效 + 客户端分配（grant）+ 制品指纹匹配。
 
 后三项注册在每个桥接会话自己的作用域（`agent.ctx` / 会话事件）上，不影响同进程的其它 agent。
 其中**工具限制与沙箱模式是能力型约束**（不看模型是否配合），内容声明只是文本层纵深。
@@ -57,7 +59,7 @@
 | 主体 / 资产 | 说明 |
 |---|---|
 | 管理员 | 经 `/bizbridge/admin` 管理台登录（密码哈希换会话 Cookie），或持 `admin` scope 的 RSA client |
-| 业务客户端 | 持 client 私钥，签名调用 `/bizbridge/cap/<client>/<slug>/chat|upload`；能调哪些能力还受**客户端分配（grant）**约束 |
+| 业务客户端 | 调用 `/bizbridge/cap/<client>/<slug>/chat|upload`；**该路由不做 RSA 验签**，client 段由请求方自报；能调哪些能力还受**客户端分配（grant）**与制品指纹约束 |
 | SDK 制品 | 会被业务前端**浏览器执行**的 `sdk.js`（按能力 × 版本落盘），是代码而非数据 |
 | 提示词模板 | 直接决定 agent 的角色与输出，是可信配置资产；与 SDK 制品各自独立版本轴 |
 | 用量与审计 | token 计量与管理操作审计，是成本控制与事后追责的依据 |
@@ -66,10 +68,11 @@
 |------|------|------|
 | 管理面未授权访问 | 密码只存 scrypt 哈希；登录成功发 `HttpOnly` 会话 Cookie（默认 8h）；**哈希为空即不开放密码登录**（fail-closed），只认 `admin` scope 的 RSA client；管理面所有写操作都是 `POST` | `biz.adminPasswordHash`、`biz.sessionTtlMs` |
 | 管理台被直接暴露公网 | 默认监听 `127.0.0.1`；对外时前置 TLS 反代并加访问控制，不要把服务端口直接映射公网 | `webServer.host/port`、部署侧 |
-| 恶意 / 误投 SDK 制品 | 制品上传有 2 MiB 上限；`sdk.js` 按**已发布制品的 sha256 指纹**锁定（`?fp=sha256:<指纹>`），不符 403 `E_SDK_FINGERPRINT_MISMATCH`；制品更新后旧指纹回 `x-sdk-stale: 1`，由 SDK 触发页面重拉 | `biz.artifactMaxBytes`、制品指纹 |
+| 恶意 / 误投 SDK 制品 | 制品上传有 2 MiB 上限；`sdk.js` 按**已发布制品的 sha256 指纹**锁定（`?fp=sha256:<指纹>`）：`fp` 缺失或格式非法 403 `E_SDK_FINGERPRINT_INVALID`；指纹不符回 200 + `x-sdk-stale: 1`（返回自愈重拉脚本，由 SDK 触发页面重拉）；chat/upload 携带不符指纹才 403 `E_SDK_FINGERPRINT_MISMATCH` | `biz.artifactMaxBytes`、制品指纹 |
 | 提示词模板被误改 / 无法追溯 | 三态冻结：草稿可编辑；已发布内容**不可修改**，要改须另存新草稿；生效指针只能指向已发布版本且可回切；所有管理操作落审计（actor / 动作 / 对象 / 时间） | 管理台、`biz_prompt`、审计表 |
-| 业务方越权调用他人能力 | `/cap/<client>/<slug>` 的 client 段必须与签名 client 一致；能力还需显式客户端分配（grant）；阻断式 authorize 回调超时按**拒绝**处理（fail-closed），不默认放行 | `capability-grant`、`biz.authorizeTimeoutMs` |
-| authorize / 回调地址被用作探针 | 出站遵守入站同一套 SSRF 规则：拒绝内网 / 环回 / 链路本地（含 IPv4 映射、NAT64、6to4 写法），重定向逐跳校验；内网联调需显式放开 | `attachments.denyInternalHosts`、`allowInternalCallbackHosts`、`maxRedirects` |
+| 业务方越权调用他人能力 | 能力需显式客户端分配（grant）且 client 状态有效；阻断式 authorize 回调超时按**拒绝**处理（fail-closed），不默认放行。`/cap` 路由的 client 段仅用于定位，不代表验签身份（该路由不做 RSA 验签，见上） | `capability-grant`、`biz.authorizeTimeoutMs` |
+| 回调地址被用作探针 | `callback_url` 出站遵守入站同一套 SSRF 规则：拒绝内网 / 环回 / 链路本地（含 IPv4 映射、NAT64、6to4 写法），重定向逐跳校验；内网联调需显式放开 | `attachments.denyInternalHosts`、`allowInternalCallbackHosts`、`maxRedirects` |
+| authorize 地址被用作探针 | `authorize_url` 当前**不做 host 校验**（内网 / 环回地址同样放行），需在网络层限制其可达范围 | 部署侧 |
 | 能力链路的内容注入 | 模板是可信配置，但**用户输入与附件仍按不可信处理**——内容不可信声明与工具 / 沙箱约束在能力会话同样生效 | `security.policySection`、`denyTools`、`sandboxMode` |
 | 成本失控 | token 用量按能力 / client 计量并落库，管理台可查；撤销某能力的客户端分配即可收敛调用面 | 用量表、grants |
 

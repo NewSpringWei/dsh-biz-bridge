@@ -11,9 +11,30 @@
 ## 基础信息
 
 - **统一前缀**：由宿主 `webServer` 承载，示例地址 `http://127.0.0.1:42731/bizbridge`
-- **请求格式**：全部 POST（除 `GET /static/*`），`Content-Type: application/json`
-- **认证**：每个 POST 请求需携带签名头（见下方签名协议）
+- **请求格式**：业务接口统一 `POST`，`Content-Type: application/json`；`GET`/`HEAD` 仅用于静态资源、管理台页面、能力 SDK 下发与附件/制品下载，管理会话登出为 `DELETE`（见下方「非 POST 端点」）
+- **认证**：每个业务 POST 请求需携带签名头（见下方签名协议）；免签名端点见下方「免签名端点」
 - **错误响应**：统一结构 `{ "error": { "code": string, "message": string, "details": object } }`
+
+**非 POST 端点**
+
+| 方法与路径 | 作用 | 认证 |
+|------------|------|------|
+| `GET` / `HEAD` `/bizbridge/static/*` | 第一方参考页面与静态资产；非 `GET`/`HEAD` 返回 405 `INVALID_REQUEST` | 免签名 |
+| `GET` / `HEAD` `/bizbridge/admin`（含 `/admin/`、`/admin/login`） | 管理台页面（SPA）；非 `GET`/`HEAD` 返回 404 | 免签名（仅本机/内网来源） |
+| `GET` `/bizbridge/cap/<slug>/sdk.js` | 能力 SDK 下发（见「能力平台」） | 免签名（指纹在 handler 内校验） |
+| `GET` `/bizbridge/api/v1/attachments/{id}` | 附件下载（GET 方式，见 §14.3.1） | RSA 签名（`HTTP_METHOD=GET`、空体摘要） |
+| `GET` `/bizbridge/api/v1/admin/capabilities/artifact/download` | 管理台制品下载 | admin 会话 Cookie（非 RSA scope） |
+| `DELETE` `/bizbridge/api/v1/admin/session` | 管理会话登出（登录为 `POST`） | admin 会话 Cookie |
+
+**免签名端点**
+
+以下入口不要求 RSA 签名（页面与静态资源见上表），各自另有安全约束：
+
+| 端点 | 安全约束 |
+|------|----------|
+| `POST /bizbridge/api/v1/sync` | 同源校验：`Origin` 与 `Host` 不同或 `Sec-Fetch-Site: cross-site` → 403；不接受任何参数（见 §16） |
+| `POST /bizbridge/api/v1/callback-test/receive` | 仅调度器内部投递，需内部令牌头 `X-Bridge-Internal-Token`，不对外（见 §13.1） |
+| `POST` / `DELETE /bizbridge/api/v1/admin/session` | 登录/登出；仅本机/内网来源 + 同源校验（见「管理面端点」） |
 
 ## 签名协议
 
@@ -184,7 +205,7 @@
 | 字段 | 类型 | 必填 | 说明 |
 |------|------|------|------|
 | `page` | number | 否 | 页码（从 1 开始，默认 1） |
-| `page_size` | number | 否 | 每页条数（默认 20） |
+| `page_size` | number | 否 | 每页条数（默认 20，取值 1-100；越界返回 400 `INVALID_REQUEST`） |
 | `status` | string | 否 | 状态筛选（`queued`/`received`/`processing`/`completed`/`failed`/`callback_failed`/`cancelled`） |
 | `type` | string | 否 | 类型筛选（`stream`/`callback`） |
 | `client_id` | string | 否 | 客户端筛选（仅 admin 可用；业务级自动锁定为自身） |
@@ -285,7 +306,7 @@
 | 字段 | 类型 | 必填 | 说明 |
 |------|------|------|------|
 | `page` | number | 否 | 页码（默认 1） |
-| `page_size` | number | 否 | 每页条数（默认 20） |
+| `page_size` | number | 否 | 每页条数（默认 20，取值 1-100；越界返回 400 `INVALID_REQUEST`） |
 
 ### 响应体（200）
 
@@ -306,7 +327,7 @@
 }
 ```
 
-`stage` 取值：`received` → `processing` → `chunk` / `completed` / `failed` / `cancelled`。
+`stage` 取值：`attachments` → `received` → `processing` → `chunk` / `completed` / `failed` / `cancelled`；回调任务另有 `callback`（投递 / 重试 / redeliver）。
 
 ---
 
@@ -324,14 +345,12 @@
 {
   "task_id": "uuid",
   "status": "cancelled",
-  "cancelled": true,
   "needAgentCancel": false
 }
 ```
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
-| `cancelled` | boolean | 是否成功修改状态 |
 | `needAgentCancel` | boolean | 是否需要通知 agent 中止（取消 processing 任务时为 true，业务级/管理级均可） |
 
 ### 约束与错误情况
@@ -444,7 +463,7 @@
 
 ```json
 {
-  "system": { "status": "ok", "version": "0.1.1", "uptime": 3600 },
+  "system": { "status": "ok", "version": "0.1.0", "uptime": 3600 },
   "tasks": {
     "stream": { "total": 100, "success": 95, "failed": 5, "success_rate": 0.95 },
     "callback": { "total": 200, "success": 190, "failed": 10, "success_rate": 0.95 }
@@ -453,6 +472,8 @@
   "callback": { "callback_failed": 1, "avg_retry_count": 1.5 }
 }
 ```
+
+> 注：`system.version` 当前为代码内固定的 `"0.1.0"`，不随 `package.json` 的版本号变化；`uptime` 为进程运行秒数。
 
 ---
 
@@ -544,7 +565,7 @@
 | 字段 | 类型 | 必填 | 说明 |
 |------|------|------|------|
 | `page` | number | 否 | 页码（从 1 开始，默认 1） |
-| `page_size` | number | 否 | 每页条数（默认 20） |
+| `page_size` | number | 否 | 每页条数（默认 20，取值 1-100；越界返回 400 `INVALID_REQUEST`） |
 
 ### 响应体（200）
 
@@ -567,7 +588,7 @@
 | `messages[].content` | string | 纯文本内容（仅取 `text` 块；tool 调用等其它块不投影） |
 | `messages[].usage` | object \| null | 仅 assistant 消息有值，取自事件 `usage` |
 | `messages[].seq` | number \| null | 会话事件序号 |
-| `messages[].timestamp` | number \| null | 事件时间（毫秒）；当前恒为 `null` |
+| `messages[].timestamp` | number \| null | 事件时间（毫秒）；事件未携带 `time` 时为 `null` |
 
 ### 约束与错误情况
 
@@ -661,6 +682,7 @@
 - **拉取时机**：`stream` 在提交时、`callback` 在入队时完成下载落盘（预签名 URI 有有效期，
   不能拖到执行期）。拉取失败 → 本次提交同步报错，任务不入库、不入队。
 - `replay` 会**继承**原回调任务的入站附件账本（字节仍在原落盘目录，不复制）。
+- **能力 chat 的内部形式**：能力 SDK 直传的附件在能力 `chat` 内会被编码成 `bridge-upload:<id>`，由桥接进程内暂存直接读取；该形式仅内部使用，本节公共 `/stream`、`/callback` 的 `uri` 仍必须是 `http(s)` 绝对 URL。
 
 **落盘位置**（相对 client 工作目录）：
 
@@ -676,7 +698,7 @@
 覆盖 IPv4 私有段、IPv6 ULA/链路本地/多播、**IPv4 映射与 NAT64/6to4 形式**（如
 `http://[::ffff:7f00:1]/`）、以及 `localhost`/`*.local`/`*.internal`。重定向链最多
 `attachments.maxRedirects`（默认 5）跳，**每跳都重新校验目标 host**。同一开关也约束
-回调接口的 `callback_url`（见 §5.2）。
+回调接口的 `callback_url`（见 §14.1 SSRF 防护 / §2 请求体 `callback_url`）。
 
 ### 14.2 附件清单条目
 
@@ -756,7 +778,7 @@ X-Client-Id / X-Timestamp / X-Nonce / X-Signature
 |--------|------|
 | `Content-Type` | 该附件的媒体类型（未知为 `application/octet-stream`） |
 | `Content-Length` | 字节数 |
-| `Content-Disposition` | `attachment; filename="…"; filename*=UTF-8''…`（非 ASCII 名按 RFC 5987） |
+| `Content-Disposition` | `attachment; filename="…"; filename*=UTF-8''…`；`filename=` 与 `filename*` 都是百分号编码值（`filename=` 不是 RFC 6266 的 quoted-string 原值，含空格会编码），非 ASCII 名按 RFC 5987 给出 `filename*` |
 | `Cache-Control` | `no-store` |
 
 | 条件 | 结果 |
@@ -776,8 +798,11 @@ DSH 不提供"本会话产物清单"，插件用**任务执行前后的工作目
 1. 执行前记录 `相对路径 → (字节数, mtime)`；
 2. 执行后重扫，**新增或指纹变化**的文件即本任务产物（按路径排序）；
 3. 超单个文件字节上限或超单任务产物个数上限的文件**不登记**（只写运行日志）；
-4. 快照跳过名为 `attachments`、`node_modules`、`.git` 的目录（`attachments` 是入站落盘区，
-   不是产物），并**跳过符号链接**；遍历条目上限 5000。
+4. 快照默认跳过名为 `attachments`、`node_modules`、`.git`、`.ssh`、`.aws`、`.kube`、`.gnupg`、
+   `.docker` 的目录/文件名（`attachments` 是入站落盘区，不是产物），并**跳过符号链接**；
+   命中 `sensitivePatterns` 的敏感文件（默认 `.env*`、`*.pem`、`*.key`、`*.p12`、`*.pfx`、
+   `*.jks`、`*.keystore`、`*.shadow`）**不登记为产物**；遍历条目上限 5000。
+   排除目录与敏感文件模式可分别由 `attachments.outbound.exclude` / `attachments.outbound.sensitivePatterns` 配置覆盖。
 
 **边界**：只覆盖 agent 在**自身工作目录**（`<runtime>/workspace/<clientId>/`）内的写入；
 写到工作目录之外的文件不会被发现，也不会被回传。产物**不做复制**，下载接口按原路径读取。
@@ -870,6 +895,26 @@ DSH 不提供"本会话产物清单"，插件用**任务执行前后的工作目
 
 ---
 
+## 17. 接入测试端点（admin）
+
+管理台「接入测试」页使用的**进程内代调用**接口：不经过回环 HTTP、不使用业务私钥；身份由管理台选定的 `clientId` 生成——该 client 必须存在、启用，且已登记对应的 `stream` / `callback` scope，否则拒绝，管理员身份不会放宽业务权限。接入测试产生的任务与真实请求同源可审计。
+
+**认证**：与「管理面端点」一致，可用 admin 会话 Cookie；`stream` / `capability/chat` 两条 SSE 直通仅 Cookie 会话可用，其余 JSON 端点也接受持 `admin` scope 的 RSA 签名调用。Cookie 会话路径额外要求本机/内网来源 + 同源校验。
+
+| 方法与路径 | 作用 |
+|------------|------|
+| `POST /api/v1/admin/integration/stream` | 流式试跑：与 `POST /api/v1/stream` 同一条 SSE 链路，仅身份来源不同 |
+| `POST /api/v1/admin/integration/callback` | 回调入队：与 `POST /api/v1/callback` 同一份实现 |
+| `POST /api/v1/admin/integration/callback-trace` | 回调追踪：按 `taskId` 读取测试接收器的内存投递记录（30 分钟 TTL） |
+| `POST /api/v1/admin/integration/models` | 模型目录（同 §11） |
+| `POST /api/v1/admin/integration/sync` | 模型配置同步（同 §16） |
+| `POST /api/v1/admin/integration/capability/sdk` | 能力接入测试：按 `clientId` + `slug` 返回生效制品内容、指纹与 `uploadUrl` / `chatUrl` |
+| `POST /api/v1/admin/integration/capability/chat` | 能力接入测试：代调用能力对话（SSE），跳过浏览器指纹与业务方 `authorize` |
+
+> 请求体在业务接口字段之外额外带 `clientId`；能力测试另收 `slug` 与可选 `promptVersion`（草稿版本可供发布前预览），`sessionId` / `bizId` 也接受 camelCase 形式。
+
+---
+
 ## 错误码全集
 
 所有错误响应结构：`{ "error": { "code": string, "message": string, "details": object } }`
@@ -909,19 +954,18 @@ DSH 不提供"本会话产物清单"，插件用**任务执行前后的工作目
 ## 任务状态流转
 
 ```
-callback:  queued → received → processing → completed
-                                     ↓          ↓
-                                  failed    callback_failed
-                                     ↓
-                                 cancelled
+callback:  queued → processing → completed → callback_failed
+                        ↓
+                     failed
 
 stream:    received → processing → completed
-                         ↓          ↓
-                      failed    cancelled
+                           ↓
+                        failed
 ```
 
-- `callback_failed`：回调 POST 到 `callback_url` 失败且重试耗尽
-- `cancelled`：客户端断连 / 业务级取消 / 管理级取消
+- `callback_failed`：回调 POST 到 `callback_url` 失败且重试耗尽；只能由 `completed` 转入
+- `cancelled`：客户端断连 / 业务级取消 / 管理级取消；仅由 `queued` / `received` / `processing` 转入，终态不可再取消
+- `received` 仅流式任务的状态（`stream` 建库即 `received`）；回调任务建库即 `queued`、认领后直接转 `processing`，不经过 `received`——回调侧只存在 `received` **日志阶段**（见 §5）
 
 ---
 
@@ -961,12 +1005,16 @@ stream:    received → processing → completed
 
 | 方法与路径 | 作用 |
 |------------|------|
-| `GET /bizbridge/cap/<slug>/sdk.js?fp=sha256:<指纹>` | 下发当前已发布制品；`fp` 与已发布制品 sha256 **不符**时 403 `E_SDK_FINGERPRINT_MISMATCH`；制品已被新版本替换时返回 200 + `x-sdk-stale: 1`，SDK 据此重拉 |
+| `GET /bizbridge/cap/<slug>/sdk.js?fp=sha256:<指纹>` | 下发当前已发布制品；`fp` 格式非法（不匹配 `^sha256:[0-9a-f]{64}$`）时 403 `E_SDK_FINGERPRINT_INVALID`；与当前已发布制品 **不符**（浏览器持有旧版本）时返回 200 + `x-sdk-stale: 1` + 自愈重载脚本，SDK 据此重拉 |
 | `POST /bizbridge/cap/<slug>/chat` | BFF：client → 客户端分配（grant）→ 指纹 → 业务方 authorize 回调 → agent → SSE 回传 |
 | `POST /bizbridge/cap/<slug>/upload?name=<文件名>` | SDK 直传附件；暂存于桥接进程内，`chat` 用返回的 id 引用（业务后端不参与文件中转） |
 
 > 旧形态 `/bizbridge/cap/<client>/<slug>/…` 仍兼容，路径里的 client 段作为请求的缺省 clientId。
 > 能力包结构、SDK 三层结构与发布流程见 [`capabilities/README.md`](../capabilities/README.md)。
+
+> 指纹校验的失败分工：`sdk.js` 只对**格式**报 403 `E_SDK_FINGERPRINT_INVALID`，指纹与制品不符走上面的 200 + `x-sdk-stale: 1` 自愈；`chat` / `upload` 的 `sdkFingerprint` 格式非法同样 403 `E_SDK_FINGERPRINT_INVALID`，与已发布制品不符则 403 `E_SDK_FINGERPRINT_MISMATCH`（均发生在触达业务系统与 agent 之前）。
+
+> BFF 请求体（`bff/req/1`）、`upload` 的请求/响应字段（`x-file-name`、`{ok,id,name,mime,bytes,sha256}`）、业务方 `authorize` 回调契约与能力错误码（`E_AUTH_MODE_MISMATCH` / `E_AUTHORIZE_DENIED` / `E_SDK_FINGERPRINT_MISMATCH` / `E_CAPABILITY_NOT_FOUND`）的字段级说明以 [`capabilities/README.md`](../capabilities/README.md) 为准（管理台「工具 → 接入说明」展示同一份内容），本文档不重复展开。
 
 ### 管理面端点
 
@@ -979,7 +1027,7 @@ stream:    received → processing → completed
 | `/admin/capabilities` | `list` / `get` / `create` / `update` / `publish` / `activate` / `versions` / `disable` / `delete` |
 | `/admin/capabilities/prompt` | `list` / `save`（新建草稿）/ `update`（仅草稿）/ `publish` / `activate`（仅已发布）/ `resolve`（按运行时顺序解析生效模板） |
 | `/admin/capabilities/artifact/publish` | 制品直传：`publish`（上传并登记）/ `activate` / `rollback` |
-| `/admin/capabilities/artifact/list` | 列出某能力的制品版本；下载走 `/admin/capabilities/artifact/download` |
+| `/admin/capabilities/artifact/list` | 列出某能力的制品版本；下载为 **GET** `/admin/capabilities/artifact/download?id=…`，认证是 admin 会话 Cookie（非 RSA scope），且仅本机/内网来源 + 同源请求可访问 |
 | `/admin/capabilities/grants` | 客户端分配：`list` / `grant` / `revoke` |
 | `/admin/clients` | client 管理：`list` / `setStatus`（启用/停用）/ `create` / `update` |
 | `/admin/audit` | 管理操作审计分页（`page`） |

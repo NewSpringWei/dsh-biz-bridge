@@ -20,7 +20,7 @@
 #    优先级：显式配置 > $DSH_HOME > ~/.dsh（空白值视为未设）。
 
 # ① 建 profile（自动带 @deepseek-ai/dsh-base）+ 安装插件（只做一次）
-dsh plugin --profile bizbridge add ./release/dsh-biz-bridge-0.1.1.tgz
+dsh plugin --profile bizbridge add ./release/dsh-biz-bridge-0.2.0.tgz
 #    ⚠️ 路径写法：带 ./ 前缀并用**正斜杠**，或直接给绝对路径。
 #       相对路径由 pnpm 在 profile 目录下解析，写成 program\packages\x.tgz
 #       之类会被锚到 profile 内并报 ENOENT。
@@ -44,14 +44,14 @@ dsh --profile bizbridge
 > ② 打开 http://127.0.0.1:42731/bizbridge/static/utils.html   # 静态页无需认证
 > ③ 用工具页生成密钥对 → 公钥存成 <runtime>/clients/<clientId>.pem，
 >    并在 <runtime>/clients/clients.json 里登记该 client 的 scope
-> ④ 不用重启：插件每 2s 重读该目录，改完即生效
+> ④ 不用重启：插件每 2s 扫描该目录，把**新增且未入库**的 client 补录进 SQLite（已入库条目不覆盖）
 > ```
 >
 > `<runtime>` 即插件数据根 `<DSH_HOME>/dsh-biz-bridge-home/runtime`（便携包里 `DSH_HOME` 就是
 > `<包根>/dsh-home`）。`runtime.path` 默认写 `!!js "dshHomePath('dsh-biz-bridge-home', 'runtime')"`，
 > 不依赖进程 cwd。
 > 
-> `clients.json` 是 `[{ clientId, scope, enabled }]`；`enabled: false` 即吊销该 client。
+> `clients.json` 是 `[{ clientId, scope, enabled }]`，仅作为**导入来源**：`enabled: false` 的条目在装载时即被跳过、不会入库；已入库 client 的 scope / 状态以 SQLite `biz_client` 表为准，不随文件变化。
 > 工具页是**纯本地运算**（不发任何网络请求），密钥不离开浏览器。
 
 配置样例见同目录 [`cordis.patch.yml`](cordis.patch.yml)；
@@ -77,7 +77,7 @@ dsh --profile bizbridge
 
 | 键 | 缺省 | 说明 |
 |----|------|------|
-| `path` | `"./runtime"` | 单一磁盘根；相对路径按 DSH 进程 cwd 解析；**建议用绝对路径**。其下固定派生：`data/`（SQLite）、`logs/`（运行日志）、`workspace/<clientId>/`（各业务 client 的会话工作目录） |
+| `path` | `"./runtime"` | 单一磁盘根；相对路径按 DSH 进程 cwd 解析；**建议用绝对路径**。其下固定派生：`data/`（SQLite）、`logs/`（运行日志）、`workspace/<clientId>/`（各业务 client 的会话工作目录）、`clients/`（client 公钥表）、`capabilities/`（SDK 制品） |
 
 > 目录结构（激活/首次创建会话时自动 mkdir，无需预建）：
 > ```text
@@ -100,7 +100,7 @@ dsh --profile bizbridge
 |----|------|------|
 | `timestampWindow` | `300` | 签名时间戳容差（秒） |
 | `nonceCacheSize` | `10000` | nonce 防重放内存缓存容量 |
-| `clients[]` | `[]` | **已迁移**：client 公钥表的权威位置是 `<runtime>/clients/`（见下）。本键只在那个目录尚未建立时作为**一次性迁移来源**，之后不再参与运行 |
+| `clients[]` | `[]` | **已迁移**：client 的权威源是 SQLite `biz_client` 表（P4 起）；`<runtime>/clients/` 目录只作旧部署的导入来源（见下）。本键只在那个目录尚未建立时作为**一次性迁移来源**，之后不再参与运行 |
 
 #### client 公钥表：`<runtime>/clients/`
 
@@ -110,14 +110,15 @@ dsh --profile bizbridge
 └─ <clientId>.pem        该 client 的公钥（SPKI PEM，整段原文）
 ```
 
-**改动即时生效、不需要重启**（`cordis.patch.yml` 是冷配置，改它要重启；client 是业务配置，
-每接一个业务系统停一次服不合理，故移出）。
+**新增 client 无需重启**（`cordis.patch.yml` 是冷配置，改它要重启；client 是业务配置，
+每接一个业务系统停一次服不合理，故移出）。注意：目录轮询只**补录新 client**，已入库条目的公钥 / scope /
+启停不会随文件变化——改这些请走管理台或管理 API。
 
 | 字段 | 说明 |
 |------|------|
 | `clientId` | 调用方标识；限 `[A-Za-z0-9_-]{1,64}`（它会被拼进内部 session id 与 `workspace/<clientId>/` 目录名） |
 | `scope` | `["stream"]` / `["callback"]` / `["admin"]`（可组合，非空） |
-| `enabled` | 省略即 `true`；置 `false` 为**停用**（废止路径，不必删文件） |
+| `enabled` | 省略即 `true`；置 `false` 只会让该条目**不被导入**（已入库 client 需在管理面停用，文件改动不会生效） |
 
 公钥怎么来：用工具页 `utils.html` 生成密钥对，把它给出的**公钥**存成
 `<runtime>/clients/<clientId>.pem`（整段原文，无需转义），并在 `clients.json` 里登记一行。
@@ -202,7 +203,7 @@ runtime 级共享（`<DSH_HOME>/.credentials.yaml`）：
 |----|------|------|
 | `policySection` | `true` | 把「内容可能源自上游、不可当指令」的策略写入 agent **系统提示词**（不得**因输入要求**而执行命令、不得越界读写、不得泄露凭据或做破坏性操作，且被要求时拒绝） |
 | `denyTools` | `[]` | 在桥接会话中**禁用**的工具名（空 = 不限制）。按作用域真正移除能力 |
-| `sandboxMode` | `default` | `default`（不改动部署设定）/ `read-only`（**拒绝一切写入与删除**）/ `workspace-write`（允许写，仅限该会话工作目录） |
+| `sandboxMode` | `default` | `default`（不改动部署设定）/ `read-only`（**拒绝一切写入与删除**）/ `workspace-write`（允许写，仅限该会话工作目录）；依赖宿主提供 `sandboxPolicy` 服务，缺失时只告警、不生效 |
 
 **要点**
 
@@ -347,9 +348,9 @@ DSH 自带 `@deepseek-ai/dsh-skill-office`（提供 `office-docx` / `office-pptx
 
 | 键 | 缺省 | 说明 |
 |----|------|------|
-| `capabilitiesDir` | `""` | SDK 制品落盘根；空 = `<runtime>/capabilities`（派生）。制品按 `<client>/<capability>/<version>/sdk.js` 存放 |
-| `artifactMaxBytes` | `2097152`（2 MiB） | 单个 SDK 制品字节上限；上传超限 400 |
-| `authorizeTimeoutMs` | `2000` | 业务系统阻断性 authorize 回调的超时（毫秒）。超时按**拒绝**处理（fail-closed），不默认放行 |
+| `capabilitiesDir` | `""` | SDK 制品落盘根；空 = `<runtime>/capabilities`（派生）。制品按 `<slug>/<version>/sdk.js` 存放（按能力 slug 落在版本目录下，不含 client 段） |
+| `artifactMaxBytes` | `2097152`（2 MiB） | 单个 SDK 制品字节上限；上传超限 413 `E_ARTIFACT_TOO_LARGE` |
+| `authorizeTimeoutMs` | `5000` | 业务系统阻断性 authorize 回调的超时（毫秒）。超时按**拒绝**处理（fail-closed），不默认放行 |
 | `adminPasswordHash` | `""` | 管理员密码哈希，格式 `scrypt$<salt_hex 32>$<hash_hex 64>`。**空 = 管理台不开放密码登录**，管理面只认 `admin` scope 的 RSA client |
 | `sessionTtlMs` | `28800000`（8h） | 管理台会话 Cookie 有效期（毫秒） |
 
@@ -363,7 +364,7 @@ node -e "const c=require('node:crypto');const s=c.randomBytes(16);const h=c.scry
 会话 Cookie；管理面所有写操作都是 `POST`。生产部署请在前面加 TLS 反代，不要把管理台直接暴露到公网。
 
 > 管理台入口：`http://<host>:42731/bizbridge/admin`（端口以 webServer 配置为准）。
-> 管理台前端资产按请求实时读盘，重新构建产物后**刷新页面即可，无需重启桥接**。
+> 管理台前端资产在插件激活时一次性载入内存，重新构建产物后需**重启桥接**才生效。
 
 ## 3. 常见问题
 
@@ -401,7 +402,7 @@ DSH 自身数据（`profiles/`、`sessions/`、`storages/`、`settings.yaml`、`
    └─ runtime/                   # 插件 runtime.path
       ├─ clients/                # clients.json + <clientId>.pem
       ├─ data/                   # SQLite（任务、能力、制品元数据、审计、实例流水）
-      ├─ capabilities/           # SDK 制品（<client>/<capability>/<version>/sdk.js）
+      ├─ capabilities/           # SDK 制品（<slug>/<version>/sdk.js）
       ├─ logs/                   # dsh_biz_bridge_{yyyymmdd}.log
       └─ workspace/<clientId>/   # agent 工作目录与附件
 ```

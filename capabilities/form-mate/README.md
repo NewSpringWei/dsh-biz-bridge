@@ -14,7 +14,7 @@
   data-upload-mode="bridge"></script>
 ```
 
-- `?fp=` 必填，必须与该能力**当前已发布制品**的 sha256 一致，否则 403
+- `?fp=` 必填，格式须为 `sha256:<64 位小写十六进制>`；缺失/格式非法返回 403 `E_SDK_FINGERPRINT_INVALID`；与**当前已发布制品**的 sha256 不一致时返回 200 + `x-sdk-stale: 1`（SDK 自愈重取脚本），chat/upload 携带不符指纹才 403 `E_SDK_FINGERPRINT_MISMATCH`
 - `data-biz-id` 可选初始值；真正发请求的 biz_id 由业务系统提供（钩子 `getBizId` 每轮现取，或 `send({ bizId })`）
 - `data-session-id` **必填**；业务系统在渲染页面时生成，刷新页面换新、页面内多轮复用；SDK 不生成、不兜底
 - `data-payload` 可选，JSON 字符串，作为初始 payload

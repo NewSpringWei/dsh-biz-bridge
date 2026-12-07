@@ -26,7 +26,6 @@ export interface AuthorizeInput {
   capability: CapabilityRow
   sessionId: string
   bizId: string
-  sdkFingerprint: string
   /** 透传的凭证头（cookie / authorization / x-*），只发给业务后端。 */
   credentials: Record<string, string>
 }
@@ -57,7 +56,6 @@ function auditDetail(input: AuthorizeInput, reason?: string): Record<string, unk
     capability: input.capability.slug,
     sessionId: input.sessionId,
     bizId: input.bizId,
-    sdkFingerprint: input.sdkFingerprint,
     ...(reason === undefined ? {} : { reason }),
   }
 }
@@ -104,7 +102,6 @@ export class Authorizer {
           capability: { slug: input.capability.slug, name: input.capability.name },
           sessionId: input.sessionId,
           bizId: input.bizId,
-          sdkFingerprint: input.sdkFingerprint,
           credentials: input.credentials,
         }),
         signal: AbortSignal.timeout(this.timeoutMs),

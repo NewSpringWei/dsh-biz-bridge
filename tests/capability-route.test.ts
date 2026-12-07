@@ -157,18 +157,27 @@ test('parseCapabilityPath：新两段与旧三段兼容，其它返回 null', ()
   assert.equal(parseCapabilityPath('/bizbridge/api/v1/stream'), null)
 })
 
-test('SDK 下发：指纹匹配返回字节；格式错/不匹配/未发布各自拒绝', () => {
+test('SDK 下发：无 fp 时注入当前指纹；格式错拒绝；旧指纹自愈；未发布拒绝', () => {
   const h = makeHarness()
   try {
     const target = parseCapabilityPath('/bizbridge/cap/hello/sdk.js')!
-    const res = fakeResponse()
-    handleCapabilitySdk(h.runtime, { url: `/bizbridge/cap/hello/sdk.js?fp=sha256:${h.artifactSha}` } as never, res as never, target)
-    assert.equal(res.status, 200)
-    assert.equal(res.headers['content-type'], 'application/javascript; charset=utf-8')
-    assert.equal(res.body, SDK_BYTES.toString())
+    // 业务页面不再传 fp：桥接下发时把当前制品指纹注入 SDK。
+    const fresh = fakeResponse()
+    handleCapabilitySdk(h.runtime, { url: '/bizbridge/cap/hello/sdk.js' } as never, fresh as never, target)
+    assert.equal(fresh.status, 200)
+    assert.equal(fresh.headers['content-type'], 'application/javascript; charset=utf-8')
+    assert.equal(fresh.headers['x-sdk-fingerprint'], `sha256:${h.artifactSha}`)
+    assert.equal(fresh.body, SDK_BYTES.toString())
 
+    // 旧页面仍带 ?fp= 且与当前制品一致：照旧下发。
+    const compat = fakeResponse()
+    handleCapabilitySdk(h.runtime, { url: `/bizbridge/cap/hello/sdk.js?fp=sha256:${h.artifactSha}` } as never, compat as never, target)
+    assert.equal(compat.status, 200)
+    assert.equal(compat.body, SDK_BYTES.toString())
+
+    // 显式传了非法 fp 仍拒绝（不静默吞掉垃圾参数）。
     assert.throws(
-      () => handleCapabilitySdk(h.runtime, { url: '/bizbridge/cap/hello/sdk.js' } as never, fakeResponse() as never, target),
+      () => handleCapabilitySdk(h.runtime, { url: '/bizbridge/cap/hello/sdk.js?fp=not-a-fingerprint' } as never, fakeResponse() as never, target),
       (error: unknown) => error instanceof SdkFingerprintInvalidError,
     )
     // 旧指纹不再把 403 直接暴露给业务页面：回 200 自愈脚本，页面刷新后重新取当前指纹。
@@ -198,6 +207,25 @@ test('SDK 下发：指纹匹配返回字节；格式错/不匹配/未发布各�
     } finally {
       cleanup(unpub)
     }
+  } finally {
+    cleanup(h)
+  }
+})
+
+test('SDK 下发：占位符被替换为当前制品指纹', () => {
+  const h = makeHarness()
+  try {
+    const placeholderBytes = Buffer.from('window.__cap = function(){}; var FP = "__BFF_SDK_FINGERPRINT__";\n')
+    const sha = createHash('sha256').update(placeholderBytes).digest('hex')
+    h.runtime.artifactStore.upload({ slug: 'hello', version: '1.0.1', fileName: 'sdk.js', bytes: placeholderBytes })
+    h.runtime.artifactStore.publish(h.capabilityId, '1.0.1')
+    const target = parseCapabilityPath('/bizbridge/cap/hello/sdk.js')!
+    const res = fakeResponse()
+    handleCapabilitySdk(h.runtime, { url: '/bizbridge/cap/hello/sdk.js' } as never, res as never, target)
+    assert.equal(res.status, 200)
+    assert.equal(res.headers['x-sdk-fingerprint'], `sha256:${sha}`)
+    assert.ok(res.body.includes(`sha256:${sha}`))
+    assert.ok(!res.body.includes('__BFF_SDK_FINGERPRINT__'))
   } finally {
     cleanup(h)
   }

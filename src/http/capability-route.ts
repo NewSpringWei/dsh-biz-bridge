@@ -1,7 +1,7 @@
 /**
  * 浏览器侧能力路由（`exec-capability-core.md` §4.3 / §4.4 / §5；v3 能力池 + 分配）。
  *
- *   GET  /bizbridge/cap/<slug>/sdk.js?fp=<sha256:…>   下发当前发布制品
+ *   GET  /bizbridge/cap/<slug>/sdk.js                 下发当前发布制品（桥接注入指纹）
  *   POST /bizbridge/cap/<slug>/chat                    BFF：client → 分配 → 指纹 → authorize →
  *                                                     渲染 skill 提示词 → 直调 handleStreamSubmit
  *   POST /bizbridge/cap/<slug>/upload?name=<文件名>    SDK 直传附件：暂存桥接进程内，chat 用 id 引用
@@ -138,7 +138,39 @@ const STALE_SDK_RELOAD_SCRIPT = `(function () {
 })();
 `
 
-/** GET sdk.js：指纹校验后下发当前发布制品；旧指纹回自愈脚本。 */
+/** 指纹注入占位符：SDK 构建产物里保留，桥接下发 sdk.js 时替换为当前制品指纹。 */
+const SDK_FINGERPRINT_PLACEHOLDER = '__BFF_SDK_FINGERPRINT__'
+
+/**
+ * 把当前制品指纹注入 SDK 字节。
+ *
+ * 业务页面不再需要 `?fp=`：桥接在下发 sdk.js 时把制品 sha256 写进 SDK 内部的
+ * 占位符，SDK 请求 chat/upload 时自己携带。旧制品没有占位符时原样下发
+ * （injected: false），页面上的旧 `?fp=` 路径继续可用。
+ */
+function injectSdkFingerprint(bytes: Buffer, fingerprint: string): { bytes: Buffer; injected: boolean } {
+  const marker = Buffer.from(SDK_FINGERPRINT_PLACEHOLDER, 'utf8')
+  const replacement = Buffer.from(fingerprint, 'utf8')
+  let index = bytes.indexOf(marker)
+  if (index === -1) return { bytes, injected: false }
+  const chunks: Buffer[] = []
+  let cursor = 0
+  while (index !== -1) {
+    chunks.push(bytes.subarray(cursor, index), replacement)
+    cursor = index + marker.length
+    index = bytes.indexOf(marker, cursor)
+  }
+  chunks.push(bytes.subarray(cursor))
+  return { bytes: Buffer.concat(chunks), injected: true }
+}
+
+/**
+ * GET sdk.js：下发当前发布制品，并把制品指纹注入 SDK 内部。
+ *
+ * - 页面不带 `?fp=`（推荐）：桥接注入当前指纹后下发；
+ * - 页面仍带 `?fp=`（旧页面兼容）：格式非法照旧 403；与当前制品不符返回
+ *   200 + `x-sdk-stale: 1` + 自愈脚本。
+ */
 export function handleCapabilitySdk(
   runtime: BridgeRuntime,
   req: IncomingMessage,
@@ -146,29 +178,34 @@ export function handleCapabilitySdk(
   target: CapabilityTarget,
 ): void {
   const { artifact } = requirePublishedArtifact(runtime, target)
+  const expected = `sha256:${artifact.sha256}`
   const query = new URL(req.url ?? '/', 'http://localhost').searchParams
-  const fingerprint = assertFingerprintFormat(query.get('fp'))
-  try {
-    assertFingerprintMatches(artifact, fingerprint)
-  } catch (error) {
-    if (!(error instanceof SdkFingerprintMismatchError)) throw error
-    runtime.fileLogger.warn('capability', `sdk stale: ${target.slug}@${artifact.version}`, { fingerprint })
-    res.writeHead(200, {
-      'content-type': 'application/javascript; charset=utf-8',
-      'cache-control': 'no-store',
-      'x-sdk-stale': '1',
-    })
-    res.end(STALE_SDK_RELOAD_SCRIPT)
-    return
+  const requested = query.get('fp')
+  if (requested !== null && requested !== '') {
+    const fingerprint = assertFingerprintFormat(requested)
+    if (fingerprint !== expected) {
+      runtime.fileLogger.warn('capability', `sdk stale: ${target.slug}@${artifact.version}`, { fingerprint })
+      res.writeHead(200, {
+        'content-type': 'application/javascript; charset=utf-8',
+        'cache-control': 'no-store',
+        'x-sdk-stale': '1',
+      })
+      res.end(STALE_SDK_RELOAD_SCRIPT)
+      return
+    }
   }
-  const bytes = runtime.artifactStore.readBytes(artifact)
+  const source = runtime.artifactStore.readBytes(artifact)
+  const { bytes, injected } = injectSdkFingerprint(source, expected)
+  if (!injected) {
+    runtime.fileLogger.warn('capability', `sdk artifact has no fingerprint placeholder: ${target.slug}@${artifact.version}`)
+  }
   res.writeHead(200, {
     'content-type': 'application/javascript; charset=utf-8',
     'cache-control': 'no-store',
-    'x-sdk-fingerprint': fingerprint,
+    'x-sdk-fingerprint': expected,
   })
   res.end(bytes)
-  runtime.fileLogger.info('capability', `sdk served: ${target.slug}@${artifact.version}`, { fingerprint })
+  runtime.fileLogger.info('capability', `sdk served: ${target.slug}@${artifact.version}`, { fingerprint: expected, injected })
 }
 
 /** POST upload：SDK 直传附件（方案 A）。先做与 chat 相同的准入检查，再把字节暂存在进程内。 */
@@ -198,6 +235,7 @@ export async function handleCapabilityUpload(
     query.get('fp') ?? (typeof headerFingerprint === 'string' ? headerFingerprint : undefined),
   )
   assertFingerprintMatches(artifact, fingerprint)
+  const sdkVersion = noteSdkVersion(runtime, target, artifact, req)
 
   // 体积上限：先看声明的 Content-Length，再让 readBody 在读取过程中兜底。
   const maxBytes = runtime.config.attachments.maxFileBytes
@@ -217,6 +255,7 @@ export async function handleCapabilityUpload(
     id: blob.id,
     bytes: blob.bytes,
     mime: blob.mime,
+    sdkVersion,
   })
   writeJson(res, 200, {
     ok: true,
@@ -322,6 +361,25 @@ function resolveClientId(
   return clientId
 }
 
+/**
+ * 读 SDK 版本头并观测版本偏差：与当前生效制品版本不一致只告警、不拦截，
+ * 便于发版后观察业务页面是否还挂着旧 SDK。版本号只存在于 SDK 内部，业务侧无感。
+ */
+function noteSdkVersion(
+  runtime: BridgeRuntime,
+  target: CapabilityTarget,
+  artifact: { version: string },
+  req: IncomingMessage,
+): string | undefined {
+  const raw = req.headers['x-sdk-version']
+  const value = Array.isArray(raw) ? raw[0] : raw
+  const version = typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined
+  if (version !== undefined && version !== artifact.version) {
+    runtime.fileLogger.warn('capability', `sdk version skew: ${target.slug} sdk=${version} artifact=${artifact.version}`)
+  }
+  return version
+}
+
 /** 透传给业务后端的凭证头：cookie / authorization / 自定义 x-*（内部头除外）。 */
 const INTERNAL_HEADERS = new Set([
   'x-client-id',
@@ -329,9 +387,10 @@ const INTERNAL_HEADERS = new Set([
   'x-nonce',
   'x-signature',
   'x-file-name',
-  // 指纹是桥接内部协议头，不是业务凭证：透传会让业务侧误以为它是登录信息，
-  // 也会把桥接 SDK 版本泄露给业务后端（复盘 P1-4）。
+  // 指纹与 SDK 版本都是桥接内部协议头，不是业务凭证：透传会让业务侧误以为
+  // 它们是登录信息，也会把桥接 SDK 版本泄露给业务后端（复盘 P1-4）。
   'x-sdk-fingerprint',
+  'x-sdk-version',
 ])
 
 function credentialHeaders(headers: IncomingMessage['headers']): Record<string, string> {
@@ -493,17 +552,18 @@ export async function handleCapabilityChat(
 
   // 2. 指纹先于 authorize（§4.5）：不通过绝不触碰业务后端与 agent。
   assertFingerprintMatches(artifact, request.sdkFingerprint)
+  const sdkVersion = noteSdkVersion(runtime, target, artifact, req)
 
   // 管理台在 client 层锁定的模型：即使浏览器传了 options，也以这里的配置为准。
   const lockedModel = clientModelLock(client)
 
   // 3. 阻断性确认（D2-e）：凭证与定位信息交给业务系统判定；业务数据不随确认请求下发。
+  //    指纹是桥接内部协议细节，不随确认请求下发给业务系统。
   await runtime.authorizer.authorize({
     clientId,
     capability,
     sessionId: request.sessionId,
     bizId: request.bizId,
-    sdkFingerprint: request.sdkFingerprint,
     credentials: credentialHeaders(req.headers),
   })
 
@@ -536,6 +596,7 @@ export async function handleCapabilityChat(
   runtime.fileLogger.info('capability', `bff → stream: ${clientId}/${target.slug} biz=${request.bizId}`, {
     sessionId: request.sessionId,
     fingerprint: request.sdkFingerprint,
+    sdkVersion,
   })
   await handleStreamSubmit(
     runtime,

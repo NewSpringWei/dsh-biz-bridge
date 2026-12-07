@@ -33,7 +33,6 @@ const INPUT = {
   capability: CAPABILITY,
   sessionId: 'biz-session-1',
   bizId: 'B-1',
-  sdkFingerprint: `sha256:${'d'.repeat(64)}`,
   credentials: { cookie: 'sid=secret', authorization: 'Bearer token-xyz' },
 }
 
@@ -60,10 +59,10 @@ test('确认成功：业务后端收到定位参数（不含业务数据），�
       capability: { slug: 'hello', name: '填表助手' },
       sessionId: 'biz-session-1',
       bizId: 'B-1',
-      sdkFingerprint: INPUT.sdkFingerprint,
       credentials: INPUT.credentials,
     })
     assert.equal('payload' in (seen as Record<string, unknown>), false, '业务数据不得随确认请求下发')
+    assert.equal('sdkFingerprint' in (seen as Record<string, unknown>), false, '指纹是桥接内部细节，不下发给业务系统')
     assert.equal(audit.tail(10).filter((row) => row.action === 'authorize.ok').length, 1)
   } finally {
     db.close()

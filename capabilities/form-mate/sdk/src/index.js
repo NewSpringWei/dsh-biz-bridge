@@ -9,6 +9,7 @@
  */
 
 import { createCapability } from './capability/index.js'
+import { SDK_VERSION } from './shared/version.js'
 import { formMateProfile } from './capability/profile.js'
 import { createTransport, currentScriptSrc, parseScriptSrc } from './protocol/index.js'
 import { createView } from './render/index.js'
@@ -93,7 +94,7 @@ function bootstrap() {
   const instance = createInstance(parsed, readScriptData(script))
 
   const api = {
-    version: '0.2.0',
+    version: SDK_VERSION,
     slug: parsed.slug,
     client: parsed.client,
     instance,

@@ -1,13 +1,21 @@
 /**
  * 脚本自寻址：从 sdk.js 的完整地址推导 origin / client / slug / 指纹。
  *
- * 期望形如 https://host/bizbridge/cap/<client>/<slug>/sdk.js?fp=sha256:...
- * 页面不需要配置请求地址：这些值全部由引入的脚本地址决定。
+ * 期望形如 https://host/bizbridge/cap/<client>/<slug>/sdk.js
+ * 页面不需要配置请求地址，也不需要知道指纹：桥接下发 sdk.js 时把当前制品指纹
+ * 注入本文件的占位符，SDK 在内部携带到 chat / upload 请求里。
+ * 旧页面仍在脚本地址上传 `?fp=` 时优先使用（向后兼容），新页面不传。
  */
 
 import { SdkError } from '../shared/errors.js'
 
 export const FINGERPRINT_PATTERN = /^sha256:[0-9a-f]{64}$/
+
+/**
+ * 指纹占位符：构建产物里保留这个字面量，桥接下发 sdk.js 时替换成当前制品
+ * 的 sha256。业务系统看不到真实值，发新制品也不需要改业务页面。
+ */
+export const FINGERPRINT_PLACEHOLDER = '__BFF_SDK_FINGERPRINT__'
 
 export function parseScriptSrc(src) {
   let url
@@ -23,8 +31,11 @@ export function parseScriptSrc(src) {
       detail: `脚本地址不符合 /bizbridge/cap/<client>/<slug>/sdk.js：${url.pathname}`,
     })
   }
-  const fingerprint = url.searchParams.get('fp') ?? ''
-  if (!fingerprint) throw new SdkError('E_NO_FP')
+  // 旧页面显式带 ?fp= 时优先（兼容），否则用桥接注入的指纹。
+  const fingerprint = url.searchParams.get('fp') ?? FINGERPRINT_PLACEHOLDER
+  if (fingerprint === FINGERPRINT_PLACEHOLDER) {
+    throw new SdkError('E_NO_FP', { detail: 'sdk.js 未经桥接下发（未注入制品指纹）' })
+  }
   if (!FINGERPRINT_PATTERN.test(fingerprint)) {
     throw new SdkError('E_FP_INVALID', { detail: fingerprint.slice(0, 72) })
   }

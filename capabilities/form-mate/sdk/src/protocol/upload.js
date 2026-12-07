@@ -5,6 +5,8 @@
  * 返回统一形状：{ ok: true, attachment } | { ok: false, message }。
  */
 
+import { SDK_VERSION } from '../shared/version.js'
+
 export function createUploader(options) {
   const { origin, client, slug, fingerprint, uploadUrl, uploadMode } = options
   /** bridge 模式的上传端点：路径 client 段由桥接识别，归属地由服务端校验。 */
@@ -42,6 +44,7 @@ export function createUploader(options) {
           const result = await post(endpoint.toString(), file, {
             'Content-Type': file.type || 'application/octet-stream',
             'x-sdk-fingerprint': fingerprint,
+            'x-sdk-version': SDK_VERSION,
           })
           if (!result.ok) return result
           const data = result.data

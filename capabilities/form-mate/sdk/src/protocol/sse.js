@@ -6,6 +6,7 @@
  */
 
 import { SdkError, errorFromResponse } from '../shared/errors.js'
+import { SDK_VERSION } from '../shared/version.js'
 
 /**
  * 发起请求并按事件回调。返回 Promise，流结束（done/error）后 resolve。
@@ -16,7 +17,7 @@ export async function requestChat({ url, body, signal, onEvent }) {
   try {
     response = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', 'x-sdk-version': SDK_VERSION },
       body: JSON.stringify(body),
       credentials: 'same-origin',
       signal,

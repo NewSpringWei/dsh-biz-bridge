@@ -8,7 +8,7 @@
 
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { mkdirSync, statSync } from 'node:fs'
+import { mkdirSync, readFileSync, statSync } from 'node:fs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const codeRoot = resolve(here, '../../..')
@@ -23,6 +23,9 @@ async function loadEsbuild() {
   }
 }
 
+const capability = JSON.parse(readFileSync(join(here, '../capability.json'), 'utf8'))
+const sdkVersion = capability?.versions?.artifact ?? capability?.versions?.capability ?? '0.0.0'
+
 const esbuild = await loadEsbuild()
 const outfile = join(here, 'dist', 'sdk.js')
 mkdirSync(dirname(outfile), { recursive: true })
@@ -36,11 +39,20 @@ const result = await esbuild.build({
   target: ['es2018'],
   minify: true,
   legalComments: 'none',
+  define: { __BFF_SDK_VERSION__: JSON.stringify(sdkVersion) },
   metafile: true,
   logLevel: 'warning',
 })
 
 const bytes = statSync(outfile).size
 const inputs = Object.keys(result.metafile.inputs)
+const script = readFileSync(outfile, 'utf8')
+const markerCount = script.split('__BFF_SDK_FINGERPRINT__').length - 1
 console.log(`✓ ${outfile}`)
 console.log(`  ${bytes} bytes（未压缩口径 ${inputs.length} 个输入文件）`)
+console.log(`  SDK 版本：${sdkVersion}`)
+console.log(`  指纹占位符：${markerCount} 处（bridge 下发 sdk.js 时替换为当前制品指纹）`)
+if (markerCount === 0) {
+  console.error('✗ 产物缺少 __BFF_SDK_FINGERPRINT__ 占位符：bridge 无法注入指纹')
+  process.exit(1)
+}

@@ -116,6 +116,8 @@ export function createView(options = {}) {
   ;(container ?? document.body).appendChild(host)
 
   let busy = false
+  /** 宿主是否可见（hide() 只切可见性，不销毁 DOM）。 */
+  let visible = true
   /** 当前流式气泡（一次请求内复用）。 */
   let stream = null
   /** 等待指示器节点与文案节点。 */
@@ -137,7 +139,7 @@ export function createView(options = {}) {
     drawer.setAttribute('aria-hidden', String(!value))
     if (value) {
       scroll()
-      if (!busy) input.focus()
+      if (!busy && visible) input.focus()
     }
   }
 
@@ -253,7 +255,20 @@ export function createView(options = {}) {
     input.disabled = value
     fab.dataset.busy = value ? '1' : '0'
     fab.disabled = value
-    if (!value) input.focus()
+    if (!value && visible) input.focus()
+  }
+
+  /**
+   * 只切换宿主可见性：不销毁 DOM、不清消息、不丢附件；幂等。
+   * 隐藏时若抽屉开着，先收起。
+   */
+  function setVisible(value) {
+    const next = value !== false
+    if (next === visible) return
+    visible = next
+    host.hidden = !next
+    host.style.display = next ? '' : 'none'
+    if (!next) setOpen(false)
   }
 
   function renderAttachments() {
@@ -357,6 +372,7 @@ export function createView(options = {}) {
     close() {
       setOpen(false)
     },
+    setVisible,
     say(role, text) {
       addBubble(String(text ?? ''), role === 'user' ? 'user' : 'bot')
     },

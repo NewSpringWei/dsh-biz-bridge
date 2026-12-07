@@ -57,6 +57,10 @@ export function createCapability(config) {
   let state = 'idle'
   let controller = null
   let destroyed = false
+  /** 是否允许界面可见；hide()/show()/setEnabled() 切换，destroy() 才是终结态。 */
+  let enabled = true
+  /** 被 hide() 主动中止的请求：收尾静默，不向页面报错。 */
+  let silentlyAborted = null
 
   const chatUrl = transport.chatUrl
 
@@ -213,7 +217,8 @@ export function createCapability(config) {
     }
 
     state = 'sending'
-    controller = new AbortController()
+    const requestController = new AbortController()
+    controller = requestController
     view?.setState(state)
 
     let taskId = null
@@ -232,7 +237,7 @@ export function createCapability(config) {
     try {
       // ③ submit + ④ receive：发请求，事件归一
       await submitRequest(transport, request, {
-        signal: controller.signal,
+        signal: requestController.signal,
         onEvent(name, data) {
           const event = receive(name, data)
           if (event.kind === 'start') {
@@ -271,21 +276,34 @@ export function createCapability(config) {
         applied,
       }
     } catch (error) {
+      // hide() 主动中止：静默收尾，不弹错误、不发 error 事件（历史与附件保留）
+      if (silentlyAborted === requestController) {
+        silentlyAborted = null
+        return { ok: false, aborted: true, error: new SdkError('E_STREAM_ABORTED').toJSON() }
+      }
       const normalized =
         error instanceof SdkError ? error : new SdkError('E_NETWORK', { detail: String(error?.message ?? error) })
       view?.showError(normalized.message)
       emit('error', normalized.toJSON())
       return { ok: false, error: normalized.toJSON() }
     } finally {
-      controller = null
-      state = 'idle'
-      view?.setState(state)
+      if (silentlyAborted === requestController) silentlyAborted = null
+      // 旧请求（含被 hide 中止的）不得覆盖新请求的状态
+      if (controller === requestController) {
+        controller = null
+        state = 'idle'
+        view?.setState(state)
+      }
     }
   }
 
   /** 创建并绑定渲染适配器（幂等）；autoMount=true 时构造完立即挂载。 */
   function mountView() {
-    if (view) return view
+    if (view) {
+      // hide() 之后再次 mount()：视为显式恢复可见
+      if (!enabled) show()
+      return view
+    }
     view = viewFactory()
     view.onSend(submit)
     view.onPickFiles((files) => {
@@ -293,12 +311,54 @@ export function createCapability(config) {
     })
     view.onRemoveAttachment((id) => removeAttachment(id))
     refreshAttachments()
+    // 挂载是显式动作：实例若此前被 hide()，mount() 会恢复显示
+    if (!enabled) show()
     return view
   }
 
+  /**
+   * 中止流式请求并隐藏界面，但**保留**实例、对话历史与附件。
+   * 可逆：show() / mount() 恢复后能继续发送。
+   */
+  function hide() {
+    if (destroyed || !enabled) return instance
+    enabled = false
+    if (controller) {
+      silentlyAborted = controller
+      controller.abort()
+    }
+    // 立即归位，调用方紧接着读 state 不会看到 streaming
+    state = 'idle'
+    view?.setState('idle')
+    view?.setVisible(false)
+    return instance
+  }
+
+  /** 恢复 hide() 隐藏的界面；未挂载时为空操作（需显式 mount()）。 */
+  function show() {
+    if (destroyed || enabled) return instance
+    enabled = true
+    view?.setVisible(true)
+    return instance
+  }
+
+  /** setEnabled(true/false) 等价于 show()/hide()。 */
+  function setEnabled(value) {
+    return value ? show() : hide()
+  }
+
+  /**
+   * 销毁实例：移除宿主、解绑事件、中止请求，**不可恢复**。
+   * 只想临时隐藏（可再显示、保留历史）请用 hide()。
+   */
   function destroy() {
     destroyed = true
-    controller?.abort()
+    enabled = false
+    if (controller) {
+      // 销毁同样静默中止：页面已不需要这条回答，不再抛 error 事件
+      silentlyAborted = controller
+      controller.abort()
+    }
     view?.destroy()
     view = null
     handlers.clear()
@@ -309,6 +369,9 @@ export function createCapability(config) {
     on,
     off,
     destroy,
+    hide,
+    show,
+    setEnabled,
     mount: mountView,
     /** 对话发送：文字 + 附件条里已上传的附件。 */
     submit,
@@ -323,6 +386,9 @@ export function createCapability(config) {
     },
     get hooks() {
       return page
+    },
+    get enabled() {
+      return enabled
     },
     get state() {
       return state

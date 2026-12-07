@@ -41,6 +41,7 @@
  * @property {(fn: (text: string) => void) => void} onSend
  * @property {(fn: (files: File[]) => void) => void} onPickFiles
  * @property {(fn: (id: string, item: object) => void) => void} onRemoveAttachment
+ * @property {(visible: boolean) => void} setVisible
  * @property {() => void} destroy
  *
  * @typedef {Object} Page  业务页面（由页面脚本或全局钩子提供）

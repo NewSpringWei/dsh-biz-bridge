@@ -2,7 +2,7 @@
 
 浏览器端制品，引入一个 `<script>` 即在页面上挂一个「填表助手」按钮：点击后把业务上下文发给桥接系统，流式把模型返回的内容显示出来。
 
-当前是**主干 + 附件直传 + B1 钩子**（v0.2.0，制品 2.16.0）：点按钮 → 流式出字 → **回填页面**；附件由 SDK 直接上传桥接，不经业务系统后端。页面只需提供两个钩子函数，抓取与回填都不用碰 SDK 内部。面板、消息流、中止/重试仍在后续分支（见 `capabilities/README.md` 的分支队列）。
+当前是**主干 + 附件直传 + B1 钩子 + 挂载控制**（v0.2.0，制品 2.17.0）：点按钮 → 流式出字 → **回填页面**；附件由 SDK 直接上传桥接，不经业务系统后端。页面只需提供两个钩子函数，抓取与回填都不用碰 SDK 内部。面板、消息流、中止/重试仍在后续分支（见 `capabilities/README.md` 的分支队列）。
 
 ## 引入
 
@@ -19,6 +19,8 @@
 - `data-session-id` **必填**；业务系统在渲染页面时生成，刷新页面换新、页面内多轮复用；SDK 不生成、不兜底
 - `data-payload` 可选，JSON 字符串，作为初始 payload
 - `data-upload-mode` 可选：`bridge` 表示附件由 SDK 直传桥接（推荐，见下节）；缺省 `business` 沿用页面 `data-upload-url` 的旧上传方式
+- `data-mode="readonly"` 可选：脚本加载但**不挂载**（不建 DOM、不发请求、不建界面），等业务显式 `mount()`；见「挂载责任」
+- `data-auto-mount="false"` 可选：同上，等价写法
 
 挂载后：
 
@@ -32,6 +34,39 @@ sdk.instance.on('done', ({ text }) => console.log(text))
 const one = sdk.create({ bizId: 'BIZ-456', sessionId: 'SESSION-456', container: document.querySelector('#box') })
 await one.send({ payload: { formId: 'leave', values: { days: '3' } } })
 ```
+
+## 挂载责任（业务页面决定）
+
+是否挂载由业务页面决定，SDK 不做任何业务判断（不认审核状态、单据类型、权限位）：
+
+- **首选：不该挂就整块不输出**——连 `sdk.js` 都不加载，页面上没有按钮、宿主，也不会发请求：
+
+  ```jsp
+  <%-- 只读态 / 无权限 / 非目标页面：连脚本都不输出 --%>
+  <c:if test="${editable && hasPermission}">
+    <script
+      src="https://<桥接地址>/bizbridge/cap/<client>/form-mate/sdk.js"
+      data-biz-id="BIZ-123"
+      data-session-id="SESSION-1"></script>
+  </c:if>
+  ```
+
+- **懒加载兜底：`data-mode="readonly"`**——页面必须统一引入脚本、但当前不应显示时使用：脚本执行后不建 DOM、不发请求，只暴露 `window.__bb_formMate`；业务判断可挂载时调用 `window.__bb_formMate.instance.mount()`（或在允许时用 `sdk.create({...})` 另建实例）
+- 同页重复引入 `sdk.js` 只保留第一个实例与一个宿主；`hide()` 之后再引入也不会重复挂载
+
+## 隐藏与销毁：hide() / show() / destroy()
+
+| | `hide()` | `destroy()` |
+|---|---|---|
+| 界面 | 隐藏宿主（DOM 保留） | 移除宿主 |
+| 对话历史与附件 | 保留 | 丢弃 |
+| 进行中的请求 | 中止，但不报错、不发 `error` | 中止 |
+| 能否恢复 | `show()` / `mount()` 恢复后可继续发 | 不能，`send()` 返回 `E_DESTROYED` |
+| 事件订阅 | 保留 | 清空 |
+
+- `setEnabled(true/false)` 等价于 `show()` / `hide()`；`instance.enabled` 读当前状态
+- 页面内切换「可编辑 / 只读」用 `hide()` / `show()`，不要 `destroy()`：后者是终结态
+- `hide()` 只设宿主的 `hidden` / `display:none`，不碰业务 DOM，也不清消息与附件
 
 ## 附件：bridge 直传
 
@@ -91,8 +126,8 @@ SDK 自动推导：`origin`、`client`、`slug`（来自脚本地址）；制品
 
 ## 输出
 
-实例方法：`send(input?)`、`on(event, fn)`、`off(event, fn)`、`destroy()`、`mount()`
-只读属性：`state`（`idle`/`sending`/`streaming`）、`sessionId`、`chatUrl`
+实例方法：`send(input?)`、`on(event, fn)`、`off(event, fn)`、`hide()`、`show()`、`setEnabled(bool)`、`mount()`、`destroy()`
+只读属性：`state`（`idle`/`sending`/`streaming`）、`enabled`、`sessionId`、`chatUrl`
 
 事件：
 
@@ -107,7 +142,7 @@ SDK 自动推导：`origin`、`client`、`slug`（来自脚本地址）；制品
 
 ## DOM 副作用白名单
 
-只做四件事：注入触发器、注入输出区、更新文本与按钮状态、`destroy()` 清理。
+只做五件事：注入触发器、注入输出区、更新文本与按钮状态、切换宿主可见性（`hide()`/`show()`）、`destroy()` 清理。
 
 **不碰**业务表单、业务样式、`localStorage`、`cookie`、路由、`document.title`。
 
@@ -121,7 +156,7 @@ node capabilities/form-mate/sdk/build.mjs
 node scripts/publish-capability.mjs --slug form-mate
 ```
 
-产物 `capabilities/form-mate/sdk/dist/sdk.js`（IIFE，es2018，minified，约 31 KB）。esbuild 复用 `admin-ui/node_modules` 里那份，不额外引依赖。版本口径与发布参数见 `capabilities/README.md`。
+产物 `capabilities/form-mate/sdk/dist/sdk.js`（IIFE，es2018，minified，约 32 KB）。esbuild 复用 `admin-ui/node_modules` 里那份，不额外引依赖。版本口径与发布参数见 `capabilities/README.md`。
 
 ## 目录
 

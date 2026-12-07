@@ -44,6 +44,12 @@ function readScriptData(script) {
   if (script.dataset.provider) agentOptions.provider = script.dataset.provider
   if (script.dataset.model) agentOptions.model = script.dataset.model
   if (Object.keys(agentOptions).length > 0) out.agentOptions = agentOptions
+  // 声明式挂载开关：readonly = 不建 DOM、不发请求，等业务显式 mount()
+  const mode = typeof script.dataset.mode === 'string' ? script.dataset.mode.trim().toLowerCase() : ''
+  if (mode === 'readonly') out.autoMount = false
+  // data-auto-mount="false" 等价于 data-mode="readonly" 的懒加载用法
+  const autoMount = typeof script.dataset.autoMount === 'string' ? script.dataset.autoMount.trim().toLowerCase() : ''
+  if (autoMount === 'false' || autoMount === '0' || autoMount === 'no') out.autoMount = false
   return out
 }
 
@@ -88,6 +94,11 @@ function createInstance(parsed, options = {}) {
 }
 
 function bootstrap() {
+  // 同一页面重复引入：保留第一个实例（避免叠两个按钮 / 两个宿主），
+  // 也不为后来的脚本再建一个实例（它可能已经 autoMount 过了）。
+  const existing = window[profile.globalName]
+  if (existing && existing.instance) return existing
+
   const script = document.currentScript
   const parsed = parseScriptSrc(currentScriptSrc())
   // 默认实例：script 上的 data-* 是页面给的初始值；api.create() 不继承它们（与旧版一致）
@@ -112,12 +123,6 @@ function bootstrap() {
     },
   }
 
-  // 同一个页面重复引入时，保留第一个实例（避免按钮叠两个）
-  const existing = window[profile.globalName]
-  if (existing && existing.instance) {
-    api.instance = existing.instance
-    api.default = existing.instance
-  }
   window[profile.globalName] = api
   return api
 }

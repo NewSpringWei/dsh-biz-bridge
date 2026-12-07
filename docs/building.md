@@ -6,8 +6,11 @@
 ## 1. 环境
 
 - Node `^22.19.0 || >=24.0.0`（**DSH 的引擎要求**；单测依赖 Node 内置的 `node:sqlite`）。
-- 构建只依赖 devDependency `tsdown`：仓库根目录可直接 `pnpm install`（需能访问
+- 仓库根目录 `pnpm install` 只装插件自身的 devDependency `tsdown`（需能访问
   npm registry）。
+- 管理台前端 `admin-ui/` 是**独立前端工程**，不在 pnpm workspace 内，根目录安装
+  不会带上它的 React/antd/vite 依赖。首次构建前先在 `code/` 下执行
+  `npm install --prefix admin-ui`，之后再 `pnpm build`。
 - 运行期 `@deepseek-ai/*` 是插件运行时的宿主能力（由承载它的 DSH 提供），清单里
   以 **optional peer** 声明，因此独立安装/构建不会去拉它们——插件在 DSH 里加载时，
   宿主必然已具备。
@@ -15,8 +18,8 @@
 ## 2. 构建与发布
 
 ```bash
-pnpm install        # 仓库根即可（联网拉取 tsdown）
-pnpm build          # tsdown --no-dts → 产出 lib/index.mjs
+pnpm install        # 仓库根：只装 tsdown
+pnpm build          # 先构建管理台（需已装 admin-ui 依赖），再 tsdown → lib/
 npm run release     # scripts/release.mjs → 产出 release/dsh-biz-bridge-<version>.tgz
 ```
 
@@ -42,7 +45,7 @@ npm run release     # scripts/release.mjs → 产出 release/dsh-biz-bridge-<ver
 - 包内会带上 `docs/`（`files` 白名单），改文档不需要单独拷贝。
 
 **版本发布流程**：① 改 `package.json#version` 与 `release/CHANGELOG.md` 条目 → ② `pnpm build`
-（同时构建管理台前端产物，见 `code/admin-ui`）→ ③ `npm run release` 产出 tgz →
+（先构建管理台前端产物，见 `code/admin-ui`；首次需先装其依赖，再 tsdown）→ ③ `npm run release` 产出 tgz →
 ④ 用干净 profile 安装 tgz 做一次装载/启动/回归（见 `docs/release-checklist.md` 若有，或
 [README](../README.md) 第五步的最小闭环）。
 

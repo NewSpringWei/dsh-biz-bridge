@@ -50,7 +50,9 @@ agent 产出的文件也会被发现、登记并以签名下载接口回传。
 ls release/dsh-biz-bridge-0.2.0.tgz
 
 # B. 或自己从源码构建（产物同样写到 release/）
-pnpm install && pnpm build && npm run release    # 前提见 docs/building.md
+pnpm install
+pnpm build        # 管理台前端需先装依赖（首次）：npm install --prefix admin-ui
+npm run release   # 前提与产物说明见 docs/building.md
 ```
 
 **第二步 · 建独立 profile 并安装**（只做一次；会先自动带上 `@deepseek-ai/dsh-base`

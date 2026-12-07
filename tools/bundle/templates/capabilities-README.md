@@ -26,7 +26,7 @@
 ## 验证
 
 - 管理台「能力」页出现该能力，提示词模板出现对应版本（已发布 / 生效中）；
-- `GET /bizbridge/cap/<slug>/sdk.js?fp=sha256:<指纹>` 返回 200（指纹见管理台能力详情）。
+- `GET /bizbridge/cap/<slug>/sdk.js` 返回 200，响应体已注入本次制品指纹（`Cache-Control: no-store`）。
 
 ## 常见问题
 

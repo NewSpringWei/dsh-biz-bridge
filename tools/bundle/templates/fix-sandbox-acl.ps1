@@ -9,6 +9,7 @@
 # user FullControl (which does include it), inheritable by new children.
 #
 # Targets (only those that already exist are touched):
+#   <bundle>            (the package root itself)
 #   <bundle>\runtime
 #   <bundle>\runtime\workspace
 #   <bundle>\runtime\dsh-home\dsh-biz-bridge-home\runtime\workspace
@@ -60,6 +61,7 @@ $full = [System.Security.AccessControl.FileSystemRights]::FullControl
 
 $bridgeWs = Join-Path $runtime "dsh-home\dsh-biz-bridge-home\runtime\workspace"
 $candidates = @(
+  $bundle,
   $runtime,
   (Join-Path $runtime "workspace"),
   $bridgeWs

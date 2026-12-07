@@ -11,7 +11,7 @@ agent 产出的文件也会被发现、登记并以签名下载接口回传。
 附件体量与完整性）与 agent 能力约束（`security.denyTools` 移除工具、`security.sandboxMode: read-only`
 拒绝写入与删除）；**读边界与容器隔离由运行时承担**——详见 [`docs/security.md`](docs/security.md)。
 
-**业务能力平台（P4）**：把「能力」作为可发布单元接入——能力包（`capabilities/`）里的元数据、提示词与浏览器端 SDK 源码，经发布脚本落到 SQLite 与 `runtime/capabilities/` 制品目录；业务方经 `/bizbridge/cap/<client>/<slug>/chat|upload` 调用（浏览器 SDK 直传附件，不经业务后端）。提示词模板分**草稿 / 已发布 / 生效**三态：已发布内容冻结、修改须另存新草稿，生效指针只能指向已发布版本；SDK 制品独立版本轴并带 sha256 指纹锁定。管理台 `/bizbridge/admin` 管理能力、模板、制品与客户端分配，另有审计与 token 用量。细节见 [`capabilities/README.md`](capabilities/README.md)。
+**业务能力平台（P4）**：把「能力」作为可发布单元接入——能力包（`capabilities/`）里的元数据、提示词与浏览器端 SDK 源码，经发布脚本落到 SQLite 与 `runtime/capabilities/` 制品目录；业务方经 `/bizbridge/cap/<client>/<slug>/chat|upload` 调用（浏览器 SDK 直传附件，不经业务后端）。提示词模板分**草稿 / 已发布 / 生效**三态：已发布内容冻结、修改须另存新草稿，生效指针只能指向已发布版本；SDK 制品独立版本轴，并由桥接在下发 sdk.js 时按 sha256 指纹锁定（业务页面无感，不需要传指纹）。管理台 `/bizbridge/admin` 管理能力、模板、制品与客户端分配，另有审计与 token 用量。细节见 [`capabilities/README.md`](capabilities/README.md)。
 
 - **当前版本**：`0.2.0`（源码；`release/` 下的 tgz 同为 0.2.0，源码改动后需 `pnpm build && npm run release` 重新生成）
 - **一个包两种角色**（P1 起）：主入口 `.` 是 GUI 里的轻量面板（`lib/panel.mjs`，不建目录、不开库、不起进程）；`./runtime` 是业务桥接服务本体（`lib/index.mjs`，在 `bizbridge` profile 里跑）。随包 `cordis.patch.yml` 只声明面板行，runtime 行由目标 profile 的用户层补丁写入。

@@ -62,18 +62,20 @@ node scripts/publish-capability.mjs --slug form-mate
 
 > 提示词模板分**草稿 / 已发布 / 生效**三态：脚本对草稿执行保存/更新后发布并设为生效；
 > **已发布**模板内容冻结、不能再改（重复发布会提示已是发布态并跳过），要改提示词需给新的
-> `--prompt-version`（或 `--version`）发一个新模板版本。SDK 制品同样按版本落盘，
-> 指纹由已发布制品决定，旧指纹访问会收到 `x-sdk-stale: 1` 触发页面重拉。
+> `--prompt-version`（或 `--version`）发一个新模板版本。SDK 制品同样按版本落盘；
+> 指纹是桥接内部机制：桥接下发 sdk.js 时注入当前制品指纹，旧指纹访问会收到
+> `x-sdk-stale: 1` 触发页面重拉。业务页面不感知指纹。
 
-页面仍按制品指纹锁定版本：
+页面引入 SDK **不需要**指纹（由桥接下发时注入）：
 
 ```html
-<script src="https://<桥接地址>/bizbridge/cap/<client>/form-mate/sdk.js?fp=sha256:<指纹>"></script>
+<script src="https://<桥接地址>/bizbridge/cap/<client>/form-mate/sdk.js"></script>
 ```
 
-`fp` 必须与**当前已发布制品**的 sha256 一致：缺失或格式非法 → 403 `E_SDK_FINGERPRINT_INVALID`；
-指纹不符 / 制品过期时返回 200 + `x-sdk-stale: 1`（返回自愈重拉脚本），SDK 会触发页面重拉；
-chat / upload 请求携带不符指纹才返回 403 `E_SDK_FINGERPRINT_MISMATCH`。
+> 指纹只存在于桥接与 SDK 内部：页面不需要 `?fp=`，业务后端也不会收到它。
+> 旧页面仍带 `?fp=` 时兼容；与当前已发布制品不符时返回 200 + `x-sdk-stale: 1`
+> （自愈重拉脚本，SDK 触发页面重拉）；chat / upload 携带不符指纹才返回
+> 403 `E_SDK_FINGERPRINT_MISMATCH`。
 
 ## 接入授权（authorize）
 
@@ -82,10 +84,10 @@ chat / upload 请求携带不符指纹才返回 403 `E_SDK_FINGERPRINT_MISMATCH`
 - `authorize`：SDK 调用 `/chat`、`/upload` 前，桥接先向 client 的 `authorize_url` 发起**阻断式确认**，通过才继续。
 - `rsa`：跳过浏览器确认，沿用 RSA 签名链路（服务端调用）。
 
-确认请求为 `POST`（JSON），体含 `clientId`、`capability`（`slug` / `name`）、`sessionId`、`bizId`、`sdkFingerprint` 与 `credentials`；`credentials` 只透传 `cookie`、`authorization` 及非内部 `x-*` 头（`x-client-id`、`x-timestamp`、`x-nonce`、`x-signature`、`x-file-name` 属桥接内部头，不转发），不落日志 / 审计 / 数据库。响应只认 `{"ok": true}`；`reason` 仅用于日志与审计。
+确认请求为 `POST`（JSON），体含 `clientId`、`capability`（`slug` / `name`）、`sessionId`、`bizId` 与 `credentials`；`credentials` 只透传 `cookie`、`authorization` 及非内部 `x-*` 头（`x-client-id`、`x-timestamp`、`x-nonce`、`x-signature`、`x-file-name`、`x-sdk-fingerprint`、`x-sdk-version` 属桥接内部头，不转发），不落日志 / 审计 / 数据库。响应只认 `{"ok": true}`；`reason` 仅用于日志与审计。
 
 - `client.authorize_url` 为空 → 一律拒绝。
-- 超时由 `biz.authorizeTimeoutMs` 控制，缺省 `2000` ms。
+- 超时由 `biz.authorizeTimeoutMs` 控制，缺省 `5000` ms。
 - 网络错误 / 超时 / 非 2xx / JSON 非法 / `ok !== true` → 一律 `403 E_AUTHORIZE_DENIED`，并记审计 `authorize.deny`（放行记 `authorize.ok`）。
 - 当前**不做** `authorize_url` 的出站 host 校验（内网地址同样会请求），需在网络层限制可达范围。
 

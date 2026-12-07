@@ -40,10 +40,10 @@ text{fill:var(--fg)}.ttl{font-size:26px;font-weight:700}.sub{font-size:12px;fill
 <text x="1130" y="121" class="sub" text-anchor="middle">SQLite / upload-store</text>
 <line x1="1130" y1="130" x2="1130" y2="848" class="life"/>
 <text x="40" y="158" class="band" style="fill:var(--c-blue)">① 页面加载与附件直传 · bridge 直传模式（业务后端不参与上传）</text>
-<line x1="110" y1="182" x2="280" y2="182" stroke="var(--arrow)" stroke-width="1.5" marker-end="url(#ah)"/><text x="195" y="175" class="lbl" text-anchor="middle">GET /bizbridge/cap/&lt;c&gt;/&lt;s&gt;/sdk.js?fp=sha256:…</text>
+<line x1="110" y1="182" x2="280" y2="182" stroke="var(--arrow)" stroke-width="1.5" marker-end="url(#ah)"/><text x="195" y="175" class="lbl" text-anchor="middle">GET /bizbridge/cap/&lt;c&gt;/&lt;s&gt;/sdk.js</text>
 <line x1="280" y1="212" x2="450" y2="212" stroke="var(--arrow)" stroke-width="1.5" marker-end="url(#ah)"/><text x="365" y="205" class="lbl" text-anchor="middle">反代（nginx proxy_pass → 127.0.0.1:42731）</text>
 <rect x="300" y="230" width="300" height="24" rx="6" fill="var(--card2)" stroke="var(--c-orange)" stroke-width="1.2"/><text x="450" y="246" class="lbl" text-anchor="middle" style="fill:var(--fg)">校验指纹：制品过期 → 200 + x-sdk-stale:1 触发页面重拉</text>
-<line x1="450" y1="282" x2="110" y2="282" stroke="var(--arrow)" stroke-width="1.5" stroke-dasharray="6 4" marker-end="url(#ah)"/><text x="280" y="275" class="lbl" text-anchor="middle">200 制品 JS（28,647B，可缓存）</text>
+<line x1="450" y1="282" x2="110" y2="282" stroke="var(--arrow)" stroke-width="1.5" stroke-dasharray="6 4" marker-end="url(#ah)"/><text x="280" y="275" class="lbl" text-anchor="middle">200 制品 JS（注入指纹，no-store）</text>
 <line x1="110" y1="316" x2="280" y2="316" stroke="var(--arrow)" stroke-width="1.5" marker-end="url(#ah)"/><text x="195" y="309" class="lbl" text-anchor="middle">POST /cap/&lt;c&gt;/&lt;s&gt;/upload?name=…（x-sdk-fingerprint）</text>
 <line x1="280" y1="346" x2="450" y2="346" stroke="var(--arrow)" stroke-width="1.5" marker-end="url(#ah)"/><text x="365" y="339" class="lbl" text-anchor="middle">反代；请求体上限 20MB</text>
 <line x1="450" y1="378" x2="1130" y2="378" stroke="var(--c-green)" stroke-width="1.5" marker-end="url(#ah)"/><text x="790" y="371" class="lbl" text-anchor="middle">存 blob：按 clientId 归属 · 进程内存 TTL 30min / 200 条</text>
@@ -51,7 +51,7 @@ text{fill:var(--fg)}.ttl{font-size:26px;font-weight:700}.sub{font-size:12px;fill
 <text x="40" y="452" class="band" style="fill:var(--c-orange)">② 一次能力对话 · BFF 提交 → 业务确认 → DSH agent → SSE 三段回复 → 回填</text>
 <line x1="110" y1="480" x2="280" y2="480" stroke="var(--arrow)" stroke-width="1.5" marker-end="url(#ah)"/><text x="195" y="473" class="lbl" text-anchor="middle">POST /cap/&lt;c&gt;/&lt;s&gt;/chat（BFF：payload + attachments[{id}]）</text>
 <line x1="280" y1="510" x2="450" y2="510" stroke="var(--arrow)" stroke-width="1.5" marker-end="url(#ah)"/><text x="365" y="503" class="lbl" text-anchor="middle">反代（proxy_buffering off，SSE 直通）</text>
-<line x1="450" y1="540" x2="620" y2="540" stroke="var(--c-blue)" stroke-width="1.5" marker-end="url(#ah)"/><text x="535" y="533" class="lbl" text-anchor="middle">POST /demo-api/authorize（2s 超时 → fail-closed）</text>
+<line x1="450" y1="540" x2="620" y2="540" stroke="var(--c-blue)" stroke-width="1.5" marker-end="url(#ah)"/><text x="535" y="533" class="lbl" text-anchor="middle">POST /demo-api/authorize（5s 超时 → fail-closed）</text>
 <line x1="620" y1="570" x2="450" y2="570" stroke="var(--c-blue)" stroke-width="1.5" stroke-dasharray="6 4" marker-end="url(#ah)"/><text x="535" y="563" class="lbl" text-anchor="middle">200 {allowed:true, context}</text>
 <line x1="450" y1="602" x2="1130" y2="602" stroke="var(--c-green)" stroke-width="1.5" marker-end="url(#ah)"/><text x="790" y="595" class="lbl" text-anchor="middle">readForClient：校验附件归属与 TTL（跨 client 拒绝）</text>
 <line x1="450" y1="634" x2="790" y2="634" stroke="var(--arrow)" stroke-width="1.5" marker-end="url(#ah)"/><text x="620" y="627" class="lbl" text-anchor="middle">渲染提示词 + 组装消息（字段快照 / 附件）</text>

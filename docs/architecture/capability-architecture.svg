@@ -82,7 +82,7 @@ svg {
 <rect class="box box-biz" x="40" y="270" width="300" height="126" rx="8"/>
 <text class="t-box" x="56" y="294">浏览器（业务页面，原生 JS）</text>
 <text class="t-mono" x="56" y="316">&lt;script src="/bizbridge/cap/&lt;client&gt;/</text>
-<text class="t-mono" x="56" y="333">  &lt;slug&gt;/sdk.js?fp=sha256:…"</text>
+<text class="t-mono" x="56" y="333">  &lt;slug&gt;/sdk.js"</text>
 <text class="t-mono" x="56" y="350">  data-upload-mode=bridge · data-biz-id</text>
 <text class="t-body" x="56" y="367">能力选择 · 附件直传 · 三段回复 · 回填</text>
 <text class="t-note" x="56" y="387">origin / client / slug / 指纹从 script src 推导</text>
@@ -98,7 +98,7 @@ svg {
 <rect class="box box-biz" x="720" y="270" width="280" height="126" rx="8"/>
 <text class="t-box" x="736" y="294">demo 业务后端 :42732</text>
 <text class="t-mono" x="736" y="316">POST /demo-api/authorize</text>
-<text class="t-body" x="736" y="333">  2s 超时 → fail-closed</text>
+<text class="t-body" x="736" y="333">  5s 超时 → fail-closed</text>
 <text class="t-mono" x="736" y="350">GET  /demo-api/snapshot</text>
 <text class="t-body" x="736" y="367">business 模式 /api/upload（可选）</text>
 <text class="t-note" x="736" y="387">字段快照 / options / 回填目标</text>
@@ -109,7 +109,7 @@ svg {
 <path class="a1" d="M530 396 V440" marker-end="url(#m1)"/>
 <text class="lbl1" x="540" y="412">/bizbridge/ 反代 → 127.0.0.1:42731（关缓冲）</text>
 <path class="a2" d="M820 440 V396" marker-end="url(#m2)"/>
-<text class="lbl2" x="828" y="412">authorize（2s fail-closed）</text>
+<text class="lbl2" x="828" y="412">authorize（5s fail-closed）</text>
 
 <!-- ③ 桥接独立进程 -->
 <text class="band-t" x="40" y="428">③ 桥接独立进程 · bizbridge runtime（127.0.0.1:42731）</text>
@@ -117,7 +117,7 @@ svg {
 
 <rect class="box box-plain" x="56" y="460" width="240" height="108" rx="8"/>
 <text class="t-box" x="72" y="482">cap 三端点</text>
-<text class="t-mono" x="72" y="504">GET  cap/&lt;c&gt;/&lt;s&gt;/sdk.js?fp=</text>
+<text class="t-mono" x="72" y="504">GET  cap/&lt;c&gt;/&lt;s&gt;/sdk.js</text>
 <text class="t-mono" x="72" y="520">POST cap/&lt;c&gt;/&lt;s&gt;/chat</text>
 <text class="t-mono" x="72" y="536">POST cap/&lt;c&gt;/&lt;s&gt;/upload?name=</text>
 <text class="t-note" x="72" y="555">制品下发 · 指纹自愈 · 直传 20MB</text>
@@ -203,7 +203,7 @@ svg {
 <text class="t-body" x="836" y="950">① 构建 SDK → ② upload artifact</text>
 <text class="t-body" x="836" y="968">③ save + publish prompt → ④ publish version</text>
 <text class="t-body" x="836" y="986">→ 制品落盘 + SQLite 指针更新</text>
-<text class="t-note" x="836" y="1008">页面 ?fp=sha256:… 锁定指纹，发布后可自愈</text>
+<text class="t-note" x="836" y="1008">页面无参加载，指纹由桥接注入，发布后可自愈</text>
 <path class="a4" d="M1150 906 V714" marker-end="url(#m4)"/>
 <text class="lbl4" transform="translate(1168 826) rotate(-90)">发布 / 更新实例</text>
 </svg>

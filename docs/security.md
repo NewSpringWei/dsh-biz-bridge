@@ -68,7 +68,7 @@
 |------|------|------|
 | 管理面未授权访问 | 密码只存 scrypt 哈希；登录成功发 `HttpOnly` 会话 Cookie（默认 8h）；**哈希为空即不开放密码登录**（fail-closed），只认 `admin` scope 的 RSA client；管理面所有写操作都是 `POST` | `biz.adminPasswordHash`、`biz.sessionTtlMs` |
 | 管理台被直接暴露公网 | 默认监听 `127.0.0.1`；对外时前置 TLS 反代并加访问控制，不要把服务端口直接映射公网 | `webServer.host/port`、部署侧 |
-| 恶意 / 误投 SDK 制品 | 制品上传有 2 MiB 上限；`sdk.js` 按**已发布制品的 sha256 指纹**锁定（`?fp=sha256:<指纹>`）：`fp` 缺失或格式非法 403 `E_SDK_FINGERPRINT_INVALID`；指纹不符回 200 + `x-sdk-stale: 1`（返回自愈重拉脚本，由 SDK 触发页面重拉）；chat/upload 携带不符指纹才 403 `E_SDK_FINGERPRINT_MISMATCH` | `biz.artifactMaxBytes`、制品指纹 |
+| 恶意 / 误投 SDK 制品 | 制品上传有 2 MiB 上限；`sdk.js` 由桥接在**下发时注入已发布制品的 sha256 指纹**（页面不感知、不需要 `?fp=`），chat/upload 由 SDK 内部携带并与生效制品比对；旧指纹访问回 200 + `x-sdk-stale: 1`（自愈重拉脚本，由 SDK 触发页面重拉），携带不符指纹的 chat/upload 才 403 `E_SDK_FINGERPRINT_MISMATCH` | `biz.artifactMaxBytes`、制品指纹 |
 | 提示词模板被误改 / 无法追溯 | 三态冻结：草稿可编辑；已发布内容**不可修改**，要改须另存新草稿；生效指针只能指向已发布版本且可回切；所有管理操作落审计（actor / 动作 / 对象 / 时间） | 管理台、`biz_prompt`、审计表 |
 | 业务方越权调用他人能力 | 能力需显式客户端分配（grant）且 client 状态有效；阻断式 authorize 回调超时按**拒绝**处理（fail-closed），不默认放行。`/cap` 路由的 client 段仅用于定位，不代表验签身份（该路由不做 RSA 验签，见上） | `capability-grant`、`biz.authorizeTimeoutMs` |
 | 回调地址被用作探针 | `callback_url` 出站遵守入站同一套 SSRF 规则：拒绝内网 / 环回 / 链路本地（含 IPv4 映射、NAT64、6to4 写法），重定向逐跳校验；内网联调需显式放开 | `attachments.denyInternalHosts`、`allowInternalCallbackHosts`、`maxRedirects` |

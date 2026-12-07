@@ -2,19 +2,19 @@
 
 浏览器端制品，引入一个 `<script>` 即在页面上挂一个「填表助手」按钮：点击后把业务上下文发给桥接系统，流式把模型返回的内容显示出来。
 
-当前是**主干 + 附件直传 + B1 钩子**（v0.2.0，制品 2.15.0）：点按钮 → 流式出字 → **回填页面**；附件由 SDK 直接上传桥接，不经业务系统后端。页面只需提供两个钩子函数，抓取与回填都不用碰 SDK 内部。面板、消息流、中止/重试仍在后续分支（见 `capabilities/README.md` 的分支队列）。
+当前是**主干 + 附件直传 + B1 钩子**（v0.2.0，制品 2.16.0）：点按钮 → 流式出字 → **回填页面**；附件由 SDK 直接上传桥接，不经业务系统后端。页面只需提供两个钩子函数，抓取与回填都不用碰 SDK 内部。面板、消息流、中止/重试仍在后续分支（见 `capabilities/README.md` 的分支队列）。
 
 ## 引入
 
 ```html
 <script
-  src="https://<桥接地址>/bizbridge/cap/<client>/form-mate/sdk.js?fp=sha256:<指纹>"
+  src="https://<桥接地址>/bizbridge/cap/<client>/form-mate/sdk.js"
   data-biz-id="BIZ-123"
   data-session-id="SESSION-1"
   data-upload-mode="bridge"></script>
 ```
 
-- `?fp=` 必填，格式须为 `sha256:<64 位小写十六进制>`；缺失/格式非法返回 403 `E_SDK_FINGERPRINT_INVALID`；与**当前已发布制品**的 sha256 不一致时返回 200 + `x-sdk-stale: 1`（SDK 自愈重取脚本），chat/upload 携带不符指纹才 403 `E_SDK_FINGERPRINT_MISMATCH`
+- 页面**不需要** `?fp=`：桥接下发 sdk.js 时把当前制品指纹注入 SDK 内部，chat/upload 由 SDK 自己携带，业务页面与业务后端都无感。旧页面带 `?fp=` 仍兼容；与当前制品不符时返回 200 + `x-sdk-stale: 1`（SDK 自愈重取脚本）
 - `data-biz-id` 可选初始值；真正发请求的 biz_id 由业务系统提供（钩子 `getBizId` 每轮现取，或 `send({ bizId })`）
 - `data-session-id` **必填**；业务系统在渲染页面时生成，刷新页面换新、页面内多轮复用；SDK 不生成、不兜底
 - `data-payload` 可选，JSON 字符串，作为初始 payload
@@ -37,7 +37,7 @@ await one.send({ payload: { formId: 'leave', values: { days: '3' } } })
 
 页面选中的文件由 SDK 自己上传，业务后端不参与：
 
-- 上传端点：`POST /bizbridge/cap/<client>/<slug>/upload?name=<文件名>`，请求头带 `x-sdk-fingerprint`；响应 `{ ok, id, name, mime, bytes, sha256 }`
+- 上传端点：`POST /bizbridge/cap/<client>/<slug>/upload?name=<文件名>`；指纹与 SDK 版本等请求头由 SDK 内部携带，业务侧无需设置；响应 `{ ok, id, name, mime, bytes, sha256 }`
 - 上传 id 在桥接进程内存暂存（TTL 30 分钟、最多 200 条），只对**同一 client** 的 `chat` 有效；跨 client 引用会被拒（400），超时后需重新上传
 - `chat` 的 BFF 里附件用 `{ type, id, name, mime }` 引用上传 id；`business` 模式则用 `{ type, uri, name, mime }` 引用业务系统的地址
 
@@ -50,7 +50,7 @@ await one.send({ payload: { formId: 'leave', values: { days: '3' } } })
 ```html
 <script src="poc.js"></script><!-- 先定义钩子 -->
 <script
-  src="https://<桥接地址>/bizbridge/cap/<client>/form-mate/sdk.js?fp=sha256:<指纹>"
+  src="https://<桥接地址>/bizbridge/cap/<client>/form-mate/sdk.js"
   data-biz-id="BIZ-123"
   data-session-id="SESSION-1"></script>
 ```
@@ -87,7 +87,7 @@ window.__bbFormMateHooks = {
 | `labels` | 否 | 文案覆盖，如 `{ trigger: '帮我填' }` |
 | `hooks` | 否 | `{ getContext?, applyResult? }`，见上节；也可用全局 `window.__bbFormMateHooks` |
 
-SDK 自动推导：`origin`、`client`、`slug`、`sdkFingerprint`（全部来自脚本地址）、请求地址、`version`、触发器与输出区 DOM。
+SDK 自动推导：`origin`、`client`、`slug`（来自脚本地址）；制品指纹与版本由桥接下发 SDK 时注入，页面无感；另有请求地址、`version`、触发器与输出区 DOM。
 
 ## 输出
 

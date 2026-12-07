@@ -1,7 +1,7 @@
 // 设备报修 demo · 业务系统模拟后端（零依赖 node:http）。
 //
 // 它模拟「业务系统」这一侧，与填表助手无关：
-//   1. 下发 demo 页面，并在下发时把 SDK 引用（含当前已发布制品的指纹）注入页面
+//   1. 下发 demo 页面，并把 SDK 引用（桥接下发时会注入指纹，页面无需 ?fp=）注入页面
 //      —— 真实系统里这一步由后端渲染模板完成。
 //   2. 提供 authorize 接口，供桥接每轮阻断式确认「这次请求是否有效」（2 秒超时、fail closed）。
 //   3. 把 /bizbridge/* 反代到桥接进程（同域，SSE 不缓冲）——生产环境的等价物是 nginx，
@@ -148,7 +148,7 @@ async function resolvePublished(slug) {
     version: capability.current_version,
     artifactVersion,
     fingerprint: artifact.sha256,
-    sdkPath: '/bizbridge/cap/' + client + '/' + slug + '/sdk.js?fp=sha256:' + artifact.sha256,
+    sdkPath: '/bizbridge/cap/' + client + '/' + slug + '/sdk.js',
   }
 }
 
@@ -355,7 +355,6 @@ const server = createServer(async (req, res) => {
         bizId: body.bizId ?? body.biz_id ?? null,
         sessionId: body.sessionId ?? body.session_id ?? null,
         capability: body.capability ?? null,
-        fingerprint: String(body.sdkFingerprint ?? body.fingerprint ?? '').slice(0, 24),
         mode,
       }
       if (mode === 'deny') {

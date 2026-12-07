@@ -118,7 +118,7 @@ export default function Overview() {
               label: 'SDK',
               children: (
                 <span className="biz-mono">
-                  /bizbridge/cap/&lt;client&gt;/&lt;capability&gt;/sdk.js?fp=&lt;sha256:…&gt;
+                  /bizbridge/cap/&lt;client&gt;/&lt;capability&gt;/sdk.js
                 </span>
               ),
             },
@@ -137,8 +137,8 @@ export default function Overview() {
           ]}
         />
         <Text type="secondary" style={{ fontSize: 12 }}>
-          同域反向代理接入，不开放跨域。浏览器请求需携带 SDK
-          指纹，服务端先比对已发布制品，再调用业务系统的阻断式确认地址。
+          同域反向代理接入，不开放跨域。SDK 由桥接下发时注入制品指纹，
+          业务页面无需配置；chat 请求在调用业务系统确认地址前完成指纹比对。
         </Text>
       </Card>
     </div>

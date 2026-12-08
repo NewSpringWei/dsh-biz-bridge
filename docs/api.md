@@ -868,8 +868,8 @@ DSH 不提供"本会话产物清单"，插件用**任务执行前后的工作目
 桥接 profile 是 headless：provider 目录按 profile 存，所以在 `dsh-web`（`--profile web`）里配好的
 模型，桥接进程不会自动看到。插件在**每次启动**时按配置的源 profile 读一次对方写下的补丁
 （`<DSH_HOME>/profiles/<源 profile>/cordis.patch.yml`），把 `providers` 段同步进**本 profile**；
-本接口是"web 侧刚改完、不想重启桥接"的即时刷新——第一方工具页
-`/bizbridge/static/utils.html` 的按钮调的就是它。
+本接口是"web 侧刚改完、不想重启桥接"的即时刷新——管理台「工具」页的
+「立即同步模型配置」按钮调的就是它。
 
 **所需 scope**：无（**免签名**）。安全设计：
 

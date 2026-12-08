@@ -75,8 +75,8 @@ npm test
 
 - 零依赖：只使用 Node 内置模块（`node:test`、`node:crypto`、`node:sqlite`）。
 - `--test-isolation=none` 让用例在当前进程跑（受限环境无法 spawn 子进程）。
-- 核心逻辑改动请同步跑通 `tests/` 下全部用例（六组：auth / db / ops / session-bridge /
-  runner / config）。`npm test` 会一次跑完，以其输出为准。
+- 当前 `tests/` 共 41 个测试文件，覆盖 auth / db / ops / session-bridge / runner /
+  config / 能力 SDK 等。核心逻辑改动请跑通全部用例（`npm test` 一次跑完，以其输出为准）。
 
 ## 5. 生成便携部署包（自带运行时）
 

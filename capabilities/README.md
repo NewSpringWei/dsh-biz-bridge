@@ -66,6 +66,15 @@ node scripts/publish-capability.mjs --slug form-mate
 > 指纹是桥接内部机制：桥接下发 sdk.js 时注入当前制品指纹，旧指纹访问会收到
 > `x-sdk-stale: 1` 触发页面重拉。业务页面不感知指纹。
 
+### 发布产物落点
+
+| 落点 | 内容 |
+|---|---|
+| SQLite `<runtime>/data/dsh-biz-bridge.db` | `biz_capability`（能力元数据）、`biz_capability_version`（已发布版本指针：制品 + 提示词）、`biz_artifact`（SDK 制品元数据，含指纹）、`biz_prompt`（提示词草稿 / 已发布 / 生效） |
+| `<runtime>/capabilities/<slug>/<version>/sdk.js` | SDK 制品原文；桥接按 slug 下发时注入当前指纹 |
+
+升级与回滚都通过「发新版本 → 移动版本指针」完成，不直接改库。
+
 页面引入 SDK **不需要**指纹（由桥接下发时注入）：
 
 ```html
@@ -136,7 +145,7 @@ node scripts/publish-capability.mjs --slug form-mate
 |---|---|---|
 | — | 主干 v0 + 附件直传（`data-upload-mode="bridge"`，不经业务后端） | 已落地（form-mate 2.15.0） |
 | B1 | 回填钩子：`getContext` 取上下文、`applyResult` 回填、返回 false 阻断、异常隔离 | 已落地（form-mate 真机 9/9） |
-| B2 | 面板：消息流、输入框、停止 | 待做 |
+| B2 | 面板：消息流、输入框、停止 | 已落地（form-mate 2.15+） |
 | B3 | 中止 + 超时 + 重试 | 待做 |
 | B4 | 错误细分与文案 | 待做 |
 | B5 | 主题 / 进度 / 无障碍 | 待做 |

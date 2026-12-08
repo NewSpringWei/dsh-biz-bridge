@@ -41,10 +41,10 @@ dsh --profile bizbridge
 >
 > ```
 > ① 启动
-> ② 打开 http://127.0.0.1:42731/bizbridge/static/utils.html   # 静态页无需认证
-> ③ 用工具页生成密钥对 → 公钥存成 <runtime>/clients/<clientId>.pem，
->    并在 <runtime>/clients/clients.json 里登记该 client 的 scope
-> ④ 不用重启：插件每 2s 扫描该目录，把**新增且未入库**的 client 补录进 SQLite（已入库条目不覆盖）
+> ② 打开管理台 http://127.0.0.1:42731/bizbridge/admin（需已配 `biz.adminPasswordHash`）
+> ③ 「工具」页生成密钥对 → 「客户端」页粘贴公钥登记 client（scope 在表单里选）
+> ④ 保存即生效，无需重启。也可把公钥放进 <runtime>/clients/（clients.json + .pem），
+>    插件每 2s 扫描该目录，把**新增且未入库**的 client 补录进 SQLite（已入库条目不覆盖）
 > ```
 >
 > `<runtime>` 即插件数据根 `<DSH_HOME>/dsh-biz-bridge-home/runtime`（便携包里 `DSH_HOME` 就是
@@ -52,7 +52,7 @@ dsh --profile bizbridge
 > 不依赖进程 cwd。
 > 
 > `clients.json` 是 `[{ clientId, scope, enabled }]`，仅作为**导入来源**：`enabled: false` 的条目在装载时即被跳过、不会入库；已入库 client 的 scope / 状态以 SQLite `biz_client` 表为准，不随文件变化。
-> 工具页是**纯本地运算**（不发任何网络请求），密钥不离开浏览器。
+> 管理台「工具」页的密钥对是**纯本地运算**（不发任何网络请求），私钥不离开浏览器。
 
 配置样例见同目录 [`cordis.patch.yml`](cordis.patch.yml)；
 业务方接入协议（签名、接口、错误码）见 [`api.md`](api.md)。
@@ -120,7 +120,7 @@ dsh --profile bizbridge
 | `scope` | `["stream"]` / `["callback"]` / `["admin"]`（可组合，非空） |
 | `enabled` | 省略即 `true`；置 `false` 只会让该条目**不被导入**（已入库 client 需在管理面停用，文件改动不会生效） |
 
-公钥怎么来：用工具页 `utils.html` 生成密钥对，把它给出的**公钥**存成
+公钥怎么来：管理台「工具」页生成密钥对（需已配 `biz.adminPasswordHash`），把它给出的**公钥**存成
 `<runtime>/clients/<clientId>.pem`（整段原文，无需转义），并在 `clients.json` 里登记一行。
 
 > **几处刻意的行为**：
@@ -166,7 +166,7 @@ runtime 级共享（`<DSH_HOME>/.credentials.yaml`）：
 服务，与 dsh-web 的 Models 页同一条写入路径）。web 里改完模型后：
 
 - 重启桥接 → 自动同步；或
-- 打开免验签工具页 `http://<host>:42731/bizbridge/static/utils.html` → 「立即同步模型配置」（调 `POST /api/v1/sync`，见 api.md §16）。
+- 在管理台「工具」页点「立即同步模型配置」（调 `POST /api/v1/sync`，见 api.md §16）。
 
 只同步 `providers` 段；**默认模型不动**。源不可读 / 解析失败 / 段为空 / 段内含 `!!js` →
 **不写、保留上一份**并告警（一个笔误不该把所有人锁在门外）。

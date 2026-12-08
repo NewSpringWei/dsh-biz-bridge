@@ -14,7 +14,8 @@
 在仓库根 `code/` 下执行：
 
 ```bash
-pnpm install && pnpm build && npm run release   # 出插件 tgz（release/ 下已有同版本可跳过）
+pnpm install && npm install --prefix admin-ui   # 首次：根只装 tsdown，admin-ui 装 React/vite
+pnpm build && npm run release                    # 出插件 tgz（release/ 下已有同版本可跳过）
 # 改 tools/bundle/bundle.config.json —— 至少确认 dshVersion / pnpmVersion / nodeVersion / nginxVersion / platform
 node tools/bundle/bundle.mjs                    # 组装（联网：下载 Node/nginx + 安装 DSH）
 
@@ -109,7 +110,8 @@ dsh-biz-bridge-<插件版本>-<平台>/
 - **随包 nginx 只针对 Windows 目标**：目标为 Windows 时下载官方 nginx，并用随包模板覆盖
   `conf/nginx.conf` 与 `conf/server/deploy.conf`（12062 入口 + SSE 关缓冲）；非 Windows 目标只告警，
   需要使用者自行提供该平台的 nginx。
-- 能力对外接口：`/bizbridge/cap/<slug>/sdk.js`、`/chat`、`/upload`；SDK 制品带指纹（`?fp=sha256:...`）。
+- 能力对外接口：`/bizbridge/cap/<slug>/sdk.js`、`/chat`、`/upload`；页面引入 sdk.js **不需要** `?fp=`——
+  指纹由桥接下发时注入，仅在桥接与 SDK 内部比对（不符返回 `x-sdk-stale: 1` 触发页面重拉）。
   能力包放 `capabilities/<slug>/`（含 `capability.json`），起桥服务后用 `capabilities/publish-capability.mjs` 发布。
 - 运行期数据根在 `runtime/dsh-home/dsh-biz-bridge-home/runtime/`：`capabilities/`（SDK 制品）、
   `data/`（SQLite：任务 / 能力 / 提示词 / 审计 / 用量）、`clients/`（公钥）、`workspace/`。

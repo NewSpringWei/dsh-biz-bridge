@@ -8,7 +8,7 @@
  *    把 TEMP/TMP 指到包内 .tmp-esbuild 即可稳定构建。
  */
 
-import { mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -17,6 +17,22 @@ const here = dirname(fileURLToPath(import.meta.url))
 const codeDir = join(here, '..')
 const tmpDir = join(codeDir, '.tmp-esbuild')
 const viteBin = join(codeDir, 'admin-ui', 'node_modules', 'vite', 'bin', 'vite.js')
+
+// admin-ui 是独立前端工程（不在 pnpm workspace 内）：vite 缺失时先补装依赖，
+// 让干净 clone 上的 `pnpm build` 也能一次跑通。
+if (!existsSync(viteBin)) {
+  console.log('[build-admin-ui] admin-ui 依赖缺失，先执行 npm install --prefix admin-ui')
+  const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm'
+  const install = spawnSync(npm, ['install', '--prefix', join(codeDir, 'admin-ui')], {
+    cwd: codeDir,
+    stdio: 'inherit',
+    shell: process.platform === 'win32',
+  })
+  if (install.status !== 0) {
+    console.error('[build-admin-ui] admin-ui 依赖安装失败，请先手动执行 npm install --prefix admin-ui')
+    process.exit(install.status ?? 1)
+  }
+}
 
 mkdirSync(tmpDir, { recursive: true })
 

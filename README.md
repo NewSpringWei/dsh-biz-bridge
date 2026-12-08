@@ -53,7 +53,7 @@ agent 产出的文件也会被发现、登记并以签名下载接口回传。
 ls release/dsh-biz-bridge-0.2.0.tgz
 
 # B. 从源码构建（产物同样写到 release/）
-npm install --prefix admin-ui   # 管理台是独立前端工程，首次必须先装依赖
+npm install --prefix admin-ui   # 管理台是独立前端工程；不装也行，pnpm build 会自动补装
 pnpm install                    # 根：只装 tsdown
 pnpm build                      # 管理台 → public/static/admin/，tsdown → lib/
 npm run release                 # → release/dsh-biz-bridge-0.2.0.tgz

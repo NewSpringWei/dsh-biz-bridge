@@ -9,8 +9,8 @@
 - 仓库根目录 `pnpm install` 只装插件自身的 devDependency `tsdown`（需能访问
   npm registry）。
 - 管理台前端 `admin-ui/` 是**独立前端工程**，不在 pnpm workspace 内，根目录安装
-  不会带上它的 React/antd/vite 依赖。首次构建前先在 `code/` 下执行
-  `npm install --prefix admin-ui`，之后再 `pnpm build`。
+  不会带上它的 React/antd/vite 依赖。首次构建前可先在 `code/` 下执行
+  `npm install --prefix admin-ui`；不装也可——`pnpm build` 检测到 vite 缺失会自动补装。
 - 运行期 `@deepseek-ai/*` 是插件运行时的宿主能力（由承载它的 DSH 提供），清单里
   以 **optional peer** 声明，因此独立安装/构建不会去拉它们——插件在 DSH 里加载时，
   宿主必然已具备。
@@ -19,7 +19,7 @@
 
 ```bash
 pnpm install        # 仓库根：只装 tsdown
-pnpm build          # 先构建管理台（需已装 admin-ui 依赖），再 tsdown → lib/
+pnpm build          # 先构建管理台（vite 缺失自动补装依赖），再 tsdown → lib/
 npm run release     # scripts/release.mjs → 产出 release/dsh-biz-bridge-<version>.tgz
 ```
 

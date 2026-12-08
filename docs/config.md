@@ -20,7 +20,7 @@
 #    优先级：显式配置 > $DSH_HOME > ~/.dsh（空白值视为未设）。
 
 # ① 建 profile（自动带 @deepseek-ai/dsh-base）+ 安装插件（只做一次）
-dsh plugin --profile bizbridge add ./release/dsh-biz-bridge-0.2.0.tgz
+dsh plugin --profile bizbridge add ./release/dsh-biz-bridge-0.2.1.tgz
 #    ⚠️ 路径写法：带 ./ 前缀并用**正斜杠**，或直接给绝对路径。
 #       相对路径由 pnpm 在 profile 目录下解析，写成 program\packages\x.tgz
 #       之类会被锚到 profile 内并报 ENOENT。

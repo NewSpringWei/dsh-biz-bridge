@@ -15,7 +15,7 @@ The panel starts the service detached: **quitting the GUI does not stop it**. Th
 
 ```bash
 # 1. install the runtime into a dedicated profile (its @deepseek-ai/dsh-base dependency is bootstrapped)
-dsh plugin --profile bizbridge add ./release/dsh-biz-bridge-0.2.0.tgz
+dsh plugin --profile bizbridge add ./release/dsh-biz-bridge-0.2.1.tgz
 
 # 2. start the service
 dsh --profile bizbridge

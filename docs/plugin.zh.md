@@ -15,7 +15,7 @@
 
 ```bash
 # 1. 独立 profile 安装服务本体（引导时自动带上 @deepseek-ai/dsh-base）
-dsh plugin --profile bizbridge add ./release/dsh-biz-bridge-0.2.0.tgz
+dsh plugin --profile bizbridge add ./release/dsh-biz-bridge-0.2.1.tgz
 
 # 2. 启动服务
 dsh --profile bizbridge

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1-20261208
+
+文档与构建链整理：入口统一到管理台（`utils.html` 已下线）；README 重写并新增「产物一览」；`pnpm build` 检测到管理台 vite 缺失时自动 `npm install --prefix admin-ui`；清理 `client.html` 与相关注释里的死链。form-mate 能力 SDK 升 2.17.0：新增挂载控制句柄（`data-mode="readonly"` / `data-auto-mount="false"`、`hide()` / `show()` / `setEnabled()`），`destroy()` 明确为不可恢复；SDK 指纹随制品更新，业务页面无需 `?fp=`。
+
 ## 0.2.0-20261029
 
 详见 [`logs/0.2.0-20261029.md`](logs/0.2.0-20261029.md)

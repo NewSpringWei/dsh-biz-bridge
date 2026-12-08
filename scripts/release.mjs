@@ -17,7 +17,7 @@
  * （Windows/macOS 自带 bsdtar，Linux 用 GNU tar）。
  */
 
-import { existsSync, cpSync, mkdirSync, rmSync, writeFileSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, cpSync, mkdirSync, rmSync, writeFileSync, readFileSync, readdirSync, copyFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -135,10 +135,21 @@ mkdirSync(dirname(outFile), { recursive: true })
 // 优先用系统自带的 bsdtar；非 Windows / 无 SystemRoot 时退回 PATH 里的 tar。
 const sysTar = process.env.SystemRoot ? join(process.env.SystemRoot, 'System32', 'tar.exe') : null
 const tarBin = sysTar !== null && existsSync(sysTar) ? sysTar : 'tar'
-const tar = spawnSync(tarBin, ['-a', '-cf', outFile, '-C', staging, 'package'], { stdio: 'inherit' })
+// 受限环境（沙箱低完整性进程）下 tar.exe 可能无法直接在 release/ 建文件：
+// 先写到包内临时路径，再由 Node 复制到位（写文件走 Node 的权限上下文）。
+const tmpOut = join(codeRoot, `.release-tmp-${version}.tgz`)
+const tar = spawnSync(tarBin, ['-a', '-cf', tmpOut, '-C', staging, 'package'], { stdio: 'inherit' })
 rmSync(staging, { recursive: true, force: true })
 if (tar.status !== 0) {
+  rmSync(tmpOut, { force: true })
   console.error('tar 打包失败')
   process.exit(tar.status ?? 1)
 }
+try {
+  writeFileSync(outFile, readFileSync(tmpOut))
+} catch (err) {
+  console.error(`无法写入 ${outFile}（${err.code ?? err.message}）；临时包保留在 ${tmpOut}，请手动复制到 release/`)
+  process.exit(1)
+}
+rmSync(tmpOut, { force: true })
 console.log(`release: ${outFile}`)

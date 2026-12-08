@@ -13,7 +13,7 @@ agent 产出的文件也会被发现、登记并以签名下载接口回传。
 
 **业务能力平台（P4）**：把「能力」作为可发布单元接入——能力包（`capabilities/`）里的元数据、提示词与浏览器端 SDK 源码，经发布脚本落到 SQLite 与 `<runtime>/capabilities/` 制品目录；业务方经 `/bizbridge/cap/<client>/<slug>/chat|upload` 调用（浏览器 SDK 直传附件，不经业务后端）。提示词模板分**草稿 / 已发布 / 生效**三态：已发布内容冻结、修改须另存新草稿，生效指针只能指向已发布版本；SDK 制品独立版本轴，由桥接在下发 sdk.js 时按 sha256 指纹锁定（业务页面无感）。管理台 `/bizbridge/admin` 管理能力、模板、制品与客户端分配，另有审计与 token 用量。细节见 [`capabilities/README.md`](capabilities/README.md)。
 
-- **当前版本**：`0.2.0`（源码；`release/` 下的同名 tgz 即在库发布包，源码改动后需重建，见「产物一览」）
+- **当前版本**：`0.2.1`（源码；`release/` 下的同名 tgz 即在库发布包，源码改动后需重建，见「产物一览」）
 - **一个包两种角色**：主入口 `.` 是 GUI 里的轻量面板（`lib/panel.mjs`，不建目录、不开库、不起进程）；`./runtime` 是业务桥接服务本体（`lib/index.mjs`，在 `bizbridge` profile 里跑）。随包 `cordis.patch.yml` 只声明面板行，runtime 行由目标 profile 的用户层补丁写入。
 - **源码即仓库根**：完整插件工程即本目录，代码随便看、随便改。
 
@@ -50,19 +50,19 @@ agent 产出的文件也会被发现、登记并以签名下载接口回传。
 
 ```bash
 # A. 直接用仓库随附的发布包
-ls release/dsh-biz-bridge-0.2.0.tgz
+ls release/dsh-biz-bridge-0.2.1.tgz
 
 # B. 从源码构建（产物同样写到 release/）
 npm install --prefix admin-ui   # 管理台是独立前端工程；不装也行，pnpm build 会自动补装
 pnpm install                    # 根：只装 tsdown
 pnpm build                      # 管理台 → public/static/admin/，tsdown → lib/
-npm run release                 # → release/dsh-biz-bridge-0.2.0.tgz
+npm run release                 # → release/dsh-biz-bridge-0.2.1.tgz
 ```
 
 ### 2. 建 profile 并安装（只做一次）
 
 ```bash
-dsh plugin --profile bizbridge add ./release/dsh-biz-bridge-0.2.0.tgz
+dsh plugin --profile bizbridge add ./release/dsh-biz-bridge-0.2.1.tgz
 ```
 
 会先自动带上 `@deepseek-ai/dsh-base` 运行时核心，再装本插件。路径带 `./` 前缀并用正斜杠（或绝对路径）。

@@ -84,7 +84,9 @@ npm test
 把「固定版本 Node + DSH + pnpm + 本插件」组装成一个可带走的目录：
 
 ```bash
-pnpm install && pnpm build && npm run release   # 出插件 tgz
+# 管理台是独立前端工程（不在 pnpm workspace 内），首次需单独装依赖
+npm install --prefix admin-ui
+pnpm install && pnpm build && npm run release   # 出插件 tgz（含管理台产物）
 node tools/bundle/bundle.mjs                    # 读 tools/bundle/bundle.config.json 组装
 node tools/bundle/bundle.mjs --check dist/<包名>  # 交付前自检
 ```

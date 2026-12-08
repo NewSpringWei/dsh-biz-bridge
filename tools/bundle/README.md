@@ -83,7 +83,7 @@ dsh-biz-bridge-<插件版本>-<平台>/
 ├─ nginx/                       nginx 程序 + 站点配置（对外 12062）
 │  └─ conf/{nginx.conf,server/deploy.conf}
 ├─ capabilities/                能力资源包（定义/提示词/SDK 源码）+ publish-capability.mjs + README.md
-├─ scripts/                     四个运维脚本：init / start-dsh / start-nginx / stop-nginx
+├─ scripts/                     五个运维脚本：first-run / init / start-dsh / start-nginx / stop-nginx
 ├─ readme.md                    给运维的部署手册
 ├─ VERSION                      插件 / DSH / pnpm / Node / nginx / 平台 / 构建时间
 └─ MANIFEST.sha256              全树哈希，供现场校验
@@ -102,6 +102,7 @@ dsh-biz-bridge-<插件版本>-<平台>/
 - `program/templates/cordis.patch.yml` 带 0.2.x 的 `biz:` 段样例：管理台密码 `biz.adminPasswordHash`
   （空 = 不开放密码登录，管理面只认 `admin` scope 的 RSA client）、制品上限、authorize 超时、会话有效期。
   `--check` 会检查该段是否存在。
+- `scripts/first-run.cmd` 是首次部署入口：检查包完整性（Node / DSH CLI / 插件 tgz）→ 幂等调用 `init.cmd`（已有 profile 则保留）→ 打印 GUI、桥服务与 nginx 的后续步骤；可重复运行。
 - `scripts/init.cmd` 首次初始化时自动写入管理台管理员密码（默认 **bridge-admin**；设环境变量
   `DSH_BRIDGE_ADMIN_PASSWORD` 可改，重跑 init 可重设），写入 profile 的 `biz.adminPasswordHash`，
   解决干净安装下管理台报 `E_ADMIN_NOT_CONFIGURED`、只能手改 YAML 的问题。密码以 scrypt 哈希落盘。
@@ -134,7 +135,7 @@ node tools/bundle/bundle.mjs --check dist/dsh-biz-bridge-0.2.0-win-x64
 检查项：顶层只允许四块内容 + 交付文件（旧布局残留直接报错）、`VERSION` 的平台与版本行齐全、
 `runtime/program` 实物（Node / DSH CLI / pnpm / 含 biz 段的模板 / 插件包版本与 `VERSION` 一致）、
 `runtime/dsh-home/` 只有 `README.txt`、`nginx/` 可执行文件与两份配置（12062 入口 + `/bizbridge/` 反代）、
-`capabilities/` 有能力包 + 发布脚本 + 说明、`scripts/` 四个脚本且 init 含管理员密码配置逻辑。
+`capabilities/` 有能力包 + 发布脚本 + 说明、`scripts/` 五个脚本且 init 含管理员密码配置逻辑；`first-run` 必须串起 init/start-dsh/start-nginx，`readme.md` 必须引导到它。
 另外会解析 `templates/cordis.patch.yml`（先剥离 `!!js` 自定义标签）确认 YAML 可解析，并检查随包的
 `runtime/fix-sandbox-acl.ps1/.cmd` 为纯 ASCII（PowerShell 5.1 + GBK 控制台下非 ASCII 脚本会乱码）。
 通过则回显 `✓`、退出码 0；有问题则列出原因、退出码 1。**验收请在副本上做。**

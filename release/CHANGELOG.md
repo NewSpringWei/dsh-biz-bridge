@@ -2,7 +2,7 @@
 
 ## 0.2.1-20261208
 
-能力调用留痕：`chat` / 附件直传 `upload` 写入审计表（`capability.chat` / `capability.upload`，`actor=clientId`、`target=<slug>`；审计写失败只告警，不阻断能力调用）。文档与构建链整理：入口统一到管理台（`utils.html` 已下线）；README 重写并新增「产物一览」；`pnpm build` 检测到管理台 vite 缺失时自动 `npm install --prefix admin-ui`；清理 `client.html` 与相关注释里的死链。form-mate 能力 SDK 升 2.17.0：新增挂载控制句柄（`data-mode="readonly"` / `data-auto-mount="false"`、`hide()` / `show()` / `setEnabled()`），`destroy()` 明确为不可恢复；SDK 指纹随制品更新，业务页面无需 `?fp=`。
+能力调用留痕：`chat` / 附件直传 `upload` 写入审计表（`capability.chat` / `capability.upload`，`actor=clientId`、`target=<slug>`；审计写失败只告警，不阻断能力调用）。文档与构建链整理：入口统一到管理台（`utils.html` 已下线）；README 重写并新增「产物一览」；`pnpm build` 检测到管理台 vite 缺失时自动 `npm install --prefix admin-ui`；清理 `client.html` 与相关注释里的死链。form-mate 能力 SDK 升 2.17.0：新增挂载控制句柄（`data-mode="readonly"` / `data-auto-mount="false"`、`hide()` / `show()` / `setEnabled()`），`destroy()` 明确为不可恢复；SDK 指纹随制品更新，业务页面无需 `?fp=`。 首次部署体验：面板在服务 profile 未装插件（`no-plugin`）/ 缺 CLI / 缺插件包时不再只回 501 与一行提示，状态卡直接给出分步引导与可复制的安装命令（探测不到 CLI 或 tgz 时退回占位命令，且仍不代装）；`tools/bundle` 生成器新增 `scripts/first-run.cmd`（检查包完整性 → 幂等初始化 profile → 打印 GUI / 桥服务 / nginx 后续步骤），部署手册与 `--check` 同步固化（缺 first-run、手册未引导到它、或它未串起 init/start-dsh/start-nginx 均判失败）。
 
 ## 0.2.0-20261029
 

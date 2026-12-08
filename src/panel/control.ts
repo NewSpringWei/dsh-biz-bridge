@@ -22,6 +22,7 @@ import {
   startService,
   stopService,
   syncStoredPatchPort,
+  type HostingEnv,
   type StartOutcome,
   type StopOutcome,
 } from '../service/launcher.ts'
@@ -30,6 +31,7 @@ import { resolveLogsDir } from './open-logs.ts'
 import { probeService, type ProbeState, type ServiceProbe } from '../service/probe.ts'
 import type {
   PanelExternalInfo,
+  PanelHostingGuide,
   PanelHostingInfo,
   PanelRuntimeInfo,
   PanelServiceConfigView,
@@ -148,6 +150,7 @@ export async function buildRuntimeView(options: { includeLogs?: boolean } = {}):
     available: env.available,
     reason: env.reason,
     hint: env.available ? null : hostingHint(env.reason),
+    guide: env.available ? null : buildHostingGuide(env, config.profile),
   }
   const base = {
     runtime: runtimeOf(probe),
@@ -173,6 +176,66 @@ function hostingHint(reason: string | null): string {
   if (reason === 'no-cli') return '无法定位 dsh CLI：请从 dsh 运行时或便携包启动脚本打开本面板'
   if (reason === 'no-package') return '便携包不完整：program/packages 里缺少 dsh-biz-bridge-*.tgz'
   return '缺少可用的 dsh 运行时，无法托管桥接服务'
+}
+
+/** 给命令里的路径加引号（Windows 路径可能含空格）。 */
+function quoteArg(value: string): string {
+  return /\s/.test(value) ? '"' + value + '"' : value
+}
+
+/**
+ * 安装命令：便携包用随包的 node + dsh CLI，普通安装退回 PATH 上的 dsh。
+ * 缺 CLI 或缺 tgz 时返回 null —— 此时步骤文案改成占位符，不让用户复制一条跑不通的命令。
+ */
+function installCommand(env: HostingEnv, profile: string): string | null {
+  if (env.cliPath === '' || env.tgzPath === null) return null
+  const cli = env.bundleRoot === null ? 'dsh' : quoteArg(env.nodePath) + ' ' + quoteArg(env.cliPath)
+  return cli + ' plugin --profile ' + profile + ' add ' + quoteArg(env.tgzPath)
+}
+
+/**
+ * 首次部署引导：把「装插件 → 刷新 → 启动」拆成可执行步骤。
+ * 只翻译探测结果，不探测新的东西；探测不到 tgz 时退回占位命令。
+ */
+export function buildHostingGuide(env: HostingEnv, profile: string): PanelHostingGuide | null {
+  if (env.reason === 'no-plugin') {
+    const command = installCommand(env, profile)
+    const steps = [
+      '把 dsh-biz-bridge 装进服务 profile「' + profile + '」；只需执行一次，升级时重跑同一命令。',
+      command === null
+        ? '在命令行执行：dsh plugin --profile ' + profile + ' add <本插件的 tgz 绝对路径>'
+        : '在部署包根目录（或任意命令行）执行下面的安装命令。',
+      '装完回到本面板点「刷新」；状态变成「已停止」后即可点「启动」。',
+      env.templatesDir !== null
+        ? '便携包用户也可以直接运行 scripts\\init.cmd：安装插件、播种配置、写入管理员密码一次完成。'
+        : '若装好仍不可启动，确认 DSH_HOME 与本面板一致（见 docs/config.md）。',
+    ]
+    return { reason: 'no-plugin', steps, command, tgzPath: env.tgzPath }
+  }
+  if (env.reason === 'no-package') {
+    return {
+      reason: 'no-package',
+      steps: [
+        '便携包不完整：runtime/program/packages 下没有 dsh-biz-bridge-*.tgz。',
+        '重新解压完整的部署包；或在本机构建时重新执行 tools/bundle/bundle.mjs。',
+        '补齐后点「刷新」，再点「启动」。',
+      ],
+      command: null,
+      tgzPath: null,
+    }
+  }
+  if (env.reason === 'no-cli') {
+    return {
+      reason: 'no-cli',
+      steps: [
+        '面板找不到可用的 dsh CLI，无法托管服务进程。',
+        '请从便携包启动脚本（scripts\\start-dsh.cmd）打开 GUI；或在完整 dsh 运行时里打开本面板。',
+      ],
+      command: null,
+      tgzPath: null,
+    }
+  }
+  return null
 }
 
 /** 启动动作 → HTTP 响应体。 */

@@ -57,12 +57,25 @@ export interface PanelHostInfo {
 }
 
 /** 运行时定位是否可用（CLI 与已安装的服务 profile 插件都就位才可拉起 bizbridge）。 */
+/** 首次部署引导：面板把它渲染成「步骤 + 可复制命令」，替代一行提示。 */
+export interface PanelHostingGuide {
+  reason: string
+  /** 按顺序执行的一句话步骤。 */
+  steps: string[]
+  /** 可直接复制的安装命令；探测不到 CLI 或 tgz 时为 null。 */
+  command: string | null
+  /** 探测到的插件 tgz 绝对路径；宿主安装下通常为 null。 */
+  tgzPath: string | null
+}
+
 export interface PanelHostingInfo {
   available: boolean
   /** 不可用原因短码：`no-cli` / `no-plugin` / `no-package`；可用时为 null。 */
   reason: string | null
   /** 不可用时的用户提示（不是错误堆栈）。 */
   hint: string | null
+  /** 结构化引导；可用或无可执行步骤时为 null（前端回退到 hint）。 */
+  guide: PanelHostingGuide | null
 }
 
 /** 外部实例（占着配置端口、不属于本 DSH_HOME 流水）；只展示，不提供启停。 */

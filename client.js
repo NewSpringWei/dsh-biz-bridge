@@ -108,6 +108,10 @@ window.__ModuleLoader__.load({
         reasonNoCli: '无法定位 dsh CLI：请从 dsh 运行时或便携包启动脚本打开本面板。',
         reasonP1: 'P1 范围内只提供只读面板；能力服务、SDK 与托管在后续阶段接入。',
         reasonGeneric: '当前阶段尚未接入托管能力。',
+        guideTitle: '首次部署',
+        guideCopy: '复制命令',
+        guideCopied: '已复制',
+        guideTgz: '插件包',
         instancesTitle: '实例记录',
         instancesEmpty: '还没有实例记录',
         instancesHint: '按时间倒序，只增不改。',
@@ -216,6 +220,10 @@ window.__ModuleLoader__.load({
         reasonNoCli: 'Could not locate a dsh CLI; open this panel from a dsh runtime or a portable bundle launcher.',
         reasonP1: 'P1 only ships a read-only panel; capability service, SDK and supervision arrive in later phases.',
         reasonGeneric: 'Supervision is not wired yet at this stage.',
+        guideTitle: 'First-time setup',
+        guideCopy: 'Copy command',
+        guideCopied: 'Copied',
+        guideTgz: 'Plugin package',
         instancesTitle: 'Instance log',
         instancesEmpty: 'No instance records yet',
         instancesHint: 'Newest first; append-only.',
@@ -316,6 +324,18 @@ window.__ModuleLoader__.load({
       portField: { width: 112, display: 'flex' },
       portInputStyle: { width: '100%', textAlign: 'center', fontVariantNumeric: 'tabular-nums' },
       hintDanger: { color: DANGER, fontSize: 11, lineHeight: 1.5 },
+      // 首次部署引导：缺插件/缺 CLI 时把「怎么修」直接铺在状态卡里。
+      guide: { display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 8, borderTop: BORDER },
+      guideTitle: { fontSize: 12, fontWeight: 600 },
+      guideSteps: { margin: 0, paddingInlineStart: 18, display: 'flex', flexDirection: 'column', gap: 4 },
+      guideStep: { fontSize: 11, lineHeight: 1.5, color: MUTED },
+      guideCommand: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
+      guideCode: {
+        flex: '1 1 260px', minWidth: 0, padding: '6px 8px', borderRadius: 6,
+        background: 'rgba(128,128,128,0.12)', fontSize: 11, lineHeight: 1.5,
+        fontFamily: 'var(--dsw-font-mono, ui-monospace, monospace)',
+        whiteSpace: 'pre-wrap', wordBreak: 'break-all',
+      },
       flagRow: { display: 'flex', alignItems: 'center', gap: 8, padding: '4px 0' },
       flagLabel: { fontSize: 12, lineHeight: 1.5 },
       muted: { color: MUTED, fontSize: 12 },
@@ -477,6 +497,40 @@ window.__ModuleLoader__.load({
       return [facts, load, act]
     }
 
+    /**
+     * First-run guide: when the runtime cannot host the service, render the
+     * ordered fix (install plugin, refresh, start) plus the exact command.
+     * A fresh deployment lands on this panel first, so a copy-pasteable fix
+     * beats a 501 in the log.
+     */
+    function hostingGuide(t, hosting, copied, onCopy) {
+      if (hosting === null || typeof hosting !== 'object' || hosting.available === true) return null
+      const guide = hosting.guide
+      if (guide === null || typeof guide !== 'object') return null
+      const steps = Array.isArray(guide.steps)
+        ? guide.steps.filter(step => typeof step === 'string' && step !== '')
+        : []
+      if (steps.length === 0) return null
+      const command = typeof guide.command === 'string' && guide.command !== '' ? guide.command : null
+      const tgzPath = typeof guide.tgzPath === 'string' && guide.tgzPath !== '' ? guide.tgzPath : null
+      return h('div', { key: 'hosting-guide', style: style.guide },
+        h('div', { style: style.guideTitle }, t('guideTitle')),
+        h('ol', { style: style.guideSteps },
+          steps.map((step, index) => h('li', { key: index, style: style.guideStep }, step))),
+        command === null
+          ? null
+          : h('div', { style: style.guideCommand },
+              h('code', { style: style.guideCode }, command),
+              h(Button, {
+                variant: 'outline',
+                size: 'sm',
+                onClick: () => { onCopy(command) },
+              }, copied ? t('guideCopied') : t('guideCopy'))),
+        tgzPath === null
+          ? null
+          : h('div', { style: style.hint }, t('guideTgz') + '：' + tgzPath))
+    }
+
     /** Service state card: state, runtime facts, and the start/stop actions. */
     function StateCard({ t, facts, onRefresh, onAction, onInstances, onSaved }) {
       const status = facts.status
@@ -493,6 +547,15 @@ window.__ModuleLoader__.load({
       const [saving, setSaving] = React.useState(false)
       const [portSaved, setPortSaved] = React.useState(false)
       const [portProblem, setPortProblem] = React.useState('')
+      const [guideCopied, setGuideCopied] = React.useState(false)
+      const copyGuide = React.useCallback(command => {
+        const clipboard = typeof navigator === 'undefined' ? null : navigator.clipboard
+        if (clipboard === null || typeof clipboard.writeText !== 'function') return
+        clipboard.writeText(command).then(() => {
+          setGuideCopied(true)
+          window.setTimeout(() => { setGuideCopied(false) }, 2000)
+        }).catch(() => {})
+      }, [])
       React.useEffect(() => {
         if (port !== null) setDraft(String(port))
       }, [port])
@@ -551,6 +614,7 @@ window.__ModuleLoader__.load({
       // 测试页与管理台都挂在桥接端口上：只有服务确实在运行且健康探针通过时才可打开。
       const serviceReady = runtime !== null && runtime.healthy === true && runtimeOrigin !== null
       const hosting = status?.hosting
+      const guideNode = hostingGuide(t, hosting, guideCopied, copyGuide)
       return h('section', { style: style.card },
         h('div', { style: style.cardHead },
           h('div', { style: style.cardTitle },
@@ -630,9 +694,11 @@ window.__ModuleLoader__.load({
             h('div', { style: style.hint }, editable ? t('configPortHint') : t('configPortLocked')),
             portSaved ? h('div', { style: style.hint }, t('configSaveOk')) : null,
             portProblem !== '' ? h('div', { style: style.hintDanger }, portProblem) : null)),
-        hosting !== undefined && hosting.available !== true && typeof hosting.hint === 'string' && hosting.hint !== ''
-          ? h('div', { style: style.hint }, hosting.hint)
-          : null)
+        guideNode !== null
+          ? guideNode
+          : hosting !== undefined && hosting.available !== true && typeof hosting.hint === 'string' && hosting.hint !== ''
+            ? h('div', { style: style.hint }, hosting.hint)
+            : null)
     }
 
     /** 单行日志最多展示多少字符（那一行 config JSON 能到 1.5k）。 */

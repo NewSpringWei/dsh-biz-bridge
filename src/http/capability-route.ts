@@ -208,6 +208,29 @@ export function handleCapabilitySdk(
   runtime.fileLogger.info('capability', `sdk served: ${target.slug}@${artifact.version}`, { fingerprint: expected, injected })
 }
 
+/**
+ * 能力调用审计（chat / upload）。
+ *
+ * 与管理面审计（§3.8）不同：这里的审计是「调用留痕」，写失败只告警、不阻断
+ * 能力调用本身（fail-open）——审计表故障不应让业务页面突然不可用。
+ * 敏感字段仍走 AuditLog 的统一脱敏（键名命中、内部会话 ID 替换）。
+ */
+function auditCapabilityCall(
+  runtime: BridgeRuntime,
+  action: 'capability.chat' | 'capability.upload',
+  clientId: string,
+  capability: { slug: string },
+  detail: Record<string, unknown>,
+): void {
+  try {
+    runtime.auditLog.write({ actor: clientId, action, target: capability.slug, detail, result: 'ok' })
+  } catch (error: unknown) {
+    runtime.fileLogger.warn('capability', `audit write failed: ${action} ${capability.slug}`, {
+      error: error instanceof Error ? error.message : String(error),
+    })
+  }
+}
+
 /** POST upload：SDK 直传附件（方案 A）。先做与 chat 相同的准入检查，再把字节暂存在进程内。 */
 export async function handleCapabilityUpload(
   runtime: BridgeRuntime,
@@ -255,6 +278,15 @@ export async function handleCapabilityUpload(
     id: blob.id,
     bytes: blob.bytes,
     mime: blob.mime,
+    sdkVersion,
+  })
+  auditCapabilityCall(runtime, 'capability.upload', clientId, capability, {
+    version: artifact.version,
+    uploadId: blob.id,
+    name: blob.name,
+    mime: blob.mime,
+    bytes: blob.bytes,
+    sha256: blob.sha256,
     sdkVersion,
   })
   writeJson(res, 200, {
@@ -597,6 +629,14 @@ export async function handleCapabilityChat(
     sessionId: request.sessionId,
     fingerprint: request.sdkFingerprint,
     sdkVersion,
+  })
+  auditCapabilityCall(runtime, 'capability.chat', clientId, capability, {
+    bizId: request.bizId,
+    sessionId: request.sessionId,
+    version: artifact.version,
+    sdkVersion,
+    attachmentCount: chatAttachmentRequests(request.attachments).length,
+    ...(lockedModel === undefined ? {} : { provider: lockedModel.provider ?? null, model: lockedModel.model ?? null }),
   })
   await handleStreamSubmit(
     runtime,

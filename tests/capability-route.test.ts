@@ -24,6 +24,7 @@ import {
   clientModelLock,
   handleCapabilityChat,
   handleCapabilitySdk,
+  handleCapabilityUpload,
   parseCapabilityPath,
 } from '../src/http/capability-route.ts'
 import {
@@ -367,4 +368,82 @@ test('clientModelLock：空串字段不参与锁定，全空返回 undefined', (
     clientModelLock({ model_provider: 'deepseek-official', model_name: 'deepseek-flash', reasoning_effort: '' }),
     { provider: 'deepseek-official', model: 'deepseek-flash' },
   )
+})
+
+
+test('能力调用审计：upload 成功后写入 capability.upload', async () => {
+  const h = makeHarness()
+  try {
+    const runtime = h.runtime as unknown as Record<string, unknown>
+    runtime.config = { biz: { artifactMaxBytes: 1024 * 1024 }, attachments: { enabled: true, maxFileBytes: 1024 * 1024 } }
+    runtime.uploadStore = {
+      create: (input: { clientId: string; name: string; mime: string | undefined; data: Buffer }) => ({
+        id: 'up-1', name: input.name, mime: input.mime, bytes: input.data.byteLength, sha256: 'f'.repeat(64),
+      }),
+    }
+    const req = {
+      headers: { 'content-type': 'image/png', 'x-sdk-fingerprint': 'sha256:' + h.artifactSha },
+      url: '/bizbridge/cap/hello/upload?name=shot.png&clientId=acme',
+      socket: { remoteAddress: '127.0.0.1' },
+      async *[Symbol.asyncIterator]() {
+        yield Buffer.from('png-bytes')
+      },
+    }
+    const res = fakeResponse()
+    await handleCapabilityUpload(h.runtime, req as never, res as never, { slug: 'hello', action: 'upload' })
+    assert.equal(res.status, 200)
+    const rows = h.runtime.auditLog.tail(20).filter((row) => row.action === 'capability.upload')
+    assert.equal(rows.length, 1)
+    assert.equal(rows[0]!.actor, 'acme')
+    assert.equal(rows[0]!.target, 'hello')
+    const detail = rows[0]!.detail as Record<string, unknown>
+    assert.equal(detail.uploadId, 'up-1')
+    assert.equal(detail.name, 'shot.png')
+    assert.equal(detail.bytes, 9)
+    assert.equal(detail.version, '1.0.0')
+  } finally {
+    cleanup(h)
+  }
+})
+
+test('能力调用审计：chat 受理后写入 capability.chat（先于 stream 执行）', async () => {
+  const h = makeHarness()
+  try {
+    const runtime = h.runtime as unknown as Record<string, unknown>
+    runtime.config = { biz: { artifactMaxBytes: 1024 * 1024 }, attachments: { enabled: true, maxItems: 4, allowedHosts: [], denyInternalHosts: true, allowInternalCallbackHosts: false } }
+    // harness 没有 db/hub：stream 后续必然失败，但审计应先于 stream 写入。
+    await handleCapabilityChat(h.runtime, chatRequest(CHAT_BASE) as never, fakeResponse() as never, { slug: 'hello', action: 'chat' }).catch(() => {})
+    const rows = h.runtime.auditLog.tail(20).filter((row) => row.action === 'capability.chat')
+    assert.equal(rows.length, 1)
+    assert.equal(rows[0]!.actor, 'acme')
+    assert.equal(rows[0]!.target, 'hello')
+    assert.equal(rows[0]!.result, 'ok')
+    const detail = rows[0]!.detail as Record<string, unknown>
+    assert.equal(detail.bizId, 'b')
+    assert.equal(detail.sessionId, 's')
+    assert.equal(detail.version, '1.0.0')
+    assert.equal(detail.attachmentCount, 0)
+  } finally {
+    cleanup(h)
+  }
+})
+
+test('能力调用审计：写失败只告警、不阻断能力调用', async () => {
+  const h = makeHarness()
+  try {
+    const runtime = h.runtime as unknown as Record<string, unknown>
+    runtime.config = { biz: { artifactMaxBytes: 1024 * 1024 }, attachments: { enabled: true, maxItems: 4, allowedHosts: [], denyInternalHosts: true, allowInternalCallbackHosts: false } }
+    const warns: string[] = []
+    ;(h.runtime.fileLogger as unknown as Record<string, unknown>).warn = (...args: unknown[]) => { warns.push(String(args[1])) }
+    const original = h.runtime.auditLog.write.bind(h.runtime.auditLog)
+    ;(h.runtime.auditLog as unknown as Record<string, unknown>).write = (input: { action: string }) => {
+      if (input.action === 'capability.chat') throw new Error('audit disk full')
+      return original(input as never)
+    }
+    await handleCapabilityChat(h.runtime, chatRequest(CHAT_BASE) as never, fakeResponse() as never, { slug: 'hello', action: 'chat' }).catch(() => {})
+    assert.equal(warns.some((line) => line.includes('audit write failed')), true)
+    assert.equal(h.runtime.auditLog.tail(20).filter((row) => row.action === 'capability.chat').length, 0)
+  } finally {
+    cleanup(h)
+  }
 })

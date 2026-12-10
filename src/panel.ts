@@ -29,6 +29,17 @@ import {
   PANEL_STATUS_PATH,
   PANEL_STOP_PATH,
 } from './panel/routes.ts'
+import type {
+  PanelSessionPersistenceLike,
+  PanelWorkspaceRegistryLike,
+  PanelWorkspaceServices,
+} from './panel/workspaces.ts'
+import {
+  createWorkspacesHandler,
+  PANEL_WORKSPACES_ARCHIVE_PATH,
+  PANEL_WORKSPACES_PATH,
+  PANEL_WORKSPACES_SYNC_PATH,
+} from './panel/workspaces.ts'
 
 /** 插件名（诊断用；patch 行 id 是 `bizbridge-panel`）。 */
 export const name = 'bizbridge-panel'
@@ -72,5 +83,26 @@ export function apply(ctx: Context, rawConfig: PanelConfig): void {
       () => webCtx.webServer.register({ kind: 'exact', path: PANEL_OPEN_LOGS_PATH, handler }),
       'bizbridge-panel: open-logs route',
     )
+
+    // 会话工作区：两个宿主服务都就绪才注册。缺服务时保持 404（面板其余
+    // 功能不受影响），而不是把整行插件卡进 PENDING。
+    webCtx.inject(['workspaceRegistry', 'sessionPersistence'], (workspaceCtx) => {
+      const services: PanelWorkspaceServices = {
+        registry: (workspaceCtx as unknown as { workspaceRegistry: PanelWorkspaceRegistryLike }).workspaceRegistry,
+        persistence: (workspaceCtx as unknown as { sessionPersistence: PanelSessionPersistenceLike }).sessionPersistence,
+      }
+      const workspacesHandler = createWorkspacesHandler(services)
+      const routes = [
+        [PANEL_WORKSPACES_PATH, 'workspaces route'],
+        [PANEL_WORKSPACES_SYNC_PATH, 'workspaces sync route'],
+        [PANEL_WORKSPACES_ARCHIVE_PATH, 'workspaces archive route'],
+      ] as const
+      for (const [path, label] of routes) {
+        webCtx.effect(
+          () => webCtx.webServer.register({ kind: 'exact', path, handler: workspacesHandler }),
+          'bizbridge-panel: ' + label,
+        )
+      }
+    })
   })
 }

@@ -49,6 +49,10 @@ window.__ModuleLoader__.load({
     const INSTANCES_URL = '/bizbridge/panel/instances'
     /** Instance-log page size: the modal shows a short window, newest first. */
     const INSTANCE_PAGE_SIZE = 20
+    /** Workspace grouping routes served by the Host half (see src/panel/workspaces.ts). */
+    const WORKSPACES_URL = '/bizbridge/panel/workspaces'
+    const WORKSPACES_SYNC_URL = '/bizbridge/panel/workspaces/sync'
+    const WORKSPACES_ARCHIVE_URL = '/bizbridge/panel/workspaces/archive'
 
     /** Simplified Chinese and English copy. */
     const LOCALE = {
@@ -161,6 +165,23 @@ window.__ModuleLoader__.load({
         compatNodeValue: '≥ 22',
         compatRoles: '插件形态',
         compatRolesValue: '面板（GUI）+ 服务（runtime）',
+        workspacesTitle: '会话工作区',
+        workspacesHint: '桥接发起的会话按业务客户端归到下面的项目；打开面板时若有未归组会话会自动同步。',
+        workspacesRoot: '工作区根',
+        workspacesTotal: '桥接会话',
+        workspacesGrouped: '已归组',
+        workspacesUngrouped: '未归组',
+        workspacesEmpty: '还没有归组项目；有新会话后点「同步」。',
+        workspacesSync: '同步',
+        workspacesSyncing: '同步中…',
+        workspacesArchive: '归档未归组',
+        workspacesArchiving: '归档中…',
+        workspacesSyncOk: '已归组 {attached} 个会话（新建 {created} 个项目）。',
+        workspacesArchiveOk: '已归档 {archived} 个会话（跳过活跃 {skipped} 个）。',
+        workspacesArchiveConfirm: '把仍未归组的桥接会话归档？归档不删除会话，活跃会话会自动跳过。',
+        workspacesUnavailable: '当前 GUI profile 没有 workspaceRegistry / sessionPersistence，无法归组会话。',
+        workspacesError: '会话工作区读取失败',
+        workspacesSessionCount: '{count} 个会话',
         summary: '业务桥接服务面板：启动、停止并监控桥接服务',
         empty: '暂无数据',
       },
@@ -273,6 +294,23 @@ window.__ModuleLoader__.load({
         compatNodeValue: '≥ 22',
         compatRoles: 'Package roles',
         compatRolesValue: 'Panel (GUI) + service (runtime)',
+        workspacesTitle: 'Session workspaces',
+        workspacesHint: 'Bridge sessions are grouped under the projects below by business client; new sessions sync when this panel opens.',
+        workspacesRoot: 'Workspace root',
+        workspacesTotal: 'Bridge sessions',
+        workspacesGrouped: 'Grouped',
+        workspacesUngrouped: 'Ungrouped',
+        workspacesEmpty: 'No grouped projects yet; click Sync after new sessions appear.',
+        workspacesSync: 'Sync',
+        workspacesSyncing: 'Syncing…',
+        workspacesArchive: 'Archive ungrouped',
+        workspacesArchiving: 'Archiving…',
+        workspacesSyncOk: 'Grouped {attached} sessions ({created} projects created).',
+        workspacesArchiveOk: 'Archived {archived} sessions ({skipped} active skipped).',
+        workspacesArchiveConfirm: 'Archive bridge sessions that are still ungrouped? Archiving keeps the sessions; active ones are skipped.',
+        workspacesUnavailable: 'This GUI profile lacks workspaceRegistry / sessionPersistence, so sessions cannot be grouped.',
+        workspacesError: 'Failed to read session workspaces',
+        workspacesSessionCount: '{count} sessions',
         summary: 'Biz Bridge panel: start, stop and monitor the service',
         empty: 'No data',
       },
@@ -377,6 +415,19 @@ window.__ModuleLoader__.load({
         color: 'var(--dsw-alias-label-secondary, rgba(128,128,128,0.85))',
       },
       pager: { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8 },
+      // 会话工作区：统计一行、项目列表一个可滚动的浅边框块。
+      workspaceStats: { display: 'flex', flexWrap: 'wrap', gap: 16 },
+      workspaceStat: { fontSize: 12, lineHeight: '18px', fontVariantNumeric: 'tabular-nums', color: MUTED },
+      workspaceList: {
+        display: 'flex', flexDirection: 'column', maxHeight: 240, overflow: 'auto',
+        border: '0.5px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.25))', borderRadius: 8,
+      },
+      workspaceRow: {
+        display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12,
+        padding: '8px 12px', borderBottom: '0.5px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.18))',
+      },
+      workspaceName: { fontSize: 12, lineHeight: '18px', overflowWrap: 'anywhere' },
+      workspaceMeta: { fontSize: 12, lineHeight: '18px', fontVariantNumeric: 'tabular-nums', color: MUTED, whiteSpace: 'nowrap' },
     }
 
     /** Read one panel route; throws on a non-2xx answer so callers can surface it. */
@@ -913,6 +964,134 @@ window.__ModuleLoader__.load({
      * without config forms simply renders the facts and disables the switches.
      */
     /** 自动刷新间隔（ms）。日志尾部随状态快照一起返回，3s 够「近似实时」。 */
+    /**
+     * 「会话工作区」数据：GET 归组视图，POST sync / archive。
+     * 进入面板时若还有未归组会话，静默同步一次（create + attach 都是幂等的）。
+     */
+    function useWorkspaces() {
+      const [state, setState] = React.useState({ phase: 'loading', view: null, error: '', busy: '', lastResult: null })
+      const alive = React.useRef(true)
+      React.useEffect(() => () => { alive.current = false }, [])
+      const load = React.useCallback(async silent => {
+        if (!silent) setState(prev => ({ ...prev, phase: prev.view === null ? 'loading' : prev.phase }))
+        try {
+          const body = await readJson(WORKSPACES_URL)
+          const view = body?.view ?? body
+          if (!alive.current) return null
+          setState(prev => ({ ...prev, phase: 'ready', view, error: '' }))
+          return view
+        } catch (error) {
+          if (alive.current) {
+            setState(prev => ({ ...prev, phase: 'error', error: error instanceof Error ? error.message : String(error) }))
+          }
+          return null
+        }
+      }, [])
+      const run = React.useCallback(async kind => {
+        setState(prev => ({ ...prev, busy: kind, error: '' }))
+        try {
+          const url = kind === 'sync' ? WORKSPACES_SYNC_URL : WORKSPACES_ARCHIVE_URL
+          const response = await fetch(new URL(url, window.location.origin), {
+            method: 'POST',
+            headers: { accept: 'application/json' },
+          })
+          const body = await response.json().catch(() => ({}))
+          if (!response.ok || body.ok !== true) {
+            throw new Error(String(body?.error?.message ?? body?.message ?? `HTTP ${response.status}`))
+          }
+          if (!alive.current) return null
+          setState(prev => ({ ...prev, busy: '', lastResult: { kind, result: body.result } }))
+          await load(true)
+          return body.result
+        } catch (error) {
+          if (alive.current) {
+            setState(prev => ({ ...prev, busy: '', error: error instanceof Error ? error.message : String(error) }))
+          }
+          return null
+        }
+      }, [load])
+      const auto = React.useRef(false)
+      React.useEffect(() => {
+        let cancelled = false
+        void (async () => {
+          const view = await load()
+          if (cancelled || view === null || auto.current) return
+          if (view.available !== true || view.sessions.ungrouped === 0) return
+          auto.current = true
+          await run('sync')
+        })()
+        return () => { cancelled = true }
+      }, [load, run])
+      return [state, run]
+    }
+
+    /** 「会话工作区」卡片：统计、项目列表与同步 / 归档。 */
+    function WorkspacesCard(props) {
+      const t = props.t ?? (key => key)
+      const [state, run] = useWorkspaces()
+      const view = state.view
+      const available = view !== null && view.available === true
+      const busy = state.busy
+      const ungrouped = view === null ? 0 : view.sessions.ungrouped
+      const lastResult = state.lastResult
+      let notice = ''
+      if (lastResult !== null) {
+        if (lastResult.kind === 'sync') {
+          const created = Array.isArray(lastResult.result.created) ? lastResult.result.created.length : 0
+          notice = formatTemplate(t('workspacesSyncOk'), { attached: lastResult.result.attached, created })
+        } else {
+          notice = formatTemplate(t('workspacesArchiveOk'), {
+            archived: lastResult.result.archived,
+            skipped: lastResult.result.skippedActive,
+          })
+        }
+      }
+      const archiveNow = () => {
+        if (!window.confirm(t('workspacesArchiveConfirm'))) return
+        void run('archive')
+      }
+      let body = null
+      if (state.phase === 'loading' && view === null) {
+        body = h('div', { style: style.hint }, t('refreshing'))
+      } else if (state.phase === 'error' && !available) {
+        body = h('div', { style: style.error }, h(StateDot, { state: 'error' }), `${t('workspacesError')}: ${state.error}`)
+      } else if (!available) {
+        body = h('div', { style: style.hint }, t('workspacesUnavailable'))
+      } else {
+        body = h(React.Fragment, null,
+          h('div', { style: style.hint }, t('workspacesHint')),
+          h('div', { style: style.hint }, `${t('workspacesRoot')}：${view.root}`),
+          h('div', { style: style.workspaceStats },
+            h('span', { style: style.workspaceStat }, `${t('workspacesTotal')} ${view.sessions.total}`),
+            h('span', { style: style.workspaceStat }, `${t('workspacesGrouped')} ${view.sessions.grouped}`),
+            h('span', { style: style.workspaceStat }, `${t('workspacesUngrouped')} ${view.sessions.ungrouped}`)),
+          view.workspaces.length === 0
+            ? h('div', { style: style.hint }, t('workspacesEmpty'))
+            : h('div', { style: style.workspaceList },
+                view.workspaces.map(workspace => h('div', { key: workspace.id, style: style.workspaceRow },
+                  h('span', { style: style.workspaceName }, workspace.title || workspace.path),
+                  h('span', { style: style.workspaceMeta },
+                    formatTemplate(t('workspacesSessionCount'), { count: workspace.sessionCount }))))),
+          notice !== '' ? h('div', { style: style.hint }, notice) : null,
+          state.error !== '' ? h('div', { style: style.error }, state.error) : null)
+      }
+      return h('section', { style: style.card },
+        h('div', { style: style.cardHead },
+          h('div', { style: style.cardTitle }, t('workspacesTitle')),
+          h('div', { style: style.cardActions },
+            h(Button, {
+              variant: 'outline', size: 'sm',
+              disabled: !available || busy !== '' || state.phase === 'loading',
+              onClick: () => { void run('sync') },
+            }, busy === 'sync' ? t('workspacesSyncing') : t('workspacesSync')),
+            h(Button, {
+              variant: 'outline', size: 'sm',
+              disabled: !available || busy !== '' || ungrouped === 0,
+              onClick: archiveNow,
+            }, busy === 'archive' ? t('workspacesArchiving') : t('workspacesArchive')))),
+        h('div', { style: style.cardBody }, body))
+    }
+
     const AUTO_REFRESH_MS = 3000
 
     function PanelBody(props) {
@@ -951,6 +1130,7 @@ window.__ModuleLoader__.load({
           onInstances: () => { setInstancesOpen(true) },
           onSaved: () => { load(true) },
         }),
+        h(WorkspacesCard, { t }),
         h(LogCard, { t, facts }),
         h(InstancesModal, {
           t,

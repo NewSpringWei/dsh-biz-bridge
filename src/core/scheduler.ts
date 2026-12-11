@@ -19,6 +19,8 @@ import { CALLBACK_TEST_TOKEN_HEADER, isCallbackTestReceiver } from '../shared/ca
 import { CwdMismatchError, SessionBusyError } from '../shared/errors.ts'
 import { externalSessionId } from '../shared/session-id.ts'
 import { nowIso } from './db.ts'
+import { buildRepairMessage, evaluateOutputGate } from './output-gate.ts'
+import { mergeUsage } from './usage.ts'
 import { recordUsageTokens } from '../biz/quota.ts'
 import type { BridgeRuntime } from '../shared/runtime.ts'
 import type { RunOutcome, TaskRow } from '../shared/types.ts'
@@ -190,16 +192,48 @@ export class CallbackScheduler {
     }
 
     db.addLog(row.id, 'processing', '开始执行', { session_id: row.session_id }, nowIso())
-    const outcome = await hub.runTurn({
-      sessionId: row.session_id,
-      taskId: row.id,
-      content,
-      agent,
-      messageFactory,
-      onAssistantMessage: (turn: number, text: string, usage: Record<string, unknown> | null) => {
-        db.addLog(row.id, 'chunk', text, { turn, usage: usage ?? undefined })
-      },
-    })
+    this.runtime.outputRegistry.begin(row.session_id, row.id)
+    let outcome: RunOutcome = { kind: 'failed', result: '', message: '任务未执行' }
+    let attempt = 0
+    try {
+      outcome = await hub.runTurn({
+        sessionId: row.session_id,
+        taskId: row.id,
+        content,
+        agent,
+        messageFactory,
+        onAssistantMessage: (turn: number, text: string, messageUsage: Record<string, unknown> | null) => {
+          db.addLog(row.id, 'chunk', text, { turn, usage: messageUsage ?? undefined })
+        },
+      })
+
+      // 输出校验闸门（§5.2）：与流式路径同一判定；修复轮无 SSE，只写 task_logs。
+      while (true) {
+        if (outcome.kind !== 'completed') break
+        const decision = evaluateOutputGate(outcome.result, this.runtime.outputRegistry.records(row.session_id))
+        if (decision.ok) break
+        attempt += 1
+        db.addLog(row.id, 'repair', `输出未通过校验：${decision.reason}`, {
+          attempt,
+          reason: decision.reason,
+          errors: decision.errors,
+        })
+        this.runtime.fileLogger.info('scheduler', `callback task ${row.id} output repair #${attempt}: ${decision.reason}`)
+        const repaired = await hub.runTurn({
+          sessionId: row.session_id,
+          taskId: row.id,
+          content: [{ type: 'text', text: buildRepairMessage(decision) }],
+          agent,
+          messageFactory,
+          onAssistantMessage: (turn: number, text: string, messageUsage: Record<string, unknown> | null) => {
+            db.addLog(row.id, 'chunk', text, { turn, usage: messageUsage ?? undefined, repair: attempt })
+          },
+        })
+        outcome = { ...repaired, usage: mergeUsage(outcome.usage ?? null, repaired.usage ?? null) }
+      }
+    } finally {
+      this.runtime.outputRegistry.end(row.session_id)
+    }
     // 出站产物登记：必须在回调投递前完成，回调体据此携带清单（§6.4.5）。
     if (outcome.kind === 'completed') {
       try {

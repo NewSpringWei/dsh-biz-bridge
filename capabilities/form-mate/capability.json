@@ -1,12 +1,12 @@
 {
   "slug": "form-mate",
   "name": "填表助手",
-  "description": "读取业务页面表单快照，结合提示词补全应填未填字段；回复分思考、自然语言、结构化数据三段。",
+  "description": "读取业务页面表单快照，结合提示词补全应填未填字段；思考、自然语言与结构化数据通过 JSON 协议返回。",
   "authMode": "authorize",
   "versions": {
-    "capability": "2.17.0",
-    "artifact": "2.17.0",
-    "prompt": "2.6.0"
+    "capability": "2.18.1",
+    "artifact": "2.18.1",
+    "prompt": "2.7.0"
   },
   "artifact": {
     "build": "sdk/build.mjs",

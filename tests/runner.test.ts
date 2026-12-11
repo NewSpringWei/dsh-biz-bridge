@@ -167,6 +167,19 @@ test('text-delta stream frames forward per delta', async () => {
   assert.equal(outcome.result, 'ab')
 })
 
+test('multiple assistant messages: result is the last non-empty one', async () => {
+  const { outcome } = await drive([
+    textDelta(1, '中间说明'),
+    assistantMessage(1, '中间说明'),
+    assistantMessage(1, ''),
+    textDelta(1, '最终回复'),
+    assistantMessage(1, '最终回复'),
+    turnEnd(1, { kind: 'completed' }),
+  ])
+  assert.equal(outcome.kind, 'completed')
+  assert.equal(outcome.result, '最终回复')
+})
+
 test('turn/end error maps to failed with reason detail', async () => {
   const { outcome } = await drive([
     turnEnd(1, { kind: 'error', error: { message: 'rate limited', code: 'RATE_LIMIT' } }),

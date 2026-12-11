@@ -40,6 +40,9 @@ import {
 import { openBridgeDb } from './core/db.ts'
 import { createAttachmentAdmission, createSessionGateway, createUserMessageFactory } from './dsh/gateway.ts'
 import { applyAgentSecurityPolicy } from './core/agent-policy.ts'
+import { applyOutputProtocolPolicy } from './core/output-protocol.ts'
+import { OutputValidationRegistry } from './core/output-registry.ts'
+import { OUTPUT_TOOL_DEFINITION, createOutputToolHandler } from './core/output-tool.ts'
 import { createHttpAttachmentFetcher } from './core/attachments.ts'
 import { BridgeUploadStore } from './core/upload-store.ts'
 import { createBridgeHandler } from './http/http-api.ts'
@@ -221,6 +224,10 @@ export function apply(ctx: Context, rawConfig: Config): void {
       info: (message) => fileLogger.info('security', message),
       warn: (message) => fileLogger.warn('security', message),
     })
+    applyOutputProtocolPolicy(agent, sessionId, {
+      info: (message) => fileLogger.info('output-protocol', message),
+      warn: (message) => fileLogger.warn('output-protocol', message),
+    })
   }, (message) => fileLogger.info('model-selection', message))
   const pool = new AgentPool(gateway)
   const hub = new RunHub({
@@ -302,11 +309,13 @@ export function apply(ctx: Context, rawConfig: Config): void {
   }
 
   // 6. 调度器（§7）
+  const outputRegistry = new OutputValidationRegistry()
   const runtime = {
     config,
     db,
     pool,
     hub,
+    outputRegistry,
     gateway,
     messageFactory,
     // 附件转接（§6.4.4/§6.4.5）：准入端口按需探测宿主服务，拉取端口走全局 fetch，
@@ -397,6 +406,26 @@ export function apply(ctx: Context, rawConfig: Config): void {
     timer.unref?.()
     return () => clearTimeout(timer)
   }, 'dsh-biz-bridge: model catalog summary')
+  // 5f. 结构化输出校验工具（JSON 输出协议）：模型返回前必须调用它；
+  //     证据按会话写入 registry，流式/回调 gate 用 sha256 核对「校验的就是最终文本」。
+  //     软注入：profile 没有 tools 服务时只告警，不影响其余桥接能力。
+  if (ctx.get('tools') === undefined) {
+    logger.warn('tools service is not mounted: validate_structured_output will be unavailable (structured output gate will reject unvalidated answers)')
+  }
+  ctx.inject(['tools'], (toolsCtx) => {
+    try {
+      const tools = (toolsCtx as unknown as { tools: { register(definition: unknown): () => void } }).tools
+      const dispose = tools.register({
+        ...OUTPUT_TOOL_DEFINITION,
+        execute: createOutputToolHandler(outputRegistry),
+      })
+      toolsCtx.effect(() => dispose, 'dsh-biz-bridge: validate_structured_output tool')
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      logger.error('validate_structured_output tool registration failed: ' + message)
+    }
+  })
+
   const scheduler = new CallbackScheduler(runtime)
 
   // 6. 全局事件监听（ACP 桥接同款：插件级 ctx.on + 按 session 路由/所有权过滤）。

@@ -70,6 +70,16 @@ export function receive(name, data) {
     const piece = typeof data?.content === 'string' ? data.content : ''
     return { kind: 'chunk', piece }
   }
+  if (name === 'repair') {
+    return {
+      kind: 'repair',
+      attempt: typeof data?.attempt === 'number' ? data.attempt : null,
+      reason: typeof data?.reason === 'string' ? data.reason : null,
+    }
+  }
+  if (name === 'done') {
+    return { kind: 'done', result: typeof data?.result === 'string' ? data.result : null }
+  }
   if (name === 'error') {
     const reason = data?.reason ?? {}
     const detail = reason.error ?? reason

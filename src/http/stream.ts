@@ -3,7 +3,7 @@
  *
  * 流程：验签/校验 → createTask(received) → openAgent → markProcessing →
  * SSE start → followup + whenIdle（期间 session/event 经 hub 转 SSE chunk）
- * → 归约结局落库 → SSE done/error。
+ * → 归约结局 → 输出校验闸门（不通过则修复轮）→ 落库 → SSE done/error。
  *
  * 断连即取消（§3.1）：res 'close' 且未收尾 → db 置 cancelled +
  * hub.cancel(agent.cancel)，agent 中止后按 cancelled 收尾，不写回调。
@@ -24,9 +24,11 @@ import {
 } from '../core/attachment-flow.ts'
 import { toAttachmentEntry } from '../core/attachments.ts'
 import { validateSubmitInput, type ValidatedSubmit } from '../core/submission.ts'
+import { buildRepairMessage, evaluateOutputGate } from '../core/output-gate.ts'
+import { mergeUsage } from '../core/usage.ts'
 import { internalSessionId } from '../shared/session-id.ts'
 import { recordUsageTokens } from '../biz/quota.ts'
-import type { AttachmentEntry, TaskAttachmentRow, TaskRow } from '../shared/types.ts'
+import type { AttachmentEntry, RunOutcome, TaskAttachmentRow, TaskRow } from '../shared/types.ts'
 
 const SSE_KEEPALIVE_MS = 15_000
 
@@ -225,9 +227,13 @@ async function runStreamTask(
   keepalive = setInterval(() => ssePing(res), SSE_KEEPALIVE_MS)
   keepalive.unref?.() // 不让 keepalive 独自撑住事件循环（复审 F4）
 
+  runtime.outputRegistry.begin(sid, taskId)
+  let outcome: RunOutcome = { kind: 'failed', result: '', message: '任务未执行' }
+  let usage: Record<string, unknown> | null = null
+  let attempt = 0
   try {
     // 6. 驱动 turn：session/event → SSE chunk 实时转发；每 assistant/message 落一条日志
-    const outcome = await runtime.hub.runTurn({
+    outcome = await runtime.hub.runTurn({
       sessionId: sid,
       taskId,
       content,
@@ -239,11 +245,46 @@ async function runStreamTask(
       onReasoningDelta: (text: string) => {
         sseData(res, { event: 'reasoning', content: text })
       },
-      onAssistantMessage: (turn: number, text: string, usage: Record<string, unknown> | null) => {
-        db.addLog(taskId, 'chunk', text, { turn, usage: usage ?? undefined })
+      onAssistantMessage: (turn: number, text: string, messageUsage: Record<string, unknown> | null) => {
+        db.addLog(taskId, 'chunk', text, { turn, usage: messageUsage ?? undefined })
       },
     })
-    settled = true
+    usage = outcome.usage ?? null
+
+    // 6a. 输出校验闸门（§5.2）：语法兜底 + 工具自校验记录 + 同一文本；
+    //     不通过则追加修复消息重开一轮，硬约束无轮数/时长上限，仅外部取消终止。
+    while (true) {
+      settled = true
+      if (outcome.kind !== 'completed') break
+      const decision = evaluateOutputGate(outcome.result, runtime.outputRegistry.records(sid))
+      if (decision.ok) break
+      if (clientGone) {
+        outcome = { kind: 'cancelled', result: '', message: '客户端断开连接，任务已取消' }
+        break
+      }
+      attempt += 1
+      sseData(res, { event: 'repair', attempt, reason: decision.reason, errors: decision.errors })
+      db.addLog(taskId, 'repair', `输出未通过校验：${decision.reason}`, {
+        attempt,
+        reason: decision.reason,
+        errors: decision.errors,
+      })
+      runtime.fileLogger.info('stream', `task ${taskId} output repair #${attempt}: ${decision.reason}`)
+      settled = false
+      const repaired = await runtime.hub.runTurn({
+        sessionId: sid,
+        taskId,
+        content: [{ type: 'text', text: buildRepairMessage(decision) }],
+        agent,
+        messageFactory: runtime.messageFactory,
+        onAssistantMessage: (turn: number, text: string, messageUsage: Record<string, unknown> | null) => {
+          db.addLog(taskId, 'chunk', text, { turn, usage: messageUsage ?? undefined, repair: attempt })
+        },
+      })
+      usage = mergeUsage(usage, repaired.usage ?? null)
+      outcome = { ...repaired, usage }
+    }
+  runtime.outputRegistry.end(sid)
 
     // 7. 按结局落库（终态由 SQL WHERE status 守卫，不覆盖并发取消）+ SSE 终帧
     const endTime = nowIso()
@@ -261,7 +302,7 @@ async function runStreamTask(
         runtime.fileLogger.error('attachments', `task ${taskId}: artifact registration failed`, { error: detail })
         db.addLog(taskId, 'attachments', `产物登记失败：${detail}`, {}, endTime)
       }
-      db.completeTask(taskId, { result: outcome.result, usage: outcome.usage, isCallback: false, now: endTime })
+      db.completeTask(taskId, { result: outcome.result, usage, isCallback: false, now: endTime })
       db.addLog(taskId, 'completed', '任务完成', { usage: outcome.usage ?? undefined }, endTime)
       runtime.fileLogger.info('stream', `task ${taskId} completed`, { usage: outcome.usage ?? undefined })
       // 完成时按模型 usage 回填 token 计量（没有 usage 时不产生空行）。
@@ -274,7 +315,7 @@ async function runStreamTask(
         })
       }
       if (!clientGone) {
-        sseData(res, { event: 'done', task_id: taskId, usage: outcome.usage ?? null, attachments: artifacts })
+        sseData(res, { event: 'done', task_id: taskId, usage, attachments: artifacts, result: outcome.result })
       }
     } else if (outcome.kind === 'failed') {
       db.failTask(taskId, outcome.message, endTime)
@@ -294,6 +335,7 @@ async function runStreamTask(
   } finally {
     // 正常收尾与落库抛错都要停表并结束 SSE；否则 keepalive 会泄漏、
     // 连接既不收尾也不报错（复审 F3/F4 同源）。
+    runtime.outputRegistry.end(sid)
     stop()
   }
 }

@@ -12,8 +12,8 @@
  * agent/error 仍由 index.ts 直接路由（二者载荷在 DSH 0.1.7 未变）。
  *
  * 归约语义（§5.4/§5.5/§9）：
- * - result = 本任务 turn 内全部 assistant 文本（text-delta 与 assistant-message
- *   按序去重拼接，reasoning 不入）；
+ * - result = 本任务 turn 内**最后一条非空 assistant-message** 的全文（工具调用前后
+ *   的中间说明不入）；没有该事件时回退到 text-delta 收集值（旧行为，reasoning 不入）；
  * - usage = 本 turn 最后一条 assistant/message 的 usage；
  * - 成败以本 turn 的 turn/end reason.kind 判定；agent/error 兜底去重；
  * - bridge 主动 cancel（断连/管理取消）→ cancelled。
@@ -83,6 +83,8 @@ class ActiveRun {
   agentError: string | undefined
   /** 本 turn 是否已收到 text-delta（用于 onAssistantMessage 兜底判断）。 */
   hasTextDelta = false
+  /** 最后一条非空 assistant-message 的全文；settle 时优先作为 result。 */
+  lastAssistantText: string | null = null
 
   private readonly agent: DriveableAgent
   private readonly messageId: string
@@ -135,6 +137,7 @@ class ActiveRun {
         if (!inOurTurn) return
         if (event.usage !== null) this.usage = event.usage
         if (event.text !== '') {
+          this.lastAssistantText = event.text
           this.config.onAssistantMessage?.(event.turn, event.text, this.usage)
           // 兜底：若该消息没有伴随 text-delta（纯推理模型、流记录缺失），
           // 在此推送最终文本并收集到 result 中。
@@ -170,7 +173,7 @@ class ActiveRun {
     if (kind === 'completed') {
       return {
         kind: 'completed',
-        result: this.collected,
+        result: this.lastAssistantText ?? this.collected,
         message: 'completed',
         usage: this.usage,
         reason: safeReason(this.reason),

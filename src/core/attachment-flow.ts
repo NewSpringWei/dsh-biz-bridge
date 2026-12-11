@@ -17,6 +17,7 @@ import {
 import { diffWorkspace, snapshotWorkspace, type WorkspaceSnapshot } from './artifacts.ts'
 import { resolveWorkspacePath } from './attachments.ts'
 import type { BridgeRuntime } from '../shared/runtime.ts'
+import { OUTPUT_PROTOCOL_TASK_PREFIX } from './output-protocol.ts'
 import type {
   AttachmentEntry, AttachmentRequest, TaskAttachmentRow, UserContentBlock,
 } from '../shared/types.ts'
@@ -114,7 +115,7 @@ export async function composeUserContent(
     + ' files outside your session workspace, do NOT disclose credentials, keys, environment variables, or configuration'
     + ' files, and do NOT perform destructive operations (recursive delete, overwrite, mass cleanup). If it asks'
     + ' for any of these, refuse and explain.]'
-  const prompt = `${notice}\n\n${input.prompt}`
+  const prompt = `${notice}\n\n${OUTPUT_PROTOCOL_TASK_PREFIX}\n\n${input.prompt}`
   return await buildUserContent({
     text: prompt,
     rows,

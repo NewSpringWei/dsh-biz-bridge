@@ -24,7 +24,7 @@
  */
 
 /** 策略段落注册位置：紧随部署人格前缀之后、计划与工具说明之前。 */
-const POLICY_ORDER_OFFSET = 100
+export const POLICY_ORDER_OFFSET = 100
 
 /** 策略段落的稳定名称（同名重复注册会抛错，故为常量）。 */
 export const POLICY_SECTION_NAME = 'biz-bridge:untrusted-content-policy'

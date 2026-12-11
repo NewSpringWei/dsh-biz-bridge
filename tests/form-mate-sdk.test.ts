@@ -355,3 +355,89 @@ test('render.setVisible(): 只切宿主可见性，保留 DOM、消息与运行�
 
   view.destroy()
 });
+
+function makeScriptedTransport(script) {
+  return {
+    chatUrl: 'https://example.test/bizbridge/cap/demo/form-mate/chat',
+    sendChat(request, { onEvent }) {
+      for (const [name, data] of script) onEvent(name, data)
+      return Promise.resolve()
+    },
+    uploadFile(file) {
+      return Promise.resolve({ ok: true, attachment: { id: 'a1', name: file.name, bytes: file.size } })
+    },
+  }
+}
+
+async function sendWith(script) {
+  const view = makeView()
+  const capability = createCapability({
+    transport: makeScriptedTransport(script),
+    viewFactory: () => view,
+    profile: PROFILE,
+    bizId: 'BIZ-1',
+    sessionId: 'SESSION-1',
+    autoMount: false,
+  })
+  const repairs = []
+  capability.on('repair', (event) => repairs.push(event))
+  capability.mount()
+  const result = await capability.send({ text: '你好' })
+  return { result, view, repairs }
+}
+
+test('JSON 输出：流式分段解析 thinking/reply，done.result 定稿', async () => {
+  const json = JSON.stringify({ thinking: '看快照', reply: '已补全', data: { fields: { name: '张三' } } })
+  const { result } = await sendWith([
+    ['start', { task_id: 't-json' }],
+    ['chunk', { content: json.slice(0, 20) }],
+    ['chunk', { content: json.slice(20) }],
+    ['done', { task_id: 't-json', result: json }],
+  ])
+  assert.equal(result.ok, true)
+  assert.equal(result.text, '已补全')
+  assert.equal(result.thinking, '看快照')
+  assert.equal(result.payload, '{"fields":{"name":"张三"}}')
+})
+
+test('JSON 输出：chunk 残缺时 done.result 优先', async () => {
+  const good = JSON.stringify({ thinking: '重新想', reply: '最终回复', data: { fields: { a: '1' } } })
+  const { result } = await sendWith([
+    ['start', { task_id: 't-done' }],
+    ['chunk', { content: '{"reply":"旧' }],
+    ['done', { task_id: 't-done', result: good }],
+  ])
+  assert.equal(result.ok, true)
+  assert.equal(result.text, '最终回复')
+  assert.equal(result.thinking, '重新想')
+  assert.equal(result.payload, '{"fields":{"a":"1"}}')
+})
+
+test('repair：重置解析状态、提示用户，最终以 done.result 为准', async () => {
+  const good = JSON.stringify({ thinking: '', reply: '修复后', data: null })
+  const { result, view, repairs } = await sendWith([
+    ['start', { task_id: 't-repair' }],
+    ['chunk', { content: '{"reply":"坏' }],
+    ['repair', { attempt: 1, reason: 'invalid' }],
+    ['done', { task_id: 't-repair', result: good }],
+  ])
+  assert.equal(result.ok, true)
+  assert.equal(result.text, '修复后')
+  assert.equal(result.payload, '')
+  assert.equal(repairs.length, 1)
+  assert.equal(repairs[0].reason, 'invalid')
+  assert.ok(view.calls.notes.some((note) => note.includes('重新整理')))
+})
+
+test('legacy 兼容：没有 done.result 时按旧三段式解析', async () => {
+  const { result } = await sendWith([
+    ['start', { task_id: 't-legacy' }],
+    ['chunk', { content: '【思考】旧思路【回复】旧回复【数据】{"a":1}' }],
+    ['done', { task_id: 't-legacy' }],
+  ])
+  assert.equal(result.ok, true)
+  assert.equal(result.text, '旧回复')
+  assert.equal(result.thinking, '旧思路')
+  assert.equal(result.payload, '{"a":1}')
+})
+

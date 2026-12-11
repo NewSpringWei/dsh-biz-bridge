@@ -18,6 +18,7 @@ import {
   // 直接 import 会被局部声明遮蔽，send() 会误调用输入框提交并静默空走。
   submit as submitRequest,
 } from './pipeline.js'
+import { createJsonSectionParser } from './json-sections.js'
 import { createSectionParser } from './sections.js'
 
 /** 一次对话最多带几个附件（与桥接侧上限一致）。 */
@@ -222,17 +223,62 @@ export function createCapability(config) {
     view?.setState(state)
 
     let taskId = null
-    /** 流式分段解析：思考与回复实时展示，数据段只收集不显示。 */
-    const parser = createSectionParser(sections, {
-      onThinking(piece) {
-        present(view, 'thinking', piece)
-        emit('thinking', { text: piece })
-      },
-      onReply(piece) {
-        present(view, 'reply', piece)
-        emit('chunk', { text: piece })
-      },
-    })
+    let doneResult = null
+    /** 解析模式：首个非空白字符是 { 走 JSON 协议，否则走旧三段式。 */
+    let parseMode = null
+    let streamRaw = ''
+    const emitThinking = (piece) => {
+      present(view, 'thinking', piece)
+      emit('thinking', { text: piece })
+    }
+    const emitReply = (piece) => {
+      present(view, 'reply', piece)
+      emit('chunk', { text: piece })
+    }
+    const newLegacyParser = () => createSectionParser(sections, { onThinking: emitThinking, onReply: emitReply })
+    let legacyParser = newLegacyParser()
+    let jsonParser = null
+
+    /** 喂流式片段：先按首个非空白字符判定协议，再把已缓冲内容一次性交给对应解析器。 */
+    const feed = (piece) => {
+      streamRaw += piece
+      if (parseMode === null) {
+        const trimmed = streamRaw.replace(/^\uFEFF/, '').trimStart()
+        if (trimmed === '') return
+        parseMode = trimmed.startsWith('{') ? 'json' : 'legacy'
+        if (parseMode === 'json') {
+          jsonParser = createJsonSectionParser(sections, { onThinking: emitThinking, onReply: emitReply })
+          jsonParser.push(streamRaw)
+        } else {
+          legacyParser.push(streamRaw)
+        }
+        return
+      }
+      if (parseMode === 'json') jsonParser?.push(piece)
+      else legacyParser.push(piece)
+    }
+
+    /** repair 事件：修复轮不推 chunk，丢弃旧解析状态，最终结果以 done.result 为准。 */
+    const resetParser = () => {
+      parseMode = null
+      streamRaw = ''
+      legacyParser = newLegacyParser()
+      jsonParser = null
+    }
+
+    /** done.result 是 gate 通过后的最终 JSON 原文：优先用它，避免流式残片影响结果。 */
+    const parseDoneResult = (text) => {
+      try {
+        const value = JSON.parse(text)
+        if (value === null || typeof value !== 'object' || Array.isArray(value)) return null
+        const thinking = typeof value.thinking === 'string' ? value.thinking : ''
+        const reply = typeof value.reply === 'string' ? value.reply : ''
+        const data = value.data === undefined ? null : value.data
+        return { raw: text, thinking, reply, payload: data === null ? '' : JSON.stringify(data) }
+      } catch {
+        return null
+      }
+    }
 
     try {
       // ③ submit + ④ receive：发请求，事件归一
@@ -246,14 +292,41 @@ export function createCapability(config) {
             view?.setState(state)
             emit('start', { taskId })
           } else if (event.kind === 'chunk') {
-            if (event.piece) parser.push(event.piece)
+            if (event.piece) feed(event.piece)
+          } else if (event.kind === 'repair') {
+            resetParser()
+            view?.showNote('输出格式未通过校验，模型正在重新整理…')
+            emit('repair', { attempt: event.attempt, reason: event.reason })
+          } else if (event.kind === 'done') {
+            if (typeof event.result === 'string' && event.result !== '') doneResult = event.result
           } else if (event.kind === 'error') {
             throw event.error
           }
         },
       })
-      // ⑤ parse（finish）+ ⑥ present（流式已逐段）+ ⑦ apply
-      const parsed = parser.finish()
+      // ⑤ parse（finish）：done.result 优先（gate 通过后的最终 JSON 原文），否则用流式解析结果
+      let parsed
+      if (typeof doneResult === 'string') {
+        const fromDone = parseDoneResult(doneResult)
+        if (fromDone !== null) parsed = fromDone
+      }
+      if (parsed === undefined) {
+        if (parseMode === 'json' && jsonParser !== null) {
+          const fromStream = jsonParser.finish()
+          if (fromStream !== null) parsed = fromStream
+        }
+      }
+      if (parsed === undefined) {
+        // JSON 模式解析失败时回退 legacy（整段文本作为 reply），与旧 SDK 行为一致
+        if (parseMode === 'json' && streamRaw !== '') legacyParser.push(streamRaw)
+        const legacy = legacyParser.finish()
+        parsed = {
+          raw: legacy.raw,
+          thinking: legacy.thinking ?? '',
+          reply: legacy.reply ?? '',
+          payload: legacy.payload ?? '',
+        }
+      }
       const applied = apply(page, parsed, taskId)
       if (applied) {
         view?.showNote(applied.note)

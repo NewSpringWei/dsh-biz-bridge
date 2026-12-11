@@ -17,6 +17,23 @@ export const FINGERPRINT_PATTERN = /^sha256:[0-9a-f]{64}$/
  */
 export const FINGERPRINT_PLACEHOLDER = '__BFF_SDK_FINGERPRINT__'
 
+/**
+ * 解析指纹：旧页面传 ?fp= 时优先；未传时用桥接注入值。
+ *
+ * 注入后 FINGERPRINT_PLACEHOLDER 常量本身就等于注入值，不能拿「注入后的常量」
+ * 与「页面传入的 fp」比较——旧页面带 fp 时两者相同，会被误判为未注入。
+ * 只有「页面没传 fp」且「常量仍是占位符」才说明 sdk.js 未经桥接下发。
+ */
+export function resolveFingerprint(requested, placeholder) {
+  if (requested !== null) return requested
+  // 注入后占位符字面量会被替换成写入日志的 sha256，不能再拿字面量比较；
+  // 用格式判定：仍是不合法的占位符原文 = 未经桥接下发。
+  if (!FINGERPRINT_PATTERN.test(placeholder)) {
+    throw new SdkError('E_NO_FP', { detail: 'sdk.js 未经桥接下发（未注入制品指纹）' })
+  }
+  return placeholder
+}
+
 export function parseScriptSrc(src) {
   let url
   try {
@@ -31,11 +48,7 @@ export function parseScriptSrc(src) {
       detail: `脚本地址不符合 /bizbridge/cap/<client>/<slug>/sdk.js：${url.pathname}`,
     })
   }
-  // 旧页面显式带 ?fp= 时优先（兼容），否则用桥接注入的指纹。
-  const fingerprint = url.searchParams.get('fp') ?? FINGERPRINT_PLACEHOLDER
-  if (fingerprint === FINGERPRINT_PLACEHOLDER) {
-    throw new SdkError('E_NO_FP', { detail: 'sdk.js 未经桥接下发（未注入制品指纹）' })
-  }
+  const fingerprint = resolveFingerprint(url.searchParams.get('fp'), FINGERPRINT_PLACEHOLDER)
   if (!FINGERPRINT_PATTERN.test(fingerprint)) {
     throw new SdkError('E_FP_INVALID', { detail: fingerprint.slice(0, 72) })
   }

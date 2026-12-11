@@ -25,7 +25,7 @@ export const formMateProfile = Object.freeze({
     waitingStreaming: '模型处理中…',
   }),
   /**
-   * 回复分段（顺序即提示词要求的输出顺序）。
+   * 回复分段：JSON 模式按 key 取值；token 仅用于兼容旧三段式文本。
    * display: stream = 流式显示；hidden = 不在对话里显示，只交给 apply 回填。
    */
   sections: Object.freeze([

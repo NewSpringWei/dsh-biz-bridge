@@ -22,7 +22,7 @@ import { nowIso } from '../core/db.ts'
 import {
   composeUserContent, discardInbound, downloadInbound, recordInbound, registerArtifacts, snapshotBeforeRun,
 } from '../core/attachment-flow.ts'
-import { inboundDirFor, toAttachmentEntry } from '../core/attachments.ts'
+import { toAttachmentEntry } from '../core/attachments.ts'
 import { validateSubmitInput, type ValidatedSubmit } from '../core/submission.ts'
 import { internalSessionId } from '../shared/session-id.ts'
 import { recordUsageTokens } from '../biz/quota.ts'
@@ -113,11 +113,8 @@ async function runStreamTask(
     taskId,
     requests: input.attachmentRequests,
   })
-  // 本轮附件目录直接写进提示词（复盘 P1-8 根治）：模型不用 glob 猜「最新」目录，
-  // 也不会把历史任务目录里的旧附件当成本轮附件。任务记录仍保存原始 prompt。
-  const runPrompt = prepared.length > 0
-    ? `${input.prompt}\n\n## 本轮附件\n本轮附件目录（相对会话工作区）：${inboundDirFor(taskId)}\n只读取该目录内的文件；不要扫描 attachments/inbound 下的其它历史目录，找不到就如实说明。`
-    : input.prompt
+  // 附件由 file 块随消息交付（DSH 投影为句柄文本），提示词不再描述附件位置。
+  const runPrompt = input.prompt
   const row = db.createTask({
     id: taskId,
     clientId: input.clientId,

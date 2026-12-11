@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import {
   attachmentNameFrom, buildUserContent, imageMediaTypeFromName, isImageMediaType, mimeFromName,
   normalizeMime, parseAttachmentRequests, prepareInboundAttachments, resolveWorkspacePath,
-  safeAttachmentFileName, toAttachmentEntry,
+  safeAttachmentFileName, storedAttachmentName, toAttachmentEntry,
   type AttachmentFetcher, type AttachmentLimits,
 } from '../src/core/attachments.ts'
 import { InvalidRequestError } from '../src/shared/errors.ts'
@@ -102,6 +102,15 @@ test('attachments: 文件名净化（路径剥离、非法字符、设备名、�
   assert.equal(safeAttachmentFileName(`${'x'.repeat(300)}.txt`).length, 128)
 })
 
+test('attachments: 落盘名强随机，只保留安全扩展名', () => {
+  const first = storedAttachmentName('申报材料.docx')
+  assert.match(first, /^[0-9a-f-]{36}\.docx$/)
+  assert.notEqual(storedAttachmentName('申报材料.docx'), first)
+  assert.match(storedAttachmentName('noext'), /^[0-9a-f-]{36}$/)
+  assert.match(storedAttachmentName('a.b/c'), /^[0-9a-f-]{36}$/)
+  assert.match(storedAttachmentName(`f.${'x'.repeat(20)}`), /^[0-9a-f-]{36}$/)
+})
+
 test('attachments: 展示名优先声明，否则由 URI 末段推断（含解码）', () => {
   assert.equal(attachmentNameFrom('https://h/dir/a.png', 'logo.png'), 'logo.png')
   assert.equal(attachmentNameFrom('https://h/dir/a.png'), 'a.png')
@@ -175,7 +184,10 @@ test('attachments: 入站拉取落盘（顺序、相对路径、字节一致）'
       fetch,
     })
     assert.deepEqual(prepared.map(item => item.name), ['a.png', 'spec.pdf'])
-    assert.deepEqual(prepared.map(item => item.relPath), ['attachments/inbound/task-1/a.png', 'attachments/inbound/task-1/spec.pdf'])
+    const relPaths = prepared.map(item => item.relPath)
+    assert.match(relPaths[0]!, /^attachments\/inbound\/task-1\/[0-9a-f-]{36}\.png$/)
+    assert.match(relPaths[1]!, /^attachments\/inbound\/task-1\/[0-9a-f-]{36}\.pdf$/)
+    assert.notEqual(relPaths[0], relPaths[1])
     assert.deepEqual(prepared.map(item => item.mime), ['image/png', 'application/pdf'])
     assert.deepEqual(prepared.map(item => item.bytes), [png.byteLength, pdf.byteLength])
     assert.deepEqual(new Uint8Array(await readFile(join(dir, prepared[0]!.relPath))), png)
@@ -183,7 +195,7 @@ test('attachments: 入站拉取落盘（顺序、相对路径、字节一致）'
   })
 })
 
-test('attachments: 入站同名附件自动去重（不覆盖）', async () => {
+test('attachments: 同名附件落盘互不覆盖（展示名可相同）', async () => {
   await withTempDir(async (dir) => {
     const fetch = fetcherOf({
       'https://biz/1/report.pdf': { data: bytesOf('one'), mime: 'application/pdf' },
@@ -199,7 +211,8 @@ test('attachments: 入站同名附件自动去重（不覆盖）', async () => {
       taskId: 'task-2',
       fetch,
     })
-    assert.deepEqual(prepared.map(item => item.name), ['report.pdf', 'report-1.pdf'])
+    assert.deepEqual(prepared.map(item => item.name), ['report.pdf', 'report.pdf'])
+    assert.notEqual(prepared[0]!.relPath, prepared[1]!.relPath)
     assert.equal(new TextDecoder().decode(await readFile(join(dir, prepared[0]!.relPath))), 'one')
     assert.equal(new TextDecoder().decode(await readFile(join(dir, prepared[1]!.relPath))), 'two')
   })

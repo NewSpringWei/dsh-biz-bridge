@@ -5,7 +5,8 @@
  * 因此本模块可脱离 DSH 环境做纯单测（tests/attachments.test.ts）。
  *
  * 磁盘约定（§4.2.4）：
- *   入站附件落在 `<client workspace>/attachments/inbound/<taskId>/<name>`；
+ *   入站附件落在 `<client workspace>/attachments/inbound/<taskId>/<uuid><ext>`：
+ *   落盘名由程序生成，真实文件名只作展示名（账本 name），不参与路径；
  *   出站产物即 agent 在 workspace 内的原始文件（不复制），由 core/artifacts.ts 登记。
  *   两者的相对路径都写进 task_attachments.rel_path，下载与再次准入都以它为唯一依据。
  *
@@ -13,8 +14,9 @@
  * 执行期只做"读本地文件 → DSH 附件准入 → 组装内容块"。
  */
 
-import { mkdir, rename, stat, unlink, writeFile } from 'node:fs/promises'
-import { dirname, join, resolve, sep } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { mkdir, rename, unlink, writeFile } from 'node:fs/promises'
+import { dirname, extname, join, resolve, sep } from 'node:path'
 import { InvalidRequestError } from '../shared/errors.ts'
 import type {
   AttachmentRequest, FileAttachmentRefLike, ImageAttachmentRefLike, TaskAttachmentRow, UserContentBlock,
@@ -73,6 +75,7 @@ export interface AttachmentAdmissionPort {
 
 /** 已落盘的入站附件（尚未写入账本）。 */
 export interface PreparedInbound {
+  /** 清洗后的真实文件名（展示名、DSH 附件名）；不是落盘名。 */
   name: string
   mime: string | null
   bytes: number
@@ -422,6 +425,21 @@ export function inboundDirFor(taskId: string): string {
 }
 
 /**
+ * 入站附件的落盘名：随机 UUID + 原扩展名。
+ *
+ * 落盘名不承载任何用户可控内容（真实文件名只进账本的 name 列），因此同目录
+ * 不会重名，也不会把 shell 元字符带进路径；扩展名保留是为了下载 MIME 与
+ * 模型识别文件类型。
+ * @param displayName 清洗后的真实文件名
+ * @returns `<uuid><ext>`
+ */
+export function storedAttachmentName(displayName: string): string {
+  const ext = extname(displayName)
+  const safeExt = ext.length > 1 && ext.length <= 16 && /^\.[A-Za-z0-9._-]+$/.test(ext) ? ext : ''
+  return `${randomUUID()}${safeExt}`
+}
+
+/**
  * 拉取全部入站附件并落盘到该 client 的工作目录（§6.4.4）。
  *
  * 逐个串行处理：任一附件失败即整体失败（不写账本、不回滚已落盘文件——它们落在
@@ -467,15 +485,16 @@ export async function prepareInboundAttachments(input: {
     const baseName = bridgeId !== null && (request.name === undefined || request.name.trim() === '')
       ? `upload-${bridgeId.slice(0, 8)}`
       : attachmentNameFrom(request.uri, request.name)
-    const name = await uniqueName(dir, baseName)
-    const mime = resolveAttachmentMime(request, fetched.mime, name, index)
-    const absolute = join(dir, name)
+    // 落盘名与展示名分离：磁盘上只有程序生成的 UUID 名，真实文件名写进账本 name。
+    const storedName = storedAttachmentName(baseName)
+    const mime = resolveAttachmentMime(request, fetched.mime, baseName, index)
+    const absolute = join(dir, storedName)
     await writeFileAtomically(absolute, fetched.data)
     prepared.push({
-      name,
+      name: baseName,
       mime,
       bytes: fetched.data.byteLength,
-      relPath: `${inboundDirFor(taskId)}/${name}`,
+      relPath: `${inboundDirFor(taskId)}/${storedName}`,
       sourceUri: request.uri,
     })
   }
@@ -496,27 +515,6 @@ function readBridgeUpload(
     )
   }
   return { data: blob.data, mime: blob.mime }
-}
-
-/** 同目录重名时追加 `-1`、`-2`…（避免后一个附件覆盖前一个）。 */
-async function uniqueName(dir: string, name: string): Promise<string> {
-  const dot = name.lastIndexOf('.')
-  const stem = dot > 0 ? name.slice(0, dot) : name
-  const ext = dot > 0 ? name.slice(dot) : ''
-  let candidate = name
-  for (let n = 1; await exists(join(dir, candidate)); n++) {
-    candidate = `${stem}-${n}${ext}`
-  }
-  return candidate
-}
-
-async function exists(path: string): Promise<boolean> {
-  try {
-    await stat(path)
-    return true
-  } catch {
-    return false
-  }
 }
 
 /**

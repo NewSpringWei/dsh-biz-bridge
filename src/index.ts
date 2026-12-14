@@ -55,7 +55,8 @@ import { FileLogger } from './core/logger.ts'
 import { decodeAssistantStreamFrame, decodeSessionEvent, type AssistantStreamFrameLike, type SessionEventLike } from './dsh/gateway.ts'
 import { modelCatalogSummary } from './core/models-config.ts'
 import { syncModelProviders, type ModelSyncOutcome, type ModelSyncSource, type ModelSyncState } from './core/models-sync.ts'
-import { createRuntimeControl, HEALTH_PATH, SHUTDOWN_PATH } from './service/runtime-endpoint.ts'
+import { createRuntimeControl } from './service/runtime-endpoint.ts'
+import { BRIDGE_PREFIX_PATH, createServiceRoutes } from './service/service-routes.ts'
 
 /** 配置 schema 的 TS 接口（设计 §8.1 的扁平形态）。 */
 export interface Config {
@@ -477,16 +478,6 @@ export function apply(ctx: Context, rawConfig: Config): void {
   })
 
   // 7. HTTP 路由（§6.1 prefix 路由 + 静态管理页，effect 包裹）
-  ctx.effect(
-    () => ctx.webServer.register({
-      kind: 'prefix',
-      path: '/bizbridge',
-      handler: createBridgeHandler(runtime),
-    }),
-    'dsh-biz-bridge: /bizbridge route',
-  )
-  fileLogger.info('startup', 'HTTP route registered', { prefix: '/bizbridge' })
-
   // 7b. 服务控制面（P3）：写实例记录 + health / shutdown 两条 exact 路由。
   //     - exact 优先于上面的 /bizbridge prefix，两条各只占一种方法。
   //     - shutdown 只认「按 service_instance_log 最后一条 started 行现算的 esign」
@@ -517,14 +508,21 @@ export function apply(ctx: Context, rawConfig: Config): void {
     },
   })
   ctx.effect(() => () => control.dispose(), 'dsh-biz-bridge: service instance log cleanup')
-  ctx.effect(
-    () => ctx.webServer.register({ kind: 'exact', path: HEALTH_PATH, handler: control.handler }),
-    'dsh-biz-bridge: /bizbridge/health',
-  )
-  ctx.effect(
-    () => ctx.webServer.register({ kind: 'exact', path: SHUTDOWN_PATH, handler: control.handler }),
-    'dsh-biz-bridge: /bizbridge/shutdown',
-  )
+
+  // 7b. HTTP 路由（§6.1 prefix 路由 + §6.2 静态管理页 + 控制面，effect 包裹）。
+  //     DSH 0.3.0 起 WebRoute.auth 默认 required；外部业务请求没有宿主 peer，
+  //     3 条路由统一显式声明 anonymous，鉴权由插件自身完成（见 service-routes.ts）。
+  const serviceRoutes = createServiceRoutes({
+    bridge: createBridgeHandler(runtime),
+    control: control.handler,
+  })
+  ctx.effect(() => {
+    const disposers = serviceRoutes.map(route => ctx.webServer.register(route))
+    return () => {
+      for (const dispose of disposers) dispose()
+    }
+  }, 'dsh-biz-bridge: HTTP routes')
+  fileLogger.info('startup', 'HTTP route registered', { prefix: BRIDGE_PREFIX_PATH })
   fileLogger.info('startup', 'service control surface ready', {
     pid: process.pid,
     port: ctx.webServer.port,

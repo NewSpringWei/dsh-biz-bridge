@@ -18,6 +18,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
 import { parseJsonBody, readBody, writeJson } from '../http/http-util.ts'
+import { guardPanelRequest } from './route-guard.ts'
 import {
   PANEL_CONFIG_PATH,
   PANEL_INSTANCES_PATH,
@@ -61,6 +62,8 @@ function pathnameOf(req: IncomingMessage): string {
 /** panel 的请求处理器（五条 exact 路由共用一个入口）。 */
 export function createPanelHandler(ctx: Context, serviceProfile: string) {
   return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    // 0.3.0 下 7 条路由声明 anonymous，来源校验放在 handler 入口（见 route-guard.ts）。
+    if (!guardPanelRequest(req, res)) return
     const pathname = pathnameOf(req)
     const method = req.method ?? 'GET'
     if (pathname === PANEL_STATUS_PATH) {

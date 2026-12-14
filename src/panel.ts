@@ -40,6 +40,7 @@ import {
   PANEL_WORKSPACES_PATH,
   PANEL_WORKSPACES_SYNC_PATH,
 } from './panel/workspaces.ts'
+import { PANEL_ROUTE_AUTH } from './panel/route-guard.ts'
 
 /** 插件名（诊断用；patch 行 id 是 `bizbridge-panel`）。 */
 export const name = 'bizbridge-panel'
@@ -56,31 +57,31 @@ export function apply(ctx: Context, rawConfig: PanelConfig): void {
   // 只有注册了 Web 服务的 profile（web / desktop）里 webServer 才会就绪。
   ctx.inject(['webServer'], (webCtx) => {
     webCtx.effect(
-      () => webCtx.webServer.register({ kind: 'exact', path: PANEL_STATUS_PATH, handler }),
+      () => webCtx.webServer.register({ kind: 'exact', path: PANEL_STATUS_PATH, handler, auth: PANEL_ROUTE_AUTH }),
       'bizbridge-panel: status route',
     )
     webCtx.effect(
-      () => webCtx.webServer.register({ kind: 'exact', path: PANEL_HOST_PATH, handler }),
+      () => webCtx.webServer.register({ kind: 'exact', path: PANEL_HOST_PATH, handler, auth: PANEL_ROUTE_AUTH }),
       'bizbridge-panel: host route',
     )
     webCtx.effect(
-      () => webCtx.webServer.register({ kind: 'exact', path: PANEL_INSTANCES_PATH, handler }),
+      () => webCtx.webServer.register({ kind: 'exact', path: PANEL_INSTANCES_PATH, handler, auth: PANEL_ROUTE_AUTH }),
       'bizbridge-panel: instances route',
     )
     webCtx.effect(
-      () => webCtx.webServer.register({ kind: 'exact', path: PANEL_CONFIG_PATH, handler }),
+      () => webCtx.webServer.register({ kind: 'exact', path: PANEL_CONFIG_PATH, handler, auth: PANEL_ROUTE_AUTH }),
       'bizbridge-panel: config route',
     )
     webCtx.effect(
-      () => webCtx.webServer.register({ kind: 'exact', path: PANEL_START_PATH, handler }),
+      () => webCtx.webServer.register({ kind: 'exact', path: PANEL_START_PATH, handler, auth: PANEL_ROUTE_AUTH }),
       'bizbridge-panel: start route',
     )
     webCtx.effect(
-      () => webCtx.webServer.register({ kind: 'exact', path: PANEL_STOP_PATH, handler }),
+      () => webCtx.webServer.register({ kind: 'exact', path: PANEL_STOP_PATH, handler, auth: PANEL_ROUTE_AUTH }),
       'bizbridge-panel: stop route',
     )
     webCtx.effect(
-      () => webCtx.webServer.register({ kind: 'exact', path: PANEL_OPEN_LOGS_PATH, handler }),
+      () => webCtx.webServer.register({ kind: 'exact', path: PANEL_OPEN_LOGS_PATH, handler, auth: PANEL_ROUTE_AUTH }),
       'bizbridge-panel: open-logs route',
     )
 
@@ -99,7 +100,7 @@ export function apply(ctx: Context, rawConfig: PanelConfig): void {
       ] as const
       for (const [path, label] of routes) {
         webCtx.effect(
-          () => webCtx.webServer.register({ kind: 'exact', path, handler: workspacesHandler }),
+          () => webCtx.webServer.register({ kind: 'exact', path, handler: workspacesHandler, auth: PANEL_ROUTE_AUTH }),
           'bizbridge-panel: ' + label,
         )
       }

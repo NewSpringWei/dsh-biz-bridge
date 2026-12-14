@@ -16,6 +16,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { join, relative, resolve, sep } from 'node:path'
 import { clientWorkspaceDir } from '../config/config.ts'
 import { sendError, writeJson } from '../http/http-util.ts'
+import { guardPanelRequest } from './route-guard.ts'
 import { resolveDshHome } from '../service/descriptor.ts'
 
 export const PANEL_WORKSPACES_PATH = '/bizbridge/panel/workspaces'
@@ -348,6 +349,8 @@ export function createWorkspacesHandler(
 ): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
   return async (req, res) => {
     try {
+      // 0.3.0 下 3 条 workspaces 路由声明 anonymous，来源校验与 panel 路由一致。
+      if (!guardPanelRequest(req, res)) return
       const pathname = new URL(req.url ?? '/', 'http://localhost').pathname
       const method = (req.method ?? 'GET').toUpperCase()
       if (pathname === PANEL_WORKSPACES_PATH) {

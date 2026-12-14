@@ -12,16 +12,18 @@
  * Entries:
  * - `sidebar.panellist` + `main`: the sidebar row (after Plugins and Scheduled
  *   Tasks) opens a full page with the read-only status panel;
- * - `settings.plugins.tab`: an optional tab inside Settings → Plugins;
  * - `plugins.bundle.config` renders the same panel inside the plugin detail
  *   page, so the package stays self-describing;
  * - `plugins.detail.section` adds a short compatibility note.
  *
  * No top-level `plugins.tab` is registered on purpose: the Plugins page already
  * lists this package under the installed plugins, and a tab there would take
- * over the slot the host reserves for its own discovery tab. The three optional
- * entries (sidebar, `settings.section`, `settings.plugins.tab`) are all gated by
- * `ui.*` switches and mounted/unmounted at runtime.
+ * over the slot the host reserves for its own discovery tab.
+ *
+ * DSH 0.3.0 removed the `settings.plugins.tab` slot (upgrade plan decision D4),
+ * so the optional entry that used to live there is gone. The remaining optional
+ * entries (sidebar, `settings.section`) are gated by `ui.*` switches and
+ * mounted/unmounted at runtime.
  */
 window.__ModuleLoader__.load({
   id: 'dsh-biz-bridge',
@@ -59,7 +61,6 @@ window.__ModuleLoader__.load({
       zh: {
         title: '业务桥接服务',
         panel: '业务桥接服务',
-        tab: '业务桥接服务',
         settingsTab: '业务桥接服务',
         description: '把业务系统接到 DSH 的桥接服务（P3：可在宿主内启动 / 停止并监控）',
         refresh: '刷新',
@@ -151,7 +152,6 @@ window.__ModuleLoader__.load({
         configSaveError: '保存失败',
         configSettingsTab: '在设置里显示入口',
         configSidebar: '在左侧边栏显示入口',
-        configPluginsTab: '在设置-内置插件里显示入口',
         configLive: '开关即时生效，无需重载插件。',
         configPending: '配置还没就绪，稍后再试。',
         configOff: '关闭（P1 范围外）',
@@ -188,7 +188,6 @@ window.__ModuleLoader__.load({
       en: {
         title: 'Biz Bridge Service',
         panel: 'Biz Bridge Service',
-        tab: 'Biz Bridge Service',
         settingsTab: 'Biz Bridge Service',
         description: 'Bridge service that connects business systems to DSH (P3: start, stop and monitor from the host)',
         refresh: 'Refresh',
@@ -280,7 +279,6 @@ window.__ModuleLoader__.load({
         configSaveError: 'Save failed',
         configSettingsTab: 'Show entry in Settings',
         configSidebar: 'Show entry in the sidebar',
-        configPluginsTab: 'Show entry under Settings › Plugins',
         configLive: 'Toggles apply immediately; no plugin reload needed.',
         configPending: 'Configuration is not projected yet; retrying shortly.',
         configOff: 'off (out of P1 scope)',
@@ -953,7 +951,6 @@ window.__ModuleLoader__.load({
         h('div', { style: style.cardHead }, h('div', { style: style.cardTitle }, t('configTitle'))),
         h('div', { style: style.cardBody },
           h(FlagRow, { label: t('configSidebar'), checked: ui.showSidebarEntry !== false, disabled: !ready, onChange: next => save('showSidebarEntry', next) }),
-          h(FlagRow, { label: t('configPluginsTab'), checked: ui.showPluginsTab === true, disabled: !ready, onChange: next => save('showPluginsTab', next) }),
           h(FlagRow, { label: t('configSettingsTab'), checked: ui.showSettingsTab === true, disabled: !ready, onChange: next => save('showSettingsTab', next) }),
           h('div', { style: style.hint }, ready ? t('configLive') : t('configPending'))))
     }
@@ -1177,11 +1174,6 @@ window.__ModuleLoader__.load({
         h('path', { d: 'M9 12h6' }))
     }
 
-    /** The Settings → Plugins tab body (mounted only when ui.showPluginsTab is on). */
-    function PluginsTabPage(props) {
-      return h(PanelBody, { t: props.t, getForm: props.getForm })
-    }
-
     /** The Settings navigation row body (mounted only when ui.showSettingsTab is on). */
     function SettingsSection(props) {
       return h(PanelBody, { t: props.t, getForm: props.getForm })
@@ -1221,7 +1213,7 @@ window.__ModuleLoader__.load({
      */
     function createFlags(ctx) {
       let ready = false
-      let values = { sidebar: true, pluginsTab: false, settingsTab: false }
+      let values = { sidebar: true, settingsTab: false }
       const forms = NAMESPACES
         .map(namespace => ctx.configForms?.get?.(namespace))
         .filter(form => form !== undefined)
@@ -1238,7 +1230,6 @@ window.__ModuleLoader__.load({
         const ui = current.value.ui ?? {}
         values = {
           sidebar: ui.showSidebarEntry !== false,
-          pluginsTab: ui.showPluginsTab === true,
           settingsTab: ui.showSettingsTab === true,
         }
         ready = true
@@ -1248,7 +1239,7 @@ window.__ModuleLoader__.load({
         get ready() { return ready },
         want(kind) {
           if (kind === 'sidebar') return ready === true ? values.sidebar : true
-          return ready === true && (kind === 'pluginsTab' ? values.pluginsTab : values.settingsTab)
+          return ready === true && values.settingsTab
         },
         read,
         form: () => live()?.form,
@@ -1316,18 +1307,7 @@ window.__ModuleLoader__.load({
         }
       }))
 
-      // Entry #2: a tab inside Settings → Plugins (`ui.showPluginsTab`, default off).
-      // Not `plugins.tab`: that strip belongs to the host's own discover tab.
-      ctx.effect(() => mountByFlag(flags, 'pluginsTab', () => ctx.slots.inject('settings.plugins.tab', () => ctx.slots.register({
-        name: 'settings.plugins.tab',
-        id: PANEL_ID,
-        order: PANEL_ORDER,
-        locale: NS,
-        label: () => t('tab'),
-        inject: pageFace,
-      }, PluginsTabPage))))
-
-      // Entry #3: a row in the Settings dialog's navigation (`ui.showSettingsTab`).
+      // Entry #2: a row in the Settings dialog's navigation (`ui.showSettingsTab`).
       ctx.effect(() => mountByFlag(flags, 'settingsTab', () => ctx.slots.inject('settings.section', () => ctx.slots.register({
         name: 'settings.section',
         id: PANEL_ID,

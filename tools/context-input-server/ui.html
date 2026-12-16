@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>上下文录入台 · 集成测试 MCP Server</title>
+<style>
+  :root {
+    --ink: #172033;
+    --muted: #647089;
+    --line: #dfe6f0;
+    --bg: #f2f5fa;
+    --card: #ffffff;
+    --brand: #2458d6;
+    --brand-dark: #1b44a8;
+    --brand-soft: #eaf0ff;
+    --ok: #107c4a;
+    --ok-soft: #e5f6ed;
+    --warn: #9a5b00;
+    --warn-soft: #fff4dc;
+    --danger: #b3261e;
+    --danger-soft: #fdecea;
+    --radius: 12px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 14px/1.6 "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif;
+  }
+  header {
+    background: linear-gradient(120deg, #173572 0%, #2458d6 65%, #4a7cf0 100%);
+    color: #fff;
+    padding: 20px 28px 22px;
+  }
+  header h1 { margin: 0 0 4px; font-size: 21px; letter-spacing: .3px; }
+  header p { margin: 0; color: #d7e2ff; font-size: 13px; }
+  .mono { font-family: Consolas, "Cascadia Mono", Menlo, monospace; }
+  .header-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 14px;
+    margin-top: 12px;
+    align-items: center;
+    font-size: 12.5px;
+  }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border-radius: 999px;
+    padding: 3px 10px;
+    background: rgba(255,255,255,.14);
+    border: 1px solid rgba(255,255,255,.22);
+    color: #fff;
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #69e6a1; box-shadow: 0 0 0 3px rgba(105,230,161,.22); }
+  main { max-width: 1300px; margin: 20px auto 40px; padding: 0 20px; display: grid; grid-template-columns: minmax(380px, 460px) 1fr; gap: 18px; align-items: start; }
+  @media (max-width: 980px) { main { grid-template-columns: 1fr; } }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 4px 16px rgba(23,32,51,.05); overflow: hidden; }
+  .card + .card { margin-top: 18px; }
+  .card-hd { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  .card-hd h2 { font-size: 15px; margin: 0; }
+  .card-hd .sub { color: var(--muted); font-size: 12px; margin-left: auto; }
+  .card-bd { padding: 16px; }
+  label.field { display: block; margin-bottom: 12px; font-size: 12.5px; color: #34425c; }
+  label.field > span { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+  label.field small { color: var(--muted); font-weight: normal; }
+  input[type=text], input[type=number], textarea {
+    width: 100%;
+    border: 1px solid #c9d5e6;
+    border-radius: 7px;
+    padding: 8px 10px;
+    font: inherit;
+    color: var(--ink);
+    background: #fff;
+    outline: none;
+    transition: border-color .15s, box-shadow .15s;
+  }
+  input[type=text]:focus, input[type=number]:focus, textarea:focus { border-color: var(--brand); box-shadow: 0 0 0 3px rgba(36,88,214,.12); }
+  textarea { min-height: 204px; resize: vertical; line-height: 1.65; font-family: inherit; }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .row3 { display: grid; grid-template-columns: 1.3fr 1fr .7fr; gap: 10px; align-items: end; }
+  .switch { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; padding-bottom: 9px; font-size: 13px; color: #34425c; }
+  .switch input { width: 16px; height: 16px; accent-color: var(--brand); }
+  .hint { color: var(--muted); font-size: 12px; margin: -4px 0 12px; }
+  .counter { font-size: 12px; color: var(--muted); margin-top: 4px; display: flex; justify-content: space-between; gap: 8px; }
+  .counter .over { color: var(--warn); font-weight: 600; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+  button {
+    border: 1px solid var(--line);
+    background: #fff;
+    color: var(--ink);
+    border-radius: 7px;
+    padding: 7px 13px;
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+    transition: background .15s, border-color .15s;
+  }
+  button:hover { background: #f4f7fc; border-color: #c3d0e4; }
+  button.primary { background: var(--brand); border-color: var(--brand); color: #fff; }
+  button.primary:hover { background: var(--brand-dark); border-color: var(--brand-dark); }
+  button.ghost-danger { color: var(--danger); }
+  button.small { padding: 3px 9px; font-size: 12px; border-radius: 6px; }
+  button.link { border: 0; background: transparent; color: var(--brand); padding: 2px 4px; font-size: 12.5px; }
+  button.link:hover { text-decoration: underline; background: transparent; }
+  button.link.danger { color: var(--danger); }
+  #formMsg { min-height: 20px; margin-top: 10px; font-size: 12.5px; }
+  #formMsg.ok { color: var(--ok); }
+  #formMsg.err { color: var(--danger); }
+  #formMsg.info { color: var(--muted); }
+  .rules, .calls { max-height: 540px; overflow: auto; }
+  .rule { padding: 12px 16px; border-bottom: 1px solid #edf1f7; }
+  .rule:last-child { border-bottom: 0; }
+  .rule.disabled { opacity: .62; background: #fafbfd; }
+  .rule-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .rule-name { font-weight: 600; font-size: 13.5px; }
+  .badge { display: inline-flex; align-items: center; border-radius: 5px; padding: 1px 7px; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+  .badge.blue { background: var(--brand-soft); color: var(--brand-dark); }
+  .badge.green { background: var(--ok-soft); color: var(--ok); }
+  .badge.gray { background: #eef1f6; color: #5d6b82; }
+  .badge.warn { background: var(--warn-soft); color: var(--warn); }
+  .badge.red { background: var(--danger-soft); color: var(--danger); }
+  .rule-filters { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 5px 6px; font-size: 12px; color: #4a5872; }
+  .rule-filters code { background: #f2f5fa; border: 1px solid #e3e9f2; border-radius: 4px; padding: 0 5px; font-family: Consolas, monospace; color: #34425c; }
+  .rule-text { margin: 7px 0 0; color: #55637d; font-size: 12.5px; white-space: pre-wrap; word-break: break-word; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .rule-actions { margin-top: 7px; display: flex; gap: 2px; }
+  .empty { padding: 28px 16px; text-align: center; color: var(--muted); font-size: 13px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th { text-align: left; padding: 8px 10px; color: var(--muted); font-weight: 500; background: #f8fafd; border-bottom: 1px solid var(--line); position: sticky; top: 0; }
+  td { padding: 7px 10px; border-bottom: 1px solid #eff2f7; vertical-align: top; }
+  tr:last-child td { border-bottom: 0; }
+  td .sub { color: var(--muted); font-size: 11.5px; word-break: break-all; }
+  .endpoint-box { background: #f6f9ff; border: 1px dashed #b8c9ef; border-radius: 8px; padding: 10px 12px; font-size: 12.5px; color: #33456d; margin-bottom: 14px; }
+  .endpoint-box div + div { margin-top: 4px; }
+  .endpoint-box b { color: #1f3d86; }
+  .endpoint-box code { font-family: Consolas, monospace; background: #eaf0ff; border-radius: 4px; padding: 1px 5px; color: #173572; user-select: all; }
+  footer { max-width: 1300px; margin: 0 auto 30px; padding: 0 20px; color: var(--muted); font-size: 12px; }
+  .kbd { display: inline-block; padding: 0 5px; border: 1px solid #d5deea; border-radius: 4px; background: #fff; font-size: 11.5px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>上下文录入台 · 测试用 MCP Server</h1>
+  <p>在这里录入业务上下文规则；dsh-biz-bridge 调用 <span class="mono">get_context</span> 时，返回第一条命中规则的内容。仅用于本机集成测试。</p>
+  <div class="header-meta">
+    <span class="pill"><span class="dot"></span> 服务运行中</span>
+    <span class="pill mono">MCP: __MCP_URL__</span>
+    <span class="pill">工具: get_context</span>
+    <span class="pill">仅监听 127.0.0.1 · 不连接真实业务系统</span>
+  </div>
+</header>
+
+<main>
+  <div>
+    <section class="card">
+      <div class="card-hd">
+        <h2 id="editorTitle">录入上下文</h2>
+        <span class="sub" id="editingHint">新建规则</span>
+      </div>
+      <div class="card-bd">
+        <div class="endpoint-box">
+          <div><b>①</b> 在下方录入上下文并保存。匹配条件留空表示不限；支持末尾 <code>*</code> 前缀匹配（如 <code>POC-*</code>）。</div>
+          <div><b>②</b> 桥接的管理端已把上下文来源指向 <code>__MCP_URL__</code>；页面发送消息后回到本页查看右侧「最近 MCP 调用」。</div>
+          <div><b>③</b> 多条规则同时命中时，按优先级（大者优先）→ 匹配条件个数（多者优先）→ 最近更新排序。</div>
+        </div>
+        <input type="hidden" id="entryId">
+        <label class="field"><span>规则名称</span>
+          <input type="text" id="name" maxlength="80" placeholder="例如：差旅报销 · 测试样例 / 我的业务数据">
+        </label>
+        <div class="row2">
+          <label class="field"><span>clientId <small>留空不限</small></span>
+            <input type="text" id="clientId" placeholder="如 hc-travel、hc-approval">
+          </label>
+          <label class="field"><span>capabilitySlug <small>留空不限</small></span>
+            <input type="text" id="capabilitySlug" placeholder="如 form-mate">
+          </label>
+        </div>
+        <div class="row3">
+          <label class="field"><span>bizId <small>留空不限，支持前缀 *</small></span>
+            <input type="text" id="bizId" placeholder="如 POC-*">
+          </label>
+          <label class="field"><span>sessionId <small>留空不限</small></span>
+            <input type="text" id="sessionId" placeholder="如 S-* 或留空">
+          </label>
+          <label class="field"><span>优先级</span>
+            <input type="number" id="priority" value="100" step="1" min="-10000" max="10000">
+          </label>
+        </div>
+        <label class="switch"><input type="checkbox" id="enabled" checked> 启用此规则</label>
+        <label class="field"><span>上下文正文 <small>将作为 MCP 工具结果原样返回</small></span>
+          <textarea id="text" spellcheck="false" placeholder="在此粘贴业务系统按标识查询到的数据。&#10;例如：&#10;【业务系统上下文 · 集成测试样例】&#10;申请人：张明 …"></textarea>
+        </label>
+        <div class="counter">
+          <span id="byteInfo">0 字节（0 字符）</span>
+          <span id="limitHint">桥接默认上限 32768 字节；硬上限 65536 字节</span>
+        </div>
+        <div class="actions">
+          <button class="primary" id="btnSave" type="button">保存规则</button>
+          <button id="btnLoadSample" type="button">载入样例</button>
+          <button id="btnNew" type="button">新建空白</button>
+          <button id="btnResetSeeds" type="button" class="ghost-danger" title="恢复内置的三条样例规则；自己新增的规则会被移除">恢复内置样例</button>
+        </div>
+        <div id="formMsg" class="info"></div>
+      </div>
+    </section>
+  </div>
+
+  <div>
+    <section class="card">
+      <div class="card-hd">
+        <h2>已保存的匹配规则</h2>
+        <span class="sub" id="rulesCount">0 条</span>
+      </div>
+      <div class="rules" id="rules"></div>
+    </section>
+
+    <section class="card">
+      <div class="card-hd">
+        <h2>最近 MCP 调用</h2>
+        <span class="sub">每 2 秒自动刷新 · 只显示元数据，不显示凭证与上下文原文</span>
+      </div>
+      <div class="calls" id="calls"></div>
+    </section>
+  </div>
+</main>
+
+<footer>
+  本服务仅用于本机集成测试（<span class="mono">tools/context-input-server</span>）：不连接真实业务系统、不读取/记录凭证、不持久化保存。重启服务后规则恢复内置样例。
+  在业务页面（<span class="mono">http://127.0.0.1:18086/t1/</span> 或 <span class="mono">/t2/</span>）右下角「填表助手」发送消息后，回到本页查看调用记录与命中的规则。
+</footer>
+
+<script>
+(function () {
+  'use strict'
+  var MCP_URL = '__MCP_URL__'
+  var state = { rules: [], calls: [] }
+  var SAMPLE = {
+    name: '差旅报销 · 我的样例',
+    clientId: 'hc-travel',
+    capabilitySlug: 'form-mate',
+    bizId: '',
+    sessionId: '',
+    priority: 100,
+    enabled: true,
+    text: [
+      '【业务系统上下文 · 集成测试样例】当前业务对象：差旅报销单',
+      '申请人：张明',
+      '部门：市场部',
+      '出差事由：参加哈尔滨客户交流会议',
+      '出发地：北京',
+      '目的地：哈尔滨',
+      '开始日期：2026-12-20',
+      '结束日期：2026-12-22',
+      '交通费：1200',
+      '住宿费：800',
+      '其他费用：150',
+      '备注说明：由业务系统上下文注入提供（CTX-INPUT-SAMPLE），供集成测试使用。'
+    ].join('\n')
+  }
+
+  function $(id) { return document.getElementById(id) }
+  function el(tag, className, text) {
+    var node = document.createElement(tag)
+    if (className) node.className = className
+    if (text !== undefined && text !== null) node.textContent = String(text)
+    return node
+  }
+  function bytesOf(text) { return new TextEncoder().encode(text).length }
+  function formatTime(iso) {
+    try {
+      var d = new Date(iso)
+      return d.toLocaleTimeString('zh-CN', { hour12: false }) + '.' + String(d.getMilliseconds()).padStart(3, '0')
+    } catch (e) { return String(iso || '') }
+  }
+  function setMsg(text, kind) {
+    var node = $('formMsg')
+    node.className = kind || 'info'
+    node.textContent = text || ''
+  }
+  function updateBytes() {
+    var text = $('text').value
+    var b = bytesOf(text)
+    var info = b + ' 字节（' + text.length + ' 字符）'
+    $('byteInfo').textContent = info
+    $('byteInfo').className = b > 65536 ? 'over' : ''
+    $('limitHint').textContent = b > 65536 ? '超过硬上限 65536 字节，桥接会按 too_large 处理' : (b > 32768 ? '超过默认上限 32768 字节，需确认桥接 maxBytes' : '桥接默认上限 32768 字节；硬上限 65536 字节')
+    $('limitHint').className = b > 32768 ? 'over' : ''
+  }
+  function readForm() {
+    return {
+      id: $('entryId').value || undefined,
+      name: $('name').value.trim(),
+      clientId: $('clientId').value.trim(),
+      capabilitySlug: $('capabilitySlug').value.trim(),
+      bizId: $('bizId').value.trim(),
+      sessionId: $('sessionId').value.trim(),
+      priority: Number($('priority').value),
+      enabled: $('enabled').checked,
+      text: $('text').value
+    }
+  }
+  function fillForm(entry) {
+    $('entryId').value = entry.id || ''
+    $('name').value = entry.name || ''
+    $('clientId').value = entry.clientId || ''
+    $('capabilitySlug').value = entry.capabilitySlug || ''
+    $('bizId').value = entry.bizId || ''
+    $('sessionId').value = entry.sessionId || ''
+    $('priority').value = entry.priority === undefined ? 100 : entry.priority
+    $('enabled').checked = entry.enabled !== false
+    $('text').value = entry.text || ''
+    $('editorTitle').textContent = entry.id ? '编辑上下文' : '录入上下文'
+    $('editingHint').textContent = entry.id ? ('正在编辑：' + (entry.name || entry.id)) : '新建规则'
+    updateBytes()
+  }
+  function newForm() { fillForm({ priority: 100, enabled: true, clientId: 'hc-travel', capabilitySlug: 'form-mate', name: '', text: '' }) }
+
+  function renderRules() {
+    var box = $('rules')
+    box.innerHTML = ''
+    $('rulesCount').textContent = state.rules.length + ' 条'
+    if (state.rules.length === 0) {
+      box.appendChild(el('div', 'empty', '还没有匹配规则。在左侧录入并保存一条；没有任何规则命中时 get_context 返回空结果。'))
+      return
+    }
+    state.rules.forEach(function (rule) {
+      var item = el('div', 'rule' + (rule.enabled ? '' : ' disabled'))
+      var top = el('div', 'rule-top')
+      top.appendChild(el('span', 'rule-name', rule.name))
+      top.appendChild(el('span', 'badge ' + (rule.enabled ? 'green' : 'gray'), rule.enabled ? '已启用' : '已停用'))
+      top.appendChild(el('span', 'badge blue', '优先级 ' + rule.priority))
+      if (rule.seed) top.appendChild(el('span', 'badge gray', '内置样例'))
+      var bytes = bytesOf(rule.text)
+      top.appendChild(el('span', 'badge ' + (bytes > 32768 ? 'warn' : 'gray'), bytes + ' 字节'))
+      item.appendChild(top)
+      var filters = el('div', 'rule-filters')
+      var parts = [['clientId', rule.clientId], ['capabilitySlug', rule.capabilitySlug], ['bizId', rule.bizId], ['sessionId', rule.sessionId]]
+      parts.forEach(function (pair) {
+        if (pair[1]) {
+          var code = el('code', '', pair[0] + ' = ' + pair[1])
+          filters.appendChild(code)
+        }
+      })
+      if (!rule.clientId && !rule.capabilitySlug && !rule.bizId && !rule.sessionId) filters.appendChild(el('span', '', '匹配条件：不限（通配所有调用）'))
+      item.appendChild(filters)
+      item.appendChild(el('p', 'rule-text', rule.text))
+      var actions = el('div', 'rule-actions')
+      var bEdit = el('button', 'link', '编辑'); bEdit.type = 'button'; bEdit.onclick = function () { fillForm(rule); setMsg('已载入规则「' + rule.name + '」到左侧编辑区', 'info'); window.scrollTo({ top: 0, behavior: 'smooth' }) }
+      var bCopy = el('button', 'link', '复制为我的规则'); bCopy.type = 'button'; bCopy.onclick = function () {
+        fillForm({ id: '', name: rule.name + '（副本）', clientId: rule.clientId, capabilitySlug: rule.capabilitySlug, bizId: rule.bizId, sessionId: rule.sessionId, priority: rule.priority, enabled: true, text: rule.text })
+        $('editorTitle').textContent = '录入上下文'; $('editingHint').textContent = '新建规则（副本）'
+        setMsg('已复制到左侧表单，保存后生效（不会改动原规则）', 'info')
+      }
+      var bDel = el('button', 'link danger', '删除'); bDel.type = 'button'; bDel.onclick = function () { removeRule(rule) }
+      actions.appendChild(bEdit); actions.appendChild(bCopy); actions.appendChild(bDel)
+      item.appendChild(actions)
+      box.appendChild(item)
+    })
+  }
+  function renderCalls() {
+    var box = $('calls')
+    box.innerHTML = ''
+    if (state.calls.length === 0) {
+      box.appendChild(el('div', 'empty', '暂无调用。在业务页面发送消息后，此处会显示桥接调用 get_context 的记录。'))
+      return
+    }
+    var table = el('table')
+    var thead = el('thead'); var hr = el('tr')
+    ;['时间', '调用身份', '业务标识 / 会话', '命中规则', '结果'].forEach(function (h) { hr.appendChild(el('th', '', h)) })
+    thead.appendChild(hr); table.appendChild(thead)
+    var tbody = el('tbody')
+    state.calls.forEach(function (call) {
+      var tr = el('tr')
+      tr.appendChild(el('td', '', formatTime(call.time)))
+      var tdId = el('td', ''); tdId.appendChild(el('div', '', call.clientId || '-')); tdId.appendChild(el('div', 'sub', (call.capabilitySlug || '-') + ' · ' + call.toolName)); tr.appendChild(tdId)
+      var tdBiz = el('td', ''); tdBiz.appendChild(el('div', '', call.bizId || '-')); tdBiz.appendChild(el('div', 'sub', call.sessionId || '-')); tr.appendChild(tdBiz)
+      var tdRule = el('td', ''); tdRule.appendChild(el('div', '', call.ruleName || '（无命中）')); if (call.ruleId) tdRule.appendChild(el('div', 'sub', call.ruleId)); tr.appendChild(tdRule)
+      var tdRes = el('td', '')
+      var badge = el('span', 'badge ' + (call.status === 'ok' ? 'green' : (call.status === 'empty' ? 'gray' : 'red')), call.status === 'ok' ? ('已返回 ' + call.bytes + ' 字节') : (call.status === 'empty' ? '空结果' : '入参错误'))
+      tdRes.appendChild(badge); tdRes.appendChild(el('div', 'sub', call.durationMs + ' ms')); tr.appendChild(tdRes)
+      tbody.appendChild(tr)
+    })
+    table.appendChild(tbody); box.appendChild(table)
+  }
+  async function api(path, options) {
+    var res = await fetch(path, Object.assign({ headers: { 'content-type': 'application/json' } }, options || {}))
+    var payload = null
+    try { payload = await res.json() } catch (e) { payload = null }
+    if (!res.ok) throw new Error((payload && (payload.message || payload.error)) || ('HTTP ' + res.status))
+    return payload
+  }
+  async function loadState() {
+    try {
+      var data = await api('/api/state', { cache: 'no-store' })
+      state.rules = data.rules || []
+      state.calls = data.calls || []
+      renderRules(); renderCalls()
+    } catch (e) {
+      $('rulesCount').textContent = '状态刷新失败：' + e.message
+    }
+  }
+  async function saveRule() {
+    var payload = readForm()
+    if (!payload.name) { setMsg('请先填写规则名称', 'err'); $('name').focus(); return }
+    if (payload.text.trim() === '') { setMsg('请填写上下文正文', 'err'); $('text').focus(); return }
+    if (!Number.isInteger(payload.priority) || payload.priority < -10000 || payload.priority > 10000) { setMsg('优先级需为 -10000 到 10000 的整数', 'err'); return }
+    try {
+      var result = await api('/api/entries', { method: 'POST', body: JSON.stringify(payload) })
+      fillForm(result.entry)
+      setMsg('已保存「' + result.entry.name + '」' + (result.created ? '（新建）' : '（更新）') + '；之后命中的 get_context 将返回该正文。', 'ok')
+      await loadState()
+    } catch (e) { setMsg('保存失败：' + e.message, 'err') }
+  }
+  async function removeRule(rule) {
+    if (!window.confirm('确认删除规则「' + rule.name + '」？删除后命中它的调用将返回空结果或其他规则。')) return
+    try {
+      await api('/api/entries/' + encodeURIComponent(rule.id), { method: 'DELETE' })
+      if ($('entryId').value === rule.id) newForm()
+      setMsg('已删除「' + rule.name + '」', 'ok'); await loadState()
+    } catch (e) { setMsg('删除失败：' + e.message, 'err') }
+  }
+  async function resetSeeds() {
+    if (!window.confirm('恢复内置样例会移除所有自定义规则并还原三条样例，继续？')) return
+    try { await api('/api/reset', { method: 'POST', body: '{}' }); newForm(); setMsg('已恢复内置样例规则', 'ok'); await loadState() } catch (e) { setMsg('恢复失败：' + e.message, 'err') }
+  }
+
+  $('btnSave').addEventListener('click', saveRule)
+  $('btnNew').addEventListener('click', function () { newForm(); setMsg('已清空表单，可录入新规则', 'info'); $('name').focus() })
+  $('btnLoadSample').addEventListener('click', function () { fillForm(Object.assign({ id: '' }, SAMPLE)); $('editingHint').textContent = '新建规则（样例已载入）'; setMsg('已载入差旅报销样例，点击「保存规则」后生效', 'info') })
+  $('btnResetSeeds').addEventListener('click', resetSeeds)
+  $('text').addEventListener('input', updateBytes)
+  document.addEventListener('keydown', function (event) {
+    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); saveRule() }
+  })
+  newForm()
+  loadState()
+  setInterval(loadState, 2000)
+})()
+</script>
+</body>
+</html>

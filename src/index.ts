@@ -33,6 +33,10 @@ import { ArtifactStore } from './biz/artifact-store.ts'
 import { PromptTemplate } from './biz/prompt-template.ts'
 import { QuotaMeter } from './biz/quota.ts'
 import { Authorizer } from './biz/authorize.ts'
+import { ContextStore } from './biz/context-store.ts'
+import { ContextProvider } from './biz/context-provider.ts'
+import { CONTEXT_BYTES, CONTEXT_CONFIG_DEFAULTS, CONTEXT_TIMEOUT_MS } from './biz/context-contract.ts'
+import { McpContextClient } from './http/mcp-context-client.ts'
 import { loadStaticFiles } from './http/admin-page.ts'
 import {
   clientWorkspaceDir, normalizeConfig, resolveRuntimeLayout, type RawConfig, type ResolvedConfig,
@@ -164,12 +168,39 @@ export const Config: z<Config> = z.object({
     adminPasswordHash: z.string().default(''),
     // 管理面 session 有效期（毫秒，默认 8h）
     sessionTtlMs: z.natural().min(1).default(8 * 60 * 60 * 1000),
+    // 上下文拓展接口（v0.3，0.2.2）：超时/字节上限/受信源/是否允许私网地址/快照保留策略
+    context: z.object({
+      timeoutMs: z.natural().min(CONTEXT_TIMEOUT_MS.min).default(CONTEXT_CONFIG_DEFAULTS.timeoutMs),
+      maxBytes: z.natural().min(1).default(CONTEXT_CONFIG_DEFAULTS.maxBytes),
+      trustedOrigins: z.array(z.string()).default([]),
+      allowPrivateAddresses: z.boolean().default(false),
+      snapshotRetentionDays: z.natural().min(1).default(CONTEXT_CONFIG_DEFAULTS.snapshotRetentionDays),
+      snapshotMaxRows: z.natural().min(1).default(CONTEXT_CONFIG_DEFAULTS.snapshotMaxRows),
+      snapshotMaxBytes: z.natural().min(1024).default(CONTEXT_CONFIG_DEFAULTS.snapshotMaxBytes),
+    }).default({
+      timeoutMs: CONTEXT_CONFIG_DEFAULTS.timeoutMs,
+      maxBytes: CONTEXT_CONFIG_DEFAULTS.maxBytes,
+      trustedOrigins: [],
+      allowPrivateAddresses: false,
+      snapshotRetentionDays: CONTEXT_CONFIG_DEFAULTS.snapshotRetentionDays,
+      snapshotMaxRows: CONTEXT_CONFIG_DEFAULTS.snapshotMaxRows,
+      snapshotMaxBytes: CONTEXT_CONFIG_DEFAULTS.snapshotMaxBytes,
+    }),
   }).default({
     capabilitiesDir: '',
     artifactMaxBytes: 2 * 1024 * 1024,
     authorizeTimeoutMs: 2000,
     adminPasswordHash: '',
     sessionTtlMs: 8 * 60 * 60 * 1000,
+    context: {
+      timeoutMs: CONTEXT_CONFIG_DEFAULTS.timeoutMs,
+      maxBytes: CONTEXT_CONFIG_DEFAULTS.maxBytes,
+      trustedOrigins: [],
+      allowPrivateAddresses: false,
+      snapshotRetentionDays: CONTEXT_CONFIG_DEFAULTS.snapshotRetentionDays,
+      snapshotMaxRows: CONTEXT_CONFIG_DEFAULTS.snapshotMaxRows,
+      snapshotMaxBytes: CONTEXT_CONFIG_DEFAULTS.snapshotMaxBytes,
+    },
   }),
 })
 
@@ -209,6 +240,17 @@ export function apply(ctx: Context, rawConfig: Config): void {
     journalMode: config.database.journalMode,
     busyTimeout: config.database.busyTimeout,
   })
+  if (db.bizMigrationBackup !== null) {
+    const backup = db.bizMigrationBackup
+    say(`biz schema 迁移前备份完成：v${backup.from} → v${backup.to}，文件 ${backup.path}（${backup.bytes} 字节，sha256 ${backup.sha256}）`)
+    fileLogger.info('startup', 'biz schema pre-migration backup created', {
+      from: backup.from, to: backup.to, path: backup.path, bytes: backup.bytes, sha256: backup.sha256,
+    })
+  }
+  if (db.bizMigration !== null && db.bizMigration.from !== db.bizMigration.to) {
+    say(`biz schema 已迁移：v${db.bizMigration.from} → v${db.bizMigration.to}`)
+    fileLogger.info('startup', 'biz schema migrated', { from: db.bizMigration.from, to: db.bizMigration.to })
+  }
   rescueProcessing(db, (message) => logger.info(message))
   const cleaned = db.cleanupExpired()
   if (cleaned > 0) {
@@ -284,6 +326,40 @@ export function apply(ctx: Context, rawConfig: Config): void {
     audit: auditLog,
     log: (message) => fileLogger.info('authorize', message),
   })
+  // 上下文拓展接口（v0.3，0.2.2）：来源声明/快照存储 + 取数内核（MCP Client 注入）。
+  const contextStore = new ContextStore(db, auditLog)
+  const contextMcpClient = new McpContextClient({
+    log: {
+      info: (message) => fileLogger.info('context', String(message)),
+      warn: (message) => fileLogger.warn('context', String(message)),
+      error: (message) => fileLogger.error('context', String(message)),
+    },
+  })
+  const contextProvider = new ContextProvider({
+    store: contextStore,
+    client: contextMcpClient,
+    config: config.biz.context,
+  })
+  const runContextCleanup = (label: string): void => {
+    try {
+      const cleaned = contextStore.cleanupSnapshots({
+        retentionDays: config.biz.context.snapshotRetentionDays,
+        maxRows: config.biz.context.snapshotMaxRows,
+        maxBytes: config.biz.context.snapshotMaxBytes,
+      })
+      const deleted = cleaned.expiredDeleted + cleaned.overflowDeleted + cleaned.oversizeDeleted
+      if (deleted > 0) {
+        fileLogger.info('cleanup', `context snapshots cleanup (${label}): removed ${deleted} row(s), remaining ${cleaned.remaining}`, {
+          expired: cleaned.expiredDeleted, overflow: cleaned.overflowDeleted, oversize: cleaned.oversizeDeleted, remaining: cleaned.remaining,
+        })
+      }
+    } catch (error) {
+      fileLogger.warn('cleanup', `context snapshots cleanup (${label}) failed: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+  runContextCleanup('startup')
+  say(`上下文拓展接口就绪：timeoutMs=${config.biz.context.timeoutMs}，maxBytes=${config.biz.context.maxBytes}，` +
+    `allowPrivateAddresses=${config.biz.context.allowPrivateAddresses}，快照保留 ${config.biz.context.snapshotRetentionDays} 天 / ≤${config.biz.context.snapshotMaxRows} 行 / ≤${config.biz.context.snapshotMaxBytes} 字节`)
   const adminAuth = new AdminAuth(db, {
     passwordHash: config.biz.adminPasswordHash,
     sessionTtlMs: config.biz.sessionTtlMs,
@@ -354,6 +430,8 @@ export function apply(ctx: Context, rawConfig: Config): void {
     quotaMeter,
     auditLog,
     authorizer,
+    contextStore,
+    contextProvider,
   }
   // 5b. 附件服务探测（非强依赖）：缺失时只影响带附件的请求，纯文本路径照常。
   if (ctx.get('attachments') === undefined) {
@@ -568,6 +646,7 @@ export function apply(ctx: Context, rawConfig: Config): void {
         logger.info(`daily cleanup: removed ${cleaned} expired task(s)`)
         fileLogger.info('cleanup', `daily cleanup: removed ${cleaned} expired tasks`)
       }
+      runContextCleanup('daily')
     }, CLEANUP_INTERVAL_MS)
     timer.unref?.()
     return () => clearInterval(timer)

@@ -22,6 +22,8 @@ import type { QuotaMeter } from '../biz/quota.ts'
 import type { AuditLog } from '../biz/audit.ts'
 import type { Authorizer } from '../biz/authorize.ts'
 import type { BridgeUploadStore } from '../core/upload-store.ts'
+import type { ContextStore } from '../biz/context-store.ts'
+import type { ContextProvider } from '../biz/context-provider.ts'
 
 /** 日志最小面（真实实现 ctx.logger）。 */
 export interface LoggerLike {
@@ -172,6 +174,10 @@ export interface BridgeRuntime {
   authorizer: Authorizer
   /** 能力通道直传附件暂存（方案 A：SDK 直接上传桥接，chat 只带引用 id，不回拉 URL）。 */
   uploadStore: BridgeUploadStore
+  /** 上下文拓展接口来源声明/快照存储（v0.3，0.2.2）；旧测试夹具可缺省。 */
+  contextStore?: ContextStore
+  /** 上下文取数内核（v0.3，0.2.2）；无声明/未启用时零行为差异。 */
+  contextProvider?: ContextProvider
 }
 
 /** 认证产物（http 层验签后传入 handler）。 */

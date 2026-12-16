@@ -10,12 +10,19 @@
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createPublicKey } from 'node:crypto'
-import { ArtifactNotFoundError, ForbiddenError, InvalidRequestError } from '../shared/errors.ts'
+import { ArtifactNotFoundError, CapabilityNotFoundError, ForbiddenError, InvalidRequestError } from '../shared/errors.ts'
 import { parseJsonBody, readBody, writeJson } from './http-util.ts'
 import { INTEGRATION_CAPABILITY_CHAT_PATH, INTEGRATION_PREFIX, INTEGRATION_STREAM_PATH, handleIntegrationDispatch } from './integration.ts'
 import { describeApiSurface } from './api-docs.ts'
 import { ADMIN_COOKIE_NAME } from '../biz/admin-auth.ts'
 import { CAPABILITY_SLUG_RE } from '../biz/capability-store.ts'
+import {
+  CONTEXT_MAX_SERVER_URL_LENGTH,
+  isContextOnFailure,
+  isValidContextToolName,
+  normalizeContextOrigin,
+} from '../biz/context-contract.ts'
+import type { ContextSourceRow, ContextSourceSaveInput } from '../biz/context-store.ts'
 import type { BridgeRuntime } from '../shared/runtime.ts'
 import type { AuthScope } from '../shared/types.ts'
 import type { UpsertClientInput } from '../biz/client-registry.ts'
@@ -31,6 +38,8 @@ export const ADMIN_PREFIX = '/bizbridge/api/v1/admin/'
 export const ADMIN_SESSION_PATH = '/bizbridge/api/v1/admin/session'
 /** 制品上传端点（raw body）。 */
 export const ADMIN_ARTIFACT_PATH = '/bizbridge/api/v1/admin/capabilities/artifact'
+/** 能力开放关系上的上下文来源配置端点（action: get / set / clear；可选 snapshots 只读摘要）。 */
+export const ADMIN_CONTEXT_SOURCE_PATH = '/bizbridge/api/v1/admin/capabilities/context-source'
 
 const COOKIE_MAX_AGE_SECONDS = 8 * 60 * 60
 
@@ -128,6 +137,84 @@ function int(body: Record<string, unknown>, key: string): number {
   const value = optInt(body, key)
   if (value === undefined) throw new InvalidRequestError(`${key} is required`)
   return value
+}
+
+function positiveInt(body: Record<string, unknown>, key: string): number {
+  const value = int(body, key)
+  if (value < 1) throw new InvalidRequestError(`${key} must be a positive integer`)
+  return value
+}
+
+function nonEmptyStr(body: Record<string, unknown>, key: string): string {
+  const value = body[key]
+  if (typeof value !== 'string' || value.trim() === '') {
+    throw new InvalidRequestError(`${key} must be a non-empty string`)
+  }
+  return value
+}
+
+/** 上下文来源校验用的 capability/client 存在性检查（与既有 grants 管理动作一致）。 */
+function requireContextGrantTargets(runtime: BridgeRuntime, capabilityId: number, clientId: string) {
+  if (runtime.capabilityStore.byId(capabilityId) === null) {
+    throw new CapabilityNotFoundError(`capability ${capabilityId} does not exist`, { id: capabilityId })
+  }
+  const client = runtime.clientRegistry.get(clientId)
+  if (client === null) throw new InvalidRequestError(`client "${clientId}" does not exist`)
+  return client
+}
+
+/**
+ * 校验并返回规范化后的 server_url：仅 http(s)、无 userinfo/fragment、无空白/控制字符、
+ * 长度不超过契约上限。错误信息不回显配置值，避免 query/userinfo 进入错误/日志。
+ */
+function validateContextServerUrl(raw: unknown): string {
+  if (typeof raw !== 'string') throw new InvalidRequestError('serverUrl must be a string')
+  const serverUrl = raw.trim()
+  if (serverUrl === '') throw new InvalidRequestError('serverUrl must be a non-empty string')
+  if (serverUrl.length > CONTEXT_MAX_SERVER_URL_LENGTH) {
+    throw new InvalidRequestError(`serverUrl must be at most ${CONTEXT_MAX_SERVER_URL_LENGTH} characters`)
+  }
+  if (/[\s\u0000-\u001f\u007f-\u009f]/.test(serverUrl)) {
+    throw new InvalidRequestError('serverUrl must not contain whitespace or control characters')
+  }
+  let parsed: URL
+  try {
+    parsed = new URL(serverUrl)
+  } catch {
+    throw new InvalidRequestError('serverUrl must be a valid URL')
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new InvalidRequestError('serverUrl must use http or https')
+  }
+  if (parsed.username !== '' || parsed.password !== '') {
+    throw new InvalidRequestError('serverUrl must not include userinfo')
+  }
+  if (parsed.hash !== '') throw new InvalidRequestError('serverUrl must not include a fragment')
+  if (normalizeContextOrigin(serverUrl) === null) {
+    throw new InvalidRequestError('serverUrl must be an http(s) URL without userinfo')
+  }
+  return serverUrl
+}
+
+/** server_url 必须与 client.authorize_url 同源，或命中 biz.context.trustedOrigins（逐项规范化比较）。 */
+function assertContextServerOrigin(
+  runtime: BridgeRuntime,
+  serverUrl: string,
+  authorizeUrl: string | null,
+): void {
+  const origin = normalizeContextOrigin(serverUrl)
+  if (origin === null) throw new InvalidRequestError('serverUrl must be an http(s) URL without userinfo')
+  if (typeof authorizeUrl === 'string' && authorizeUrl.trim() !== '') {
+    if (normalizeContextOrigin(authorizeUrl.trim()) === origin) return
+  }
+  const trusted = runtime.config.biz?.context?.trustedOrigins
+  if (Array.isArray(trusted)) {
+    for (const entry of trusted) {
+      if (typeof entry !== 'string') continue
+      if (normalizeContextOrigin(entry) === origin) return
+    }
+  }
+  throw new InvalidRequestError('serverUrl must be same-origin with client authorize_url or in trustedOrigins')
 }
 
 function optBool(body: Record<string, unknown>, key: string): boolean | undefined {
@@ -423,6 +510,97 @@ export async function handleAdminDispatch(
       return
     }
     throw new InvalidRequestError(`unknown grants action "${String(action)}"`)
+  }
+
+  if (pathname === ADMIN_CONTEXT_SOURCE_PATH) {
+    const action = body.action
+    if (action !== 'get' && action !== 'set' && action !== 'clear' && action !== 'snapshots') {
+      throw new InvalidRequestError(`unknown context source action "${String(action)}"`)
+    }
+    const store = runtime.contextStore
+    if (store === undefined) throw new Error('contextStore service is not available')
+
+    // 只读运维查询：仅返回快照摘要，绝不包含 context_text 原文。
+    if (action === 'snapshots') {
+      const filter: { clientId?: string; bizId?: string; sessionId?: string; limit?: number } = {}
+      for (const key of ['clientId', 'bizId', 'sessionId'] as const) {
+        const value = body[key]
+        if (value === undefined) continue
+        if (typeof value !== 'string' || value.length === 0) {
+          throw new InvalidRequestError(`${key} must be a non-empty string`)
+        }
+        filter[key] = value
+      }
+      if (body.limit !== undefined) {
+        if (typeof body.limit !== 'number' || !Number.isSafeInteger(body.limit) || body.limit < 1 || body.limit > 1000) {
+          throw new InvalidRequestError('limit must be an integer between 1 and 1000')
+        }
+        filter.limit = body.limit
+      }
+      const items = store.listSnapshots(filter).map((row) => ({
+        id: row.id,
+        request_id: row.request_id,
+        client_id: row.client_id,
+        capability_id: row.capability_id,
+        capability_slug: row.capability_slug,
+        session_id: row.session_id,
+        biz_id: row.biz_id,
+        outcome: row.outcome,
+        error_kind: row.error_kind,
+        http_status: row.http_status,
+        duration_ms: row.duration_ms,
+        context_bytes: row.context_bytes,
+        created_at: row.created_at,
+      }))
+      writeJson(res, 200, { items })
+      return
+    }
+
+    if (action === 'get') {
+      const capabilityId = positiveInt(body, 'capabilityId')
+      const clientId = nonEmptyStr(body, 'clientId')
+      requireContextGrantTargets(runtime, capabilityId, clientId)
+      writeJson(res, 200, { source: store.getSource(capabilityId, clientId) })
+      return
+    }
+
+    if (action === 'set') {
+      const capabilityId = positiveInt(body, 'capabilityId')
+      const clientId = nonEmptyStr(body, 'clientId')
+      const client = requireContextGrantTargets(runtime, capabilityId, clientId)
+      // 只有生效中的开放关系才允许保存；已撤销 grant 仅可读取/清除。
+      if (runtime.capabilityGrantStore.active(capabilityId, clientId) === null) {
+        throw new InvalidRequestError(`capability ${capabilityId} is not actively granted to client "${clientId}"`)
+      }
+      const serverUrl = validateContextServerUrl(body.serverUrl)
+      assertContextServerOrigin(runtime, serverUrl, client.authorize_url)
+      const input: ContextSourceSaveInput = { capabilityId, clientId, serverUrl, actor }
+      if (body.toolName !== undefined) {
+        if (!isValidContextToolName(body.toolName)) {
+          throw new InvalidRequestError('toolName must match ^[A-Za-z0-9_.-]{1,64}$')
+        }
+        input.toolName = body.toolName
+      }
+      if (body.enabled !== undefined) {
+        if (typeof body.enabled !== 'boolean') throw new InvalidRequestError('enabled must be a boolean')
+        input.enabled = body.enabled
+      }
+      if (body.onFailure !== undefined) {
+        if (!isContextOnFailure(body.onFailure)) {
+          throw new InvalidRequestError('onFailure must be \'block\' or \'skip\'')
+        }
+        input.onFailure = body.onFailure
+      }
+      const source: ContextSourceRow = store.saveSource(input)
+      writeJson(res, 200, { source })
+      return
+    }
+
+    const capabilityId = positiveInt(body, 'capabilityId')
+    const clientId = nonEmptyStr(body, 'clientId')
+    requireContextGrantTargets(runtime, capabilityId, clientId)
+    writeJson(res, 200, { cleared: store.clearSource(capabilityId, clientId, actor) })
+    return
   }
 
   if (pathname === '/bizbridge/api/v1/admin/capabilities/artifact/publish') {

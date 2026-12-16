@@ -37,7 +37,8 @@ agent 产出的文件也会被发现、登记并以签名下载接口回传。
 <runtime>/
 ├─ clients/                        # clients.json + <clientId>.pem（旧部署的导入来源）
 ├─ capabilities/<slug>/<version>/sdk.js   # 能力 SDK 制品（发布脚本上传）
-├─ data/dsh-biz-bridge.db          # SQLite：任务 / 能力 / 模板 / 制品元数据 / 审计 / 用量
+├─ data/dsh-biz-bridge.db          # SQLite：任务 / 能力 / 模板 / 制品元数据 / 审计 / 用量 / 上下文快照
+├─ data/backups/                   # 已有文件库 biz schema 升级前自动生成的一致性备份（VACUUM INTO + 校验）
 ├─ logs/                           # dsh_biz_bridge_<yyyymmdd>.log
 └─ workspace/<clientId>/           # 该 client 的 agent 工作目录与附件
 ```
@@ -124,6 +125,7 @@ dsh --profile bizbridge
 ├─ release/                  # 发布产物（dsh-biz-bridge-<version>.tgz + CHANGELOG）
 ├─ capabilities/             # 能力源（一能力一包；不随 tgz 分发）
 ├─ tools/bundle/             # 便携部署包构建器（Node+DSH+pnpm+nginx+插件）
+├─ tools/context-test-server/ # 上下文拓展接口联调用的测试 MCP Server（test-only，不随 tgz 分发）
 ├─ scripts/                  # 发布 / 管理台构建 / 能力发布脚本
 ├─ public/static/            # 随插件分发的静态页（接入测试页）与管理台产物
 ├─ dist/                     # 便携包输出（gitignore）
@@ -157,6 +159,7 @@ dsh --profile bizbridge
 | 安全边界：插件负责什么、不负责什么 | [`docs/security.md`](docs/security.md) |
 | 能力平台：能力包结构、SDK 三层、发布脚本 | [`capabilities/README.md`](capabilities/README.md) |
 | 生成便携部署包（自带 Node/DSH/pnpm/nginx） | [`tools/bundle/README.md`](tools/bundle/README.md) |
+| 上下文测试服务（业务系统接入联调、场景与异常端点） | [`tools/context-test-server/README.md`](tools/context-test-server/README.md) |
 | 配置样例（直接复制到 profile 使用） | [`docs/cordis.patch.yml`](docs/cordis.patch.yml) |
 | 插件详情（插件页展示的中文说明；英文同目录 plugin.en.md） | [`docs/plugin.zh.md`](docs/plugin.zh.md) |
 | 版本历史与发布说明 | [`release/CHANGELOG.md`](release/CHANGELOG.md) |

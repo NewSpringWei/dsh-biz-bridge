@@ -12,10 +12,12 @@
  */
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { randomUUID } from 'node:crypto'
 import type { BridgeRuntime } from '../shared/runtime.ts'
 import {
   CapabilityNotFoundError,
   BffBodyInvalidError,
+  ContextUnavailableError,
   ForbiddenError,
   InvalidRequestError,
   PayloadTooLargeError,
@@ -28,6 +30,16 @@ import {
   safeAttachmentFileName,
 } from '../core/attachments.ts'
 import { assertFingerprintFormat, assertFingerprintMatches } from '../biz/fingerprint.ts'
+import { credentialHeaders, contextCredentialHeaders } from '../biz/outbound-credentials.ts'
+import {
+  CONTEXT_TOOL_NAME,
+  contextHttpStatusFor,
+  safeContextOrigin,
+  type ContextErrorKind,
+  type ContextOutcome,
+  type ContextResult,
+} from '../biz/context-contract.ts'
+import { buildContextSection } from '../biz/context-inject.ts'
 import { handleStreamSubmit } from './stream.ts'
 import { parseJsonBody, readBody, writeJson } from './http-util.ts'
 
@@ -412,35 +424,6 @@ function noteSdkVersion(
   return version
 }
 
-/** 透传给业务后端的凭证头：cookie / authorization / 自定义 x-*（内部头除外）。 */
-const INTERNAL_HEADERS = new Set([
-  'x-client-id',
-  'x-timestamp',
-  'x-nonce',
-  'x-signature',
-  'x-file-name',
-  // 指纹与 SDK 版本都是桥接内部协议头，不是业务凭证：透传会让业务侧误以为
-  // 它们是登录信息，也会把桥接 SDK 版本泄露给业务后端（复盘 P1-4）。
-  'x-sdk-fingerprint',
-  'x-sdk-version',
-])
-
-function credentialHeaders(headers: IncomingMessage['headers']): Record<string, string> {
-  const credentials: Record<string, string> = {}
-  for (const [name, value] of Object.entries(headers)) {
-    if (value === undefined) continue
-    const lower = name.toLowerCase()
-    if (lower === 'cookie' || lower === 'authorization') {
-      credentials[lower] = Array.isArray(value) ? value.join('; ') : value
-      continue
-    }
-    if (lower.startsWith('x-') && !INTERNAL_HEADERS.has(lower)) {
-      credentials[lower] = Array.isArray(value) ? value.join(', ') : value
-    }
-  }
-  return credentials
-}
-
 /** 管理台在 client 上锁定的模型字段；缺省字段表示不覆盖请求 options。 */
 export interface ClientModelLock {
   provider?: string
@@ -471,6 +454,24 @@ function safeWireSegment(value: string, fallback: string): string {
     input.replace(/[^A-Za-z0-9_-]/g, '-').replace(/-{2,}/g, '-').replace(/^-+|-+$/g, '')
   const base = cleanup(value) !== '' ? cleanup(value) : cleanup(fallback)
   return base.slice(0, 96)
+}
+
+/**
+ * 组装能力聊天的用户消息：系统提示词、渲染后的模板、可选上下文段、可选用户输入，
+ * 各非空段用空行连接。上下文段位于模板之后、用户输入之前，不参与模板渲染。
+ */
+export function composeCapabilityPrompt(
+  systemText: string,
+  rendered: string,
+  contextSection?: string,
+  userText?: string,
+): string {
+  const sections = [systemText, rendered]
+  if (contextSection !== undefined && contextSection !== '') sections.push(contextSection)
+  if (userText !== undefined && userText.trim() !== '') {
+    sections.push(`## 用户输入\n${userText.trim()}`)
+  }
+  return sections.filter((part) => part !== '').join('\n\n')
 }
 
 /** 组装直调 stream 的提交体（复用 `validateSubmitInput` 的既有外形）。 */
@@ -560,12 +561,107 @@ function pickAgentParams(options: Record<string, unknown> | undefined): Record<s
   return out
 }
 
+/** 路由层一次上下文供给的最终结论（none 不落盘、不记录）。 */
+interface ContextSupply {
+  outcome: 'none' | ContextOutcome
+  requestId: string
+  errorKind: ContextErrorKind | null
+  durationMs: number
+  contextBytes: number
+  contextText: string | null
+  injectionSection?: string
+}
+
+type ContextSourceSnapshot = {
+  server_url: string
+  tool_name: string
+  on_failure: 'block' | 'skip'
+} | null
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+/**
+ * 执行一次上下文供给并归类结果。路由在此只读来源元数据与策略，
+ * 真正的取数与错误分类委托给 `ContextProvider`；碰撞耗尽归为 `invalid_response`。
+ */
+async function resolveChatContext(
+  runtime: BridgeRuntime,
+  capability: { id: number; slug: string; name: string },
+  clientId: string,
+  request: { sessionId: string; bizId: string },
+  requestHeaders: IncomingMessage['headers'],
+  source: ContextSourceSnapshot,
+  requestId: string,
+): Promise<ContextSupply> {
+  const provider = runtime.contextProvider
+  if (provider === undefined || runtime.contextStore === undefined) {
+    return { outcome: 'none', requestId, errorKind: null, durationMs: 0, contextBytes: 0, contextText: null }
+  }
+  const failed = (errorKind: ContextErrorKind, durationMs: number, id: string): ContextSupply => ({
+    outcome: source?.on_failure === 'skip' ? 'skipped' : 'blocked',
+    requestId: id,
+    errorKind,
+    durationMs,
+    contextBytes: 0,
+    contextText: null,
+  })
+  let result: ContextResult
+  try {
+    result = await provider.resolve({
+      capability: { id: capability.id, slug: capability.slug, name: capability.name },
+      clientId,
+      sessionId: request.sessionId,
+      bizId: request.bizId,
+      credentials: contextCredentialHeaders(requestHeaders),
+      authorizeUrl: runtime.clientRegistry.get(clientId)?.authorize_url ?? null,
+      requestId,
+    })
+  } catch {
+    return failed('invalid_response', 0, requestId)
+  }
+  if (result.status === 'none') {
+    return { outcome: 'none', requestId, errorKind: null, durationMs: 0, contextBytes: 0, contextText: null }
+  }
+  const id = typeof result.requestId === 'string' && result.requestId !== '' ? result.requestId : requestId
+  if (result.status === 'failed') return failed(result.errorKind, result.durationMs, id)
+  if (result.status === 'empty') {
+    return {
+      outcome: 'empty',
+      requestId: id,
+      errorKind: null,
+      durationMs: result.durationMs,
+      contextBytes: 0,
+      contextText: null,
+    }
+  }
+  if (result.status === 'ok') {
+    try {
+      const injectionSection = buildContextSection(result.text)
+      return {
+        outcome: 'ok',
+        requestId: id,
+        errorKind: null,
+        durationMs: result.durationMs,
+        contextBytes: result.bytes,
+        contextText: result.text,
+        injectionSection,
+      }
+    } catch {
+      return failed('invalid_response', result.durationMs, id)
+    }
+  }
+  return failed('invalid_response', 0, id)
+}
+
 /** POST chat：BFF 直调 stream。 */
 export async function handleCapabilityChat(
   runtime: BridgeRuntime,
   req: IncomingMessage,
   res: ServerResponse,
   target: CapabilityTarget,
+  submit: typeof handleStreamSubmit = handleStreamSubmit,
 ): Promise<void> {
   const rawBody = await readBody(req)
   const body = parseJsonBody(rawBody)
@@ -616,12 +712,114 @@ export async function handleCapabilityChat(
     options: request.options,
   })
   const systemText = runtime.promptTemplate.systemText(prompt)
-  // 用户这次说的话单独成段，放在 skill 提示词之后。
-  const sections = [systemText, rendered]
-  if (request.text !== undefined && request.text.trim() !== '') {
-    sections.push(`## 用户输入\n${request.text.trim()}`)
+  // 4b. 上下文拓展（v0.3）：仅在 authorize 放行且本地模板准备完成后取数。
+  //     none（未声明/未启用）零记录、零注入；失败按来源策略拦截或降级。
+  const requestId = randomUUID()
+  let source: ContextSourceSnapshot = null
+  if (runtime.contextProvider !== undefined && runtime.contextStore !== undefined) {
+    try {
+      const row = runtime.contextStore.getSource(capability.id, clientId)
+      if (row !== null) {
+        source = {
+          server_url: row.server_url,
+          tool_name: row.tool_name,
+          on_failure: row.on_failure === 'skip' ? 'skip' : 'block',
+        }
+      }
+    } catch {
+      // Store 读取异常由 Provider 统一归类为 network_error；日志元数据回退默认值。
+    }
   }
-  const composedPrompt = sections.filter((part) => part !== '').join('\n\n')
+  const supply = await resolveChatContext(runtime, capability, clientId, request, req.headers, source, requestId)
+  if (supply.outcome !== 'none' && runtime.contextStore !== undefined) {
+    const blocked = supply.outcome === 'blocked'
+    const httpStatus = blocked && supply.errorKind !== null ? contextHttpStatusFor(supply.errorKind) : null
+    try {
+      runtime.contextStore.writeSnapshot({
+        requestId: supply.requestId,
+        clientId,
+        capabilityId: capability.id,
+        capabilitySlug: capability.slug,
+        sessionId: request.sessionId,
+        bizId: request.bizId,
+        outcome: supply.outcome,
+        errorKind: supply.errorKind,
+        httpStatus,
+        durationMs: supply.durationMs,
+        contextBytes: supply.contextBytes,
+        contextText: supply.contextText,
+      })
+    } catch (error: unknown) {
+      runtime.fileLogger.warn('context', 'context snapshot write failed', {
+        requestId: supply.requestId,
+        outcome: supply.outcome,
+        error: errorMessage(error),
+      })
+    }
+    const decision = supply.outcome === 'ok'
+      ? 'inject'
+      : supply.outcome === 'empty'
+        ? 'continue'
+        : supply.outcome === 'blocked' ? 'block' : 'skip'
+    const logData = {
+      requestId: supply.requestId,
+      clientId,
+      capabilitySlug: capability.slug,
+      bizId: request.bizId,
+      sessionId: request.sessionId,
+      toolName: source?.tool_name || CONTEXT_TOOL_NAME,
+      serverOrigin: source === null ? '' : safeContextOrigin(source.server_url),
+      outcome: supply.outcome,
+      decision,
+      errorKind: supply.errorKind,
+      durationMs: supply.durationMs,
+      contextBytes: supply.contextBytes,
+      httpStatus,
+    }
+    if (supply.outcome === 'blocked') {
+      runtime.fileLogger.warn('context', `context blocked: ${supply.requestId}`, logData)
+    } else if (supply.outcome === 'skipped') {
+      runtime.fileLogger.warn('context', `context skipped: ${supply.requestId}`, logData)
+    } else {
+      runtime.fileLogger.info('context', `context ${supply.outcome}: ${supply.requestId}`, logData)
+    }
+    const action = supply.outcome === 'blocked'
+      ? 'context.blocked'
+      : supply.outcome === 'skipped' ? 'context.degraded' : null
+    if (action !== null) {
+      const detail = supply.outcome === 'blocked'
+        ? {
+            requestId: supply.requestId,
+            errorKind: supply.errorKind,
+            durationMs: supply.durationMs,
+            httpStatus,
+          }
+        : {
+            requestId: supply.requestId,
+            errorKind: supply.errorKind,
+            durationMs: supply.durationMs,
+          }
+      try {
+        runtime.auditLog.write({
+          actor: clientId,
+          action,
+          target: capability.slug,
+          detail,
+          result: supply.outcome === 'blocked' ? 'error' : 'ok',
+        })
+      } catch (error: unknown) {
+        runtime.fileLogger.warn('context', `audit write failed: ${action} ${capability.slug}`, {
+          requestId: supply.requestId,
+          error: errorMessage(error),
+        })
+      }
+    }
+    if (supply.outcome === 'blocked') {
+      throw new ContextUnavailableError(supply.errorKind ?? 'network_error')
+    }
+  }
+  // 用户这次说的话单独成段，放在 skill 提示词与上下文段之后。
+  const composedPrompt = composeCapabilityPrompt(systemText, rendered, supply.injectionSection, request.text)
 
   // 5. 直调 stream（方案 A）：会话命名隔离，任务照常进 tasks；
   //    调用次数与 token 由 stream 层统一计量（capabilityId 区分能力调用与平台 API）。
@@ -638,7 +836,7 @@ export async function handleCapabilityChat(
     attachmentCount: chatAttachmentRequests(request.attachments).length,
     ...(lockedModel === undefined ? {} : { provider: lockedModel.provider ?? null, model: lockedModel.model ?? null }),
   })
-  await handleStreamSubmit(
+  await submit(
     runtime,
     { clientId, scope: ['stream'] },
     buildBffStreamBody(target, clientId, request, composedPrompt, lockedModel),

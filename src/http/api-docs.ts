@@ -126,6 +126,7 @@ export function describeApiSurface(): ApiDocGroup[] {
         { method: 'POST', path: `${ADMIN_PREFIX}/clients`, auth: 'cookie', note: 'list / create / update / setStatus（publicKey 支持粘贴 PEM）' },
         { method: 'POST', path: `${ADMIN_PREFIX}/capabilities`, auth: 'cookie', note: 'list / create / get / update / publish / activate / versions / disable / delete' },
         { method: 'POST', path: `${ADMIN_PREFIX}/capabilities/grants`, auth: 'cookie', note: 'list / grant / revoke：把某个能力授权给指定 client（未授权的能力 chat/upload 直接 403）' },
+        { method: 'POST', path: `${ADMIN_PREFIX}/capabilities/context-source`, auth: 'cookie', note: 'get / set / clear：维护某能力开放关系上的上下文来源（MCP Server 地址、工具名、启用、失败策略）；snapshots 只读查询快照摘要（不含原文）' },
         { method: 'POST', path: `${ADMIN_PREFIX}/capabilities/artifact`, auth: 'cookie', note: '上传制品（原始字节 + x-file-name，服务端算 sha256）' },
         { method: 'POST', path: `${ADMIN_PREFIX}/capabilities/artifact/publish`, auth: 'cookie', note: 'publish / activate / rollback（切换 current_version）' },
         { method: 'POST', path: `${ADMIN_PREFIX}/capabilities/artifact/list`, auth: 'cookie', note: '某能力的制品版本列表' },

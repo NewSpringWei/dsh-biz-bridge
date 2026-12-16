@@ -73,17 +73,28 @@
 | 业务方越权调用他人能力 | 能力需显式客户端分配（grant）且 client 状态有效；阻断式 authorize 回调超时按**拒绝**处理（fail-closed），不默认放行。`/cap` 路由的 client 段仅用于定位，不代表验签身份（该路由不做 RSA 验签，见上） | `capability-grant`、`biz.authorizeTimeoutMs` |
 | 回调地址被用作探针 | `callback_url` 出站遵守入站同一套 SSRF 规则：拒绝内网 / 环回 / 链路本地（含 IPv4 映射、NAT64、6to4 写法），重定向逐跳校验；内网联调需显式放开 | `attachments.denyInternalHosts`、`allowInternalCallbackHosts`、`maxRedirects` |
 | authorize 地址被用作探针 | `authorize_url` 当前**不做 host 校验**（内网 / 环回地址同样放行），需在网络层限制其可达范围 | 部署侧 |
+| 上下文注入被伪造 / 越界取数 | 上下文来源只能由管理员在（能力 × client）开放关系上配置，取数由桥接直接向业务系统后端的 MCP Server 发起（不走浏览器拼接，不转发 BFF 的 payload/text/attachments 全量）。出站仅 `http(s)`，origin 必须与 `client.authorize_url` 同源或命中 `biz.context.trustedOrigins`；默认拒绝私网 / 回环 / 链路本地解析结果，每次请求解析并固定 DNS、校对全部地址，禁重定向、禁环境代理、不自动解压 | `biz.context.trustedOrigins`、`allowPrivateAddresses`（默认 `false`）、`mcp-outbound.ts` |
+| 业务上下文中的提示注入 | 上下文原文被当作**数据**而非指令：放在普通提示词区（渲染后的模板之后、用户输入之前），不进入 system 指令位、不参与模板渲染、不改写 systemPolicy；固定泛化说明 + 每次随机的 128-bit nonce 边界包裹，检测 nonce 撞原文即重试。**这只是纵深**：可信来源仍可能返回含用户可控字段的文本（备注、评论等），最终防线仍是模型判断 | `buildContextSection`、`biz.context.maxBytes`、`security.policySection` / `denyTools` / `sandboxMode` |
+| 上下文快照 / 日志泄露 | 仅 `ok` 快照保存一份原文，其余为 NULL；快照按保留天数 / 行数 / 容量上限在启动与每日清理；运行日志、审计只记元数据（requestId、标识、耗时、字节、outcome、errorKind、状态码、来源 origin），不记原文、凭证或 URL 查询串 | `biz.context.snapshot*`、`data/backups/` |
+| 上下文取数携带管理台凭证 | 透传凭证仅 `authorization`、`cookie` 与非内部 `x-*`；上下文取数前剥离桥接管理台会话 Cookie `bizbridge_admin` 与内部头，`credentials` 只放在 MCP 工具参数中、不出现在 URL / 日志 / 审计 | `outbound-credentials.ts`、`mcp-context-client.ts` |
 | 能力链路的内容注入 | 模板是可信配置，但**用户输入与附件仍按不可信处理**——内容不可信声明与工具 / 沙箱约束在能力会话同样生效 | `security.policySection`、`denyTools`、`sandboxMode` |
 | 成本失控 | token 用量按能力 / client 计量并落库，管理台可查；撤销某能力的客户端分配即可收敛调用面 | 用量表、grants |
 
 **边界**：管理台是**单管理员模型**（一个密码哈希 / 一批 admin client），没有角色细分。需要多人分级
 管理时，在上层网关做鉴权，或为不同管理员各配一个 `admin` scope 的 RSA client，并按 clientId 区分审计。
 
+### 上下文拓展接口（上下文注入）的前提与残余风险
+
+- **防注入，不是靠"数据保密"**：业务上下文数据可以按用户权限展示给用户，也可以按部署策略入库存档；之所以要求它只来自业务系统后端、而不是由浏览器端拼接后随请求带上，是因为浏览器输入（包括 BFF `payload`、用户文本、附件与 SDK hook）处在用户可控的低信任边界，能自由拼装"上下文"就等于给提示注入开了合法入口。桥接因此只信任管理员配置的业务后端 MCP 来源返回的数据。
+- **可信来源不等于内容无注入**：业务系统返回的字段可能包含最终用户可填写的备注、评论或第三方内容；业务后端应只返回当前对象、当前调用身份有权查看且必要的数据，并自行控制这些字段。桥接的 nonce 边界、泛化说明与"不可当指令"声明属于文本层纵深，`security.policySection` 可被部署关闭、`denyTools` 默认为空，不能宣称消除注入；对带上下文的能力，建议按下方第 3 项收紧工具与沙箱。
+- **对象级授权仍由业务后端负责**：`clientId` / `bizId` / `sessionId` / 凭证均来自调用方，不是桥接签发的授权凭证。MCP 业务工具必须独立验证传入的凭证，并校验其对 `bizId` / `sessionId` 所指对象的访问权；不满足时返回工具错误即可被桥接按 `block` / `skip` 语义处理。
+- **原文快照的保存**：默认仅保存一份 `ok` 原文，受保留期（默认 30 天）、行数（5 万）与容量（200 MiB）约束，与其他业务数据同处 SQLite（访问面同现有能力平台数据）；不需要长期留存的部署可调小 `biz.context.snapshotRetentionDays` 等参数。管理 API 的 `snapshots` 只读查询不返回原文。
+
 ## 四、部署侧建议
 
 1. **运行时沙箱**：把插件与 DSH 放进独立容器 / 低权限账户；只挂载必要目录——
    这是唯一能真正关住"读"的一层，也是可信方被攻破时的兜底。
-2. **收紧出网**：插件只有"拉取附件"与"投递回调"两处出站，按合作方实际域名做出口白名单。
+2. **收紧出网**：插件出站包括业务方 `authorize`、上下文 MCP Server、拉取附件与投递回调；按合作方实际域名/地址做出口白名单。`biz.context.trustedOrigins` 只列必要来源，生产环境保持 `allowPrivateAddresses: false`（仅在可信内网部署或本地联调时显式放开）。
 3. **开启能力约束**：
 
    ```yaml

@@ -15,7 +15,8 @@
 import { mkdirSync } from 'node:fs'
 import { dirname, isAbsolute, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { runBizMigrations } from '../biz/schema.ts'
+import { BIZ_SCHEMA_VERSION, readBizSchemaVersion, runBizMigrations } from '../biz/schema.ts'
+import { backupBeforeBizMigration, needsPreMigrationBackup, type BizBackupInfo } from './biz-migration-backup.ts'
 import { DuplicateBizIdError, InvalidRequestError } from '../shared/errors.ts'
 import type {
   AttachmentDirection, CallbackStatus, TaskAttachmentRow, TaskLogRow, TaskRow, TaskStatus, TaskType,
@@ -58,6 +59,10 @@ const VALID_CALLBACK_STATUSES: readonly CallbackStatus[] = ['pending', 'retrying
 /** 数据库句柄：封装 schema、事务与全部任务/日志原语。 */
 export class BridgeDb implements DbConnection {
   private readonly conn: DbConnection
+  /** 本次打开触发 biz 迁移前备份时的备份信息；未触发（新库/内存库/已是最新）为 null。 */
+  bizMigrationBackup: BizBackupInfo | null = null
+  /** 本次打开的 biz 迁移前后版本（入口日志用）；迁移失败则构造抛错。 */
+  bizMigration: { from: number; to: number } | null = null
 
   constructor(options: BridgeDbOptions) {
     const resolved = resolveDbPath(options.path)
@@ -72,7 +77,22 @@ export class BridgeDb implements DbConnection {
     this.migrate()
     // P4 能力平台：biz_* 表按 PRAGMA user_version 逐步迁移（§2.1）。
     // 失败抛 E_SCHEMA_MIGRATION，宁可起不来也不在半迁移状态运行。
-    runBizMigrations(this.conn)
+    // v0.3（0.2.2）：对已有 biz schema 的滞后文件库先做强制一致性备份并校验（VACUUM INTO），
+    // 备份/校验失败直接抛 E_SCHEMA_MIGRATION 并关闭连接，不进入任何迁移步骤。
+    try {
+      const fromVersion = readBizSchemaVersion(this.conn)
+      if (needsPreMigrationBackup(resolved, fromVersion, BIZ_SCHEMA_VERSION)) {
+        this.bizMigrationBackup = backupBeforeBizMigration(this.conn, resolved, fromVersion, BIZ_SCHEMA_VERSION)
+      }
+      this.bizMigration = runBizMigrations(this.conn)
+    } catch (error) {
+      try {
+        (this.conn as unknown as { close(): void }).close()
+      } catch {
+        // 关闭失败不掩盖原始迁移/备份错误。
+      }
+      throw error
+    }
   }
 
   /** 关闭数据库连接。 */

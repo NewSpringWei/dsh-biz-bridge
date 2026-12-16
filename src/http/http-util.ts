@@ -54,7 +54,7 @@ export function writeJson(res: ServerResponse, status: number, body: unknown): v
 export function sendError(res: ServerResponse, error: unknown): void {
   if (res.writableEnded || res.headersSent) return
   if (error instanceof BizError) {
-    writeJson(res, ERROR_HTTP_STATUS[error.code], error.toBody())
+    writeJson(res, error.httpStatus ?? ERROR_HTTP_STATUS[error.code], error.toBody())
     return
   }
   const message = error instanceof Error ? error.message : String(error)

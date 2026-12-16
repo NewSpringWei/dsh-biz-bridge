@@ -2,6 +2,19 @@
 
 ## 0.2.2-20261215（未发布开发版本）
 
+**上下文拓展接口（MCP 上下文注入，2026-12-16，dev 未发布）**
+
+- **能力链路新增「上下文拓展接口」**：能力对话在 `authorize` 放行且提示词模板渲染完成后，桥接按（能力 × client）开放关系上管理员配置的上下文来源，以 MCP（Streamable HTTP，官方 `@modelcontextprotocol/sdk` 1.32.2 客户端，每次新建、不缓存、不重试、不跟随重定向）调用业务系统后端的 MCP Server 工具（默认 `get_context`）。工具入参与 authorize 同构五字段：`clientId`、`capability{slug,name}`、`sessionId`（业务原始值）、`bizId`、`credentials`（透传凭证，剥离 `bizbridge_admin` 管理台 Cookie 与内部头）；不转发 payload/text/attachments 全量。未声明或未启用时零请求、零记录、提示词与旧行为逐字符一致。
+- **注入与护栏**：工具返回文本（仅 text 块按序拼接）原文注入到渲染后的模板之后、`## 用户输入` 之前，不参与模板渲染、不进 system 指令位；固定标题/泛化说明 + 每次 128-bit 随机 nonce 边界包裹，原文逐字节保真；默认 32 KiB、硬上限 64 KiB，超限判 `too_large` 不截断；空内容/纯空白判 `empty` 不注入并继续。
+- **失败语义与错误码**：`onFailure=block`（默认）拦截整次调用——抛 `ContextUnavailableError`（新增 `E_CONTEXT_UNAVAILABLE`，超时 504、其余 502，对外固定文案，不暴露上游状态/错误类型/原文），不进入模型、不写 `capability.chat`；`onFailure=skip` 降级为不注入并继续，写 `context.degraded` 审计。错误类型：`timeout`/`network_error`/`redirect`/`protocol_error`/`invalid_response`/`tool_error`/`tool_not_found`/`discovery_failed`/`too_large`/`canceled`。
+- **出站安全**：`server_url` 仅 http(s)、≤2048 字符、origin 与 `client.authorize_url` 同源或命中 `biz.context.trustedOrigins`；默认拒绝私网/回环/链路本地解析结果（`biz.context.allowPrivateAddresses=false`），逐请求 DNS 解析固定并校对全部地址，直连不走环境代理，禁重定向，`Accept-Encoding: identity` 不自动解压。
+- **记录与清理**：新增 `biz_capability_context_source`（每能力×client 唯一来源声明，`enabled` 默认关闭）与 `biz_context_snapshot`（每次供给一条，仅 `ok` 存一份原文，其余 NULL）；运行日志模块 `context` 只记元数据；审计新增 `context.source.saved`/`context.source.cleared`/`context.blocked`/`context.degraded`；快照按天/行数/容量在启动与每日清理。
+- **数据库升级 v7→v8**：已有文件库迁移前自动 `VACUUM INTO` 备份到 `data/backups/pre-v8-from-v7-<时间戳>.db`，校验完整性/版本并写 `.meta.json`（bytes/sha256）；备份或迁移失败拒绝启动（`E_SCHEMA_MIGRATION`）；回滚需恢复备份并用旧版打开（旧版不能直接打开 v8）。
+- **管理面**：新增管理 API `/admin/capabilities/context-source`（`get`/`set`/`clear`/只读 `snapshots` 摘要，不返回原文），管理台能力详情「上下文来源」弹窗（读取/保存/清除、校验与已撤销只读）；`docs/api.md`、`docs/config.md`、`docs/security.md`、`docs/README.md`、`README.md` 同步更新。
+- **配置**（`biz.context`，全部有缺省）：`timeoutMs` 3000（100–30000）、`maxBytes` 32768（≤65536）、`trustedOrigins` []、`allowPrivateAddresses` false、`snapshotRetentionDays` 30、`snapshotMaxRows` 50000、`snapshotMaxBytes` 200 MiB。
+- **测试服务与测试**：新增 `tools/context-test-server/`（test-only MCP Server：normal/empty/tool_error/slow/large/inject/echo 场景与 `/redirect` `/http500` `/close` 异常端点，含 README）；`tests/` 新增上下文相关 10 个测试文件（契约/注入/Provider/Store/配置/迁移/真实 SDK 客户端/路由/管理 API/E2E/测试服务），`npm test` 共 60 个文件；`package.json` devDependencies 新增 `@modelcontextprotocol/sdk@1.32.2`（tsdown 打入 `lib/`，不新增运行时 npm 依赖）。
+- **范围**：仅 `dsh-biz-bridge` dev 迭代（未合 main、未打 tag、未发布 tgz/便携包）；知识库检索/RAG/citation、模型工具化、多来源并发、SDK 改动均不包含。
+
 > 版本号说明：`0.2.1` 已发布（main `a221d26`、tag `v0.2.1`）；`0.2.2` 仍在 dev，尚未合并 main、未打 tag、未发布，因此本轮 DSH 0.3.0-rc.2 尖端适配并入同一个未发布的 `0.2.2`，不另起新版本号（本轮适配曾在 dev 中间提交中误递增版本并生成中间 tgz，经用户指正已撤销递增并删除中间 tgz）。最终交付态以本段 rc.2 适配为准；下方「rc.1 中间态」仅保留开发过程记录，已被 rc.2 最终态取代。
 
 **最终态：适配 DSH 0.3.0-rc.2 尖端（2026-12-15）**

@@ -13,7 +13,7 @@
 import { BizError } from '../shared/errors.ts'
 
 /** 当前 biz 层 schema 版本。新增一组表/列时 +1，并补一条 `BIZ_MIGRATIONS`。 */
-export const BIZ_SCHEMA_VERSION = 7
+export const BIZ_SCHEMA_VERSION = 8
 
 /**
  * 迁移只需要的最小连接面（`BridgeDb` 内部的 `DbConnection` 结构兼容）：
@@ -237,12 +237,56 @@ UPDATE biz_prompt
         WHERE c.id = biz_prompt.capability_id
           AND c.active_prompt_version = biz_prompt.version
      )
-   );
+    );
+`,
+  // v8（0.2.2）：上下文拓展接口（MCP 上下文供给，设计 v0.3 §4）。
+  // 来源声明：(能力, client) 至多一条；默认关闭（enabled=0）；失败策略默认拦截（on_failure='block'）。
+  // 快照：一次调用（或一次跳过）一条，request_id 唯一；只存一份原文（context_text），不存信封/注入段副本。
+  8: `
+CREATE TABLE IF NOT EXISTS biz_capability_context_source (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  capability_id INTEGER NOT NULL,
+  client_id     TEXT NOT NULL,
+  server_url    TEXT NOT NULL,
+  tool_name     TEXT NOT NULL DEFAULT 'get_context',
+  enabled       INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+  on_failure    TEXT NOT NULL DEFAULT 'block' CHECK (on_failure IN ('block', 'skip')),
+  created_by    TEXT,
+  created_at    TEXT NOT NULL,
+  updated_by    TEXT,
+  updated_at    TEXT NOT NULL,
+  UNIQUE (capability_id, client_id)
+);
+CREATE INDEX IF NOT EXISTS idx_biz_capability_context_source_client
+  ON biz_capability_context_source(client_id);
+-- biz_context_snapshot：上下文供给快照（原文仅一份；blocked/skipped 行 context_text 为 NULL）。
+CREATE TABLE IF NOT EXISTS biz_context_snapshot (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  request_id     TEXT NOT NULL UNIQUE,
+  client_id      TEXT NOT NULL,
+  capability_id  INTEGER NOT NULL,
+  capability_slug TEXT NOT NULL,
+  session_id     TEXT NOT NULL,
+  biz_id         TEXT NOT NULL,
+  outcome        TEXT NOT NULL CHECK (outcome IN ('ok', 'empty', 'failed', 'blocked', 'skipped')),
+  error_kind     TEXT,
+  http_status    INTEGER,
+  duration_ms    INTEGER NOT NULL DEFAULT 0,
+  context_bytes  INTEGER NOT NULL DEFAULT 0,
+  context_text   TEXT,
+  created_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_biz_context_snapshot_client_biz
+  ON biz_context_snapshot(client_id, biz_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_biz_context_snapshot_session
+  ON biz_context_snapshot(session_id);
+CREATE INDEX IF NOT EXISTS idx_biz_context_snapshot_created
+  ON biz_context_snapshot(created_at);
 `,
 }
 
 /** 读当前 biz schema 版本；库头部异常时归零交由迁移报错。 */
-function readUserVersion(conn: MigratableDb): number {
+export function readBizSchemaVersion(conn: MigratableDb): number {
   const row = conn.prepare('PRAGMA user_version').get()
   const raw = row?.user_version
   const value = Number(raw ?? 0)
@@ -256,7 +300,7 @@ function readUserVersion(conn: MigratableDb): number {
  * @throws BizError('E_SCHEMA_MIGRATION') 迁移脚本失败，或库版本高于插件版本。
  */
 export function runBizMigrations(conn: MigratableDb): { from: number; to: number } {
-  const from = readUserVersion(conn)
+  const from = readBizSchemaVersion(conn)
   if (from > BIZ_SCHEMA_VERSION) {
     throw new BizError(
       'E_SCHEMA_MIGRATION',

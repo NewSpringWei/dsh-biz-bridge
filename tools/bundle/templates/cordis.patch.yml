@@ -32,32 +32,32 @@
       name: dsh-biz-bridge/runtime
 
     # ── Office 技能（可选）：让桥接会话能读/写 docx、xlsx、pptx ──────────
-    # DSH 自带这三个插件（dsh-tool-office 提供 office_convert / office_render /
-    # office_recalculate，dsh-skill-office 提供 office-docx / office-pptx / office-xlsx 技能），
-    # 但它们默认只挂在 sdk-app bundle；桥接 profile = dsh-base + 本插件，需在此显式挂上。
+    # DSH 0.3.0-rc.2 的 Office 插件随 sdk-app / web-app bundle 挂载，桥接 profile =
+    # dsh-base + 本插件，需在此显式挂上；行与 DSH 0.3.0-rc.2 官方 dsh-sdk-app 的
+    # cordis.patch.yml 保持一致（0.2.x 旧模板的 dsh-tool-office 在 rc.2 已不存在）：
+    #   office-kit           共享转换/渲染引擎（随包 LibreOffice Kit）
+    #   tool-document        document_convert / document_render / document_recalculate
+    #   skill-office         office 技能（Word/Excel/PowerPoint 操作指引）
+    #   workspace-dependencies  仅在设置 DSH_PRIMARY_RUNTIME 时提供随安装的 Python 环境
     # 不挂的后果：agent 拿到 docx 后 `read` 只回 "binary file"，会如实拒绝处理。
-    #
-    # tool-office / skill-office 的转换引擎是随包分发的 @deepseek-ai/libreoffice-kit
-    # （内含 LibreOffice 运行时），**不依赖系统 Python**，故两者不设门控；
-    # 只有 workspace-dependencies（可选增强）跟随 DSH_PRIMARY_RUNTIME 开关。
-    - id: tool-office
-      name: '@deepseek-ai/dsh-tool-office'
+    - id: office-kit
+      name: '@deepseek-ai/dsh-office-kit'
+      config:
+        outputDirectory: !!js "dshHomePath('office-kit', 'outputs')"
+    - id: tool-document
+      name: '@deepseek-ai/dsh-tool-document'
     - id: workspace-dependencies
       name: '@deepseek-ai/dsh-tool-workspace-dependencies'
       disabled: !!js "!process.env.DSH_PRIMARY_RUNTIME"
       config:
         # 含 runtime.json 与 dependencies/ 的 payload 目录
-        source: !!js "process.getBuiltinModule('node:path').resolve(process.env.DSH_PRIMARY_RUNTIME)"
+        source: !!js "process.getBuiltinModule('node:path').resolve(process.env.DSH_PRIMARY_RUNTIME ?? '')"
     - id: skill-office
       name: '@deepseek-ai/dsh-skill-office'
       config:
-        # 技能资源用**本包自带**那份 assets/（0.2.1 起 assetRoot 已可选，这里显式指定以固定到本包）。
-        # 推导依据：process.execPath = <包根>/program/node/node.exe，
-        # 故 '../../dsh/...' 即 <包根>/program/dsh/node_modules/...
-        assetRoot: !!js "process.getBuiltinModule('node:path').resolve(process.execPath, '../../dsh/node_modules/@deepseek-ai/dsh-skill-office/assets')"
-        # 驱动 LibreOffice CLI 的 Node —— 用本包自带的 node
-        node: !!js "process.execPath"
-        # cli 省略：默认解析到本包内的 @deepseek-ai/libreoffice-kit/lib/cli.js
+        # 使用随包 assets/（assetRoot 省略即模块自带 assets/）；
+        # 有 DSH_PRIMARY_RUNTIME 时指引模型用随安装的 Python 环境，否则用用户现有 Python。
+        pythonEnvironment: !!js "process.env.DSH_PRIMARY_RUNTIME ? 'workspace-dependencies' : 'user'"
 
 # 2) LLM 默认模型 —— 独立部署必须配，否则每个 agent 轮次都失败
 #    现象：服务能启动、接口全正常，但请求报 has no provider/model。

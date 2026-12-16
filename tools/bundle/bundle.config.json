@@ -1,8 +1,8 @@
 {
-  "dshVersion": "0.2.2-rc.5",
-  "pnpmVersion": "10.18.0",
-  "nodeVersion": "24.14.0",
-  "platform": "",
+  "dshVersion": "0.3.0-rc.2",
+  "pnpmVersion": "11.7.0",
+  "nodeVersion": "24.23.0",
+  "platform": "win-x64",
   "nodeSource": "",
   "nodeDistMirror": "https://nodejs.org/dist",
   "out": "dist",

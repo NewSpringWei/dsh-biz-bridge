@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.2-dev.20261217（未发布开发版本）
+
+**适配 DSH 0.3.0-rc.3 尖端（2026-12-17，仅 dev，未合并 main、未打 tag、未发布）**
+
+- **上游基线**：`deepseek-harness` `5cbf6b8d61`（rc.2 同步点）→ `d87fa15ef2`（`upstream/master` 尖端，`0.3.0-rc.3`，247 个提交）。官方 rc.3 发布说明为 CUA 默认启用、CUA 投屏虚拟指针与 Windows 按键/鼠标释放修复、Chat 模式工具收敛、user-questions 截止期重构、session fork/持久化调整、vendor 升级（`cordis 4.2.1`、`schemastery 3.20.1` 等）。桥接依赖的 7 个 `dsh-*` 包中，agent 仅注释/字段说明变化，host-webserver、attachment 等无涉及桥接所用接口的破坏性变更；桥接 `src/**` 业务源码零改动。
+- **版本闸门**：`version` 保持未发布的 `0.2.2`；`engines.dsh` → `^0.3.0-rc.3`；7 个 `@deepseek-ai/dsh-*` peer（agent/session/llm/session-persistence/host-webserver/attachment/app-boot）→ `^0.3.0-rc.3`；`engines.node` 保持 `^24.22.3 || >=26.13.1`；`@deepseek-ai/cordis ^4.1.0`、`@deepseek-ai/schemastery ^3.19.0` 区间保持（宿主 rc.3 提供 4.2.1 / 3.20.1，均在区间内）。
+- **依赖锁**：`pnpm install` 重解析，实装 7 个 `dsh-*` 均为 `0.3.0-rc.3`，锁文件不再含 `0.3.0-rc.2`；pnpm 11 自动在 `pnpm-workspace.yaml` 追加 23 条 rc.3 `minimumReleaseAgeExclude`（保留历史 rc.1/rc.2 条目）。
+- **兼容性卡**：`client.js` 中英文两处 `compatDshValue` `^0.3.0-rc.2` → `^0.3.0-rc.3`；`tests/client-compat.test.ts` 的适配注释同步 rc.3（断言仍对齐 `package.json`）。`README.md` 准备条件改为 DSH `0.3.0-rc.3` 的引擎要求。
+- **便携包配置**：`tools/bundle/bundle.config.json` 的 `dshVersion` → `0.3.0-rc.3`；`tools/bundle/templates/cordis.patch.yml` 仅同步版本注释，Office 插件行继续对齐 rc.3 官方 `dsh-sdk-app` 的 `cordis.patch.yml`（rc.3 发布 tag 该文件与 rc.2 相同；上游 master 在 rc.3 发布后新增的 `progress-updates` 行不在 rc.3 发布包内，未引入）。本轮未重建 win-x64 便携包。
+- **自动化回归**：`npm run build` 成功（`lib/index.mjs`、`lib/panel.mjs`、`lib/runtime-endpoint-HeLgOns2.mjs`）；`npm test` **527 / 527 pass、0 fail、0 skipped**；`node scripts/release.mjs 0.2.2` 覆盖重建 `release/dsh-biz-bridge-0.2.2.tgz`（857,301 B，SHA-256 `07e0448d8a84d3418a7bdb57a63c7b7bf192eb21000d1b176c13e829770328e0`），解包核对 `package.json` `engines.dsh=^0.3.0-rc.3`、7 个 `dsh-*` peer 为 rc.3、`client.js` 两处 `^0.3.0-rc.3` 且无旧 rc.2 文案。
+- **rc.3 实机验证（安装版 CLI `dsh --version = 0.3.0-rc.3`，隔离 `DSH_HOME=.tmp-test/rc3-verify/home`，不触碰既有 profile）**：`rc3bridge`（web/panel）与 `rc3bridge-runtime`（headless）两个专用 profile 的 `--dump-config` 均 exit 0、stderr 为空，含 `dsh-biz-bridge/runtime` 与 `bizbridge-panel` 且无禁用；panel `/bizbridge/panel/host` 返回 `dshVersion:"0.3.0-rc.3"`、`nodeVersion:"v24.22.3"`，`verify-http.mjs panel` **8 / 8 ALL PASS**；runtime 启动日志含 `biz 平台就绪`、`上下文拓展接口就绪`、`activated`，`GET /bizbridge/health` → 200 `{"ok":true,"schema":1,"version":"0.2.2"}`，`verify-http.mjs runtime` **13 / 13 ALL PASS**，`verify-http.mjs shutdown` **3 / 3 ALL PASS**（进程退出、DB 追加 stopped、started 未增）。
+- **范围**：仅 `dsh-biz-bridge` dev 迭代（未合并 main、未打 tag、未发布 npm/GitHub Release）；便携包、183 部署环境与 acp-ui 不在本轮改动范围。上游 `deepseek-harness` 本地 `master` 已更新至 `d87fa15ef2`，其 fork `origin/master` 已同步至同一提交。
+
 ## 0.2.2-20261215（未发布开发版本）
 
 **上下文拓展接口（MCP 上下文注入，2026-12-16，dev 未发布）**

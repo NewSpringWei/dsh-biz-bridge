@@ -32,9 +32,9 @@
       name: dsh-biz-bridge/runtime
 
     # ── Office 技能（可选）：让桥接会话能读/写 docx、xlsx、pptx ──────────
-    # DSH 0.3.0-rc.2 的 Office 插件随 sdk-app / web-app bundle 挂载，桥接 profile =
-    # dsh-base + 本插件，需在此显式挂上；行与 DSH 0.3.0-rc.2 官方 dsh-sdk-app 的
-    # cordis.patch.yml 保持一致（0.2.x 旧模板的 dsh-tool-office 在 rc.2 已不存在）：
+    # DSH 0.3.0-rc.2 起 Office 插件随 sdk-app / web-app bundle 挂载（rc.3 仍如此），桥接 profile =
+    # dsh-base + 本插件，需在此显式挂上；行与 DSH 0.3.0-rc.3 官方 dsh-sdk-app 的
+    # cordis.patch.yml 保持一致（与 rc.2 相同；0.2.x 旧模板的 dsh-tool-office 已不存在）：
     #   office-kit           共享转换/渲染引擎（随包 LibreOffice Kit）
     #   tool-document        document_convert / document_render / document_recalculate
     #   skill-office         office 技能（Word/Excel/PowerPoint 操作指引）

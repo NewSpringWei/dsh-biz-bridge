@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.2-dev.20261218（未发布开发版本）
+
+**适配 DSH 0.3.0-rc.4 尖端（2026-12-18，仅 dev，未合并 main、未打 tag、未发布）**
+
+- **上游基线**：`deepseek-harness` `d87fa15ef2`（rc.3 同步点）→ `9e7a095561`（`upstream/master` 尖端，`0.3.0-rc.4`，73 个提交）。rc.4 主要变化包括插件管理已安装工作区/详情页重做（统一设置/概述页签、新增 `pluginSections`/`plugins.detail.shell`）、执行主机策略与 allowed-hosts 调整（`tool-exec-host` 改名 `exec-host-policy`，移除 `allowHostSwitch`）、移除 workflow/Ralph、`session/events` 取代 `session/page` 等。桥接依赖的 7 个 `dsh-*` 包及所用 `ctx` 接口未被破坏：`dsh-agent` 仅注释，`dsh-app-boot` 内部模板/键判断调整，`dsh-host-webserver` 仅将类型拆到 `types.ts`，`dsh-attachment`、`dsh-llm`、`dsh-session`、`dsh-session-persistence` 无涉及桥接所用接口的变更；桥接 `src/**` 业务源码零改动。
+- **版本闸门**：`version` 保持未发布的 `0.2.2`；`engines.dsh` → `^0.3.0-rc.4`；7 个 `@deepseek-ai/dsh-*` peer（agent/session/llm/session-persistence/host-webserver/attachment/app-boot）→ `^0.3.0-rc.4`；`engines.node` 保持 `^24.22.3 || >=26.13.1`，`@deepseek-ai/cordis ^4.1.0`、`@deepseek-ai/schemastery ^3.19.0` 区间保持。
+- **依赖锁**：`pnpm install` 重解析，7 个直接 `dsh-*` 依赖实装均为 `0.3.0-rc.4`；`pnpm-workspace.yaml` 追加 23 条 rc.4 `minimumReleaseAgeExclude`（保留历史条目）。
+- **兼容性卡**：`client.js` 中英文两处 `compatDshValue` → `^0.3.0-rc.4`；`tests/client-compat.test.ts` 注释同步 rc.4（断言仍对齐 `package.json`）；`README.md` 准备条件改为 DSH `0.3.0-rc.4` 的引擎要求。
+- **便携包配置**：`tools/bundle/bundle.config.json` 的 `dshVersion` → `0.3.0-rc.4`；`tools/bundle/templates/cordis.patch.yml` 仅同步版本注释，Office 插件行与 rc.4 官方 `dsh-sdk-app` 一致（该文件相对 rc.3 无改动）。本轮未实际重建 win-x64 便携包。
+- **自动化回归**：`npm run build` 成功（`lib/index.mjs` 1.20 MB、`lib/panel.mjs`、共享 runtime chunk）；`npm test` **527 / 527 pass、0 fail、0 skipped**；`node scripts/release.mjs 0.2.2` 覆盖重建 `release/dsh-biz-bridge-0.2.2.tgz`（857,303 B，SHA-256 `37127bf8ebeb4b243cc2536ba710f4f3e01b1eeb1775e9c5794e68c8dd183da3`，37 个条目），包内 `engines.dsh=^0.3.0-rc.4`、7 个 peer 为 rc.4、`client.js` 两处 `^0.3.0-rc.4`，`lib/index.mjs` 与 `README.md` 哈希与源码一致。
+- **rc.4 实机验证（上游 checkout 本地构建 CLI `0.3.0-rc.4`，隔离 `DSH_HOME=.tmp-test/rc4-verify/home`，不触碰既有 profile）**：`rc4bridge`（web/panel）与 `rc4bridge-runtime`（headless）两个专用 profile 的 `--dump-config` 均 exit 0、stderr 为空，含 `dsh-biz-bridge/runtime` 与 `bizbridge-panel`。panel `/bizbridge/panel/host` 返回 `dshVersion:"0.3.0-rc.4"`、`nodeVersion:"v24.23.0"`，`verify-http.mjs panel` **8 / 8 ALL PASS**；runtime `GET /bizbridge/health` → 200 `version 0.2.2`，RSA 签名、nonce 防重放、错误签名/过期拒绝均通过，`verify-http.mjs runtime` **13 / 13 ALL PASS**，`shutdown` **3 / 3 ALL PASS**（进程退出、DB 追加 stopped、started 未增）。Headless Edge + CDP 真实 rc.4 Web GUI **20 / 20 PASS**：插件侧栏行、新版已安装工作区条目、统一设置/概述页签与详情配置块、兼容性卡 `^0.3.0-rc.4`、`plugins.bundle.config`/`plugins.detail.section` 槽位、内嵌主面板与控制台/DOM 卫生均通过。
+- **范围**：仅 `dsh-biz-bridge` dev 迭代（未合并 main、未打 tag、未发布）；便携包、183 部署环境与 acp-ui 不在本轮改动范围。`deepseek-harness` 本地 `master` 已快进至 `9e7a095561`，本轮未推送 fork 的 `origin/master`。
+
 ## 0.2.2-dev.20261217（未发布开发版本）
 
 **适配 DSH 0.3.0-rc.3 尖端（2026-12-17，仅 dev，未合并 main、未打 tag、未发布）**

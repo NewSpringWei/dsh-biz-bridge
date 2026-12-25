@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.2-dev.20261225（未发布开发版本）
+
+**适配 DSH 0.3.0-rc.5 尖端（2026-12-25，仅 dev，未合并 main、未打 tag、未发布）**
+
+- **上游基线**：`deepseek-harness` `dsh-v0.3.0-rc.4` → `dsh-v0.3.0-rc.5`（2026-12-23 发布，7 个提交）。rc.5 代码改动仅两处：`tool-pwsh` 执行/回放时接受省略的 `description`（模型 schema 仍要求，传入时必须非空）；`ui-tool` 终端卡片改为 `isStatuslessShellCall`，并识别前台命令超时后转后台任务的结果标记，`pwsh` 与 `bash` 使用同一套判定。桥接未引用上述内部符号（`src/**` 零改动），所依赖的 7 个 `dsh-*` 包与 `ctx` 接口均无破坏性变化；除版本号外，上游 `package.json` 元数据无变化。
+- **版本闸门**：`version` 保持未发布的 `0.2.2`；`engines.dsh` → `^0.3.0-rc.5`；7 个 `@deepseek-ai/dsh-*` peer（agent/session/llm/session-persistence/host-webserver/attachment/app-boot）→ `^0.3.0-rc.5`；`engines.node` 保持 `^24.22.3 || >=26.13.1`，`@deepseek-ai/cordis ^4.1.0`、`@deepseek-ai/schemastery ^3.19.0` 区间保持。
+- **依赖锁**：`pnpm install` 重解析，7 个直接 `dsh-*` 实装均为 `0.3.0-rc.5`；`@deepseek-ai/cordis` 实装升到 `4.2.1`（rc.5 的 `dsh-*` 声明 peer `~4.2.1` 所需，`cordis-plugin-group/loader/include` 随之到 `1.2.1`）；`pnpm-workspace.yaml` 追加 23 条 rc.5 `minimumReleaseAgeExclude`（保留历史条目）。
+- **兼容性卡**：`client.js` 中英文两处 `compatDshValue` → `^0.3.0-rc.5`；`tests/client-compat.test.ts` 注释同步 rc.5（断言仍对齐 `package.json`）；`README.md` 准备条件改为 DSH `0.3.0-rc.5` 的引擎要求。
+- **便携包配置**：`tools/bundle/bundle.config.json` 的 `dshVersion` → `0.3.0-rc.5`；`tools/bundle/templates/cordis.patch.yml` 仅同步版本注释（Office 插件行未变）。本轮未实际重建 win-x64 便携包。
+- **自动化回归**：`npm run build` 成功（`lib/index.mjs` 1.20 MB、`lib/panel.mjs` 67.13 kB、共享 runtime chunk）；`npm test` **527 / 527 pass、0 fail、0 skipped**；`node scripts/release.mjs 0.2.2` 覆盖重建 `release/dsh-biz-bridge-0.2.2.tgz`（857,298 B，SHA-256 `b9fbc831dfef32a633fda105183fdaf6d2e6351c1601bfee3dcb7dd4cc71d2a9`，37 个条目），包内 `engines.dsh=^0.3.0-rc.5`、7 个 peer 为 rc.5、`client.js` 两处 `^0.3.0-rc.5`，`lib/index.mjs`、`lib/panel.mjs` 与 `README.md` 哈希与源码一致。
+- **rc.5 实机验证（本机已安装 DSH 0.3.0-rc.5 Desktop CLI，隔离 `DSH_HOME=.tmp-test/rc5-verify/home`，不触碰既有 profile）**：`rc5bridge`（web/panel）与 `rc5bridge-runtime`（headless）两个专用 profile 的 `--dump-config` 均 exit 0、stderr 为空，含 `dsh-biz-bridge/runtime` 与 `bizbridge-panel`。panel `/bizbridge/panel/host` 返回 `dshVersion:"0.3.0-rc.5"`、`nodeVersion:"v24.22.3"`、`platform:"win32"`，`verify-http.mjs panel` **8 / 8 ALL PASS**；runtime `GET /bizbridge/health` → 200 `version 0.2.2`，RSA 签名、nonce 防重放、错误签名/过期拒绝均通过，`verify-http.mjs runtime` **13 / 13 ALL PASS**，`shutdown` **3 / 3 ALL PASS**（进程退出、DB 追加 stopped、started 未增）。Headless Edge + CDP 真实 rc.5 Web GUI **21 / 21 PASS**：侧边栏行、已安装插件卡片（`data-plugin-package=dsh-biz-bridge`、运行中）、详情兼容性卡 `^0.3.0-rc.5`、`plugins.bundle.config` / `plugins.detail.section` / `actions` / `badge` 槽位、内嵌主面板与控制台/DOM 卫生均通过。
+- **范围**：仅 `dsh-biz-bridge` dev 迭代（未合并 main、未打 tag、未发布）；便携包、既有部署环境与 acp-ui 不在本轮改动范围。
+
 ## 0.2.2-dev.20261218（未发布开发版本）
 
 **适配 DSH 0.3.0-rc.4 尖端（2026-12-18，仅 dev，未合并 main、未打 tag、未发布）**

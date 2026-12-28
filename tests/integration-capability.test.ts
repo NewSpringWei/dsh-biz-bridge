@@ -30,6 +30,7 @@ import {
   NotFoundError,
 } from '../src/shared/errors.ts'
 import type { BridgeRuntime } from '../src/shared/runtime.ts'
+import { skillMd } from './skill-fixture.ts'
 
 const SDK_BYTES = Buffer.from('window.__cap = function(){}\n')
 const SDK_SHA = createHash('sha256').update(SDK_BYTES).digest('hex')
@@ -103,7 +104,7 @@ function makeHarness(): Harness {
   const capability = capabilityStore.create({ slug: 'hello', name: '填表助手' })
   artifactStore.upload({ slug: 'hello', version: '1.0.0', fileName: 'sdk.js', bytes: SDK_BYTES })
   artifactStore.publish(capability.id, '1.0.0')
-  promptTemplate.save(capability.id, { version: '1.0.0', systemPolicy: 'policy', userTemplate: 'biz={{bizId}}' })
+  promptTemplate.save(capability.id, { version: '1.0.0', skillMd: skillMd('hello', '测试 Skill', 'policy'), userTemplate: 'biz={{bizId}}' })
   promptTemplate.publish(capability.id, '1.0.0')
   capabilityGrantStore.grant({ capabilityId: capability.id, clientId: 'acme' })
   return { db, runtime, rootDir, capabilityId: capability.id }
@@ -163,7 +164,7 @@ test('能力接口测试·SDK：promptVersion 可指定草稿用于发布前预�
   try {
     harness.runtime.promptTemplate.save(harness.capabilityId, {
       version: '1.0.1',
-      systemPolicy: 'draft-policy',
+      skillMd: skillMd('hello', '测试 Skill', 'draft-policy'),
       userTemplate: 'draft',
     })
     const draft = handleIntegrationCapabilitySdk(harness.runtime, {

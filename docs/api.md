@@ -991,6 +991,13 @@ stream:    received → processing → completed
 [`capabilities/README.md`](../capabilities/README.md)。管理面
 （`/bizbridge/api/v1/admin/capabilities/prompt`）维护提示词模板，模板有三态：
 
+提示词模板版本采用通用 Skill 协议：`skill_md` 保存完整的 `SKILL.md`（YAML frontmatter 至少含
+`name` / `description`，后接 Markdown 正文），与 SkillRepository 的格式一致；`user_template` 是
+bridge 私有的运行期模板，支持 `{{bizId}}`、`{{sessionId}}`、`{{payload.*}}`、`{{options.*}}` 变量
+（单次替换）。运行时系统指令取 `SKILL.md` 中 frontmatter 之后的正文并 trim，正文内的 `{{...}}`
+原样保留、不参与变量渲染。管理 API 的 `save` / `update` 入参为 `skillMd` 与 `userTemplate`；
+列表/详情返回行包含 `skill_md`、`skill_name`、`skill_description`、`user_template` 等字段。
+
 | 状态 | 判定 | 允许的操作 |
 |------|------|-----------|
 | 草稿 | `published = 0` | 编辑（`update`）、被接入测试通过 `promptVersion` 预览、发布（`publish`） |

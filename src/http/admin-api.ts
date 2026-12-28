@@ -22,6 +22,7 @@ import {
   isValidContextToolName,
   normalizeContextOrigin,
 } from '../biz/context-contract.ts'
+import { buildDefaultSkillDocument } from '../shared/skill-doc.ts'
 import type { ContextSourceRow, ContextSourceSaveInput } from '../biz/context-store.ts'
 import type { BridgeRuntime } from '../shared/runtime.ts'
 import type { AuthScope } from '../shared/types.ts'
@@ -391,12 +392,8 @@ export async function handleAdminDispatch(
         row.id,
         {
           version: '1.0.0',
-          systemPolicy: '',
+          skillMd: buildDefaultSkillDocument({ slug: row.slug, name: row.name, description: row.description }),
           userTemplate: '',
-          description: '',
-          whenToUse: '',
-          examples: '',
-          outputContract: '',
           createdBy: actor,
         },
         actor,
@@ -634,12 +631,8 @@ export async function handleAdminDispatch(
         capabilityId,
         {
           version: str(body, 'version'),
-          systemPolicy: optStr(body, 'systemPolicy') ?? '',
-          userTemplate: str(body, 'userTemplate'),
-          description: optStr(body, 'description'),
-          whenToUse: optStr(body, 'whenToUse'),
-          examples: optStr(body, 'examples'),
-          outputContract: optStr(body, 'outputContract'),
+          skillMd: str(body, 'skillMd'),
+          userTemplate: optStr(body, 'userTemplate') ?? '',
           createdBy: actor,
         },
         actor,
@@ -652,12 +645,8 @@ export async function handleAdminDispatch(
         capabilityId,
         str(body, 'version'),
         {
-          systemPolicy: optStr(body, 'systemPolicy') ?? '',
-          userTemplate: str(body, 'userTemplate'),
-          description: optStr(body, 'description'),
-          whenToUse: optStr(body, 'whenToUse'),
-          examples: optStr(body, 'examples'),
-          outputContract: optStr(body, 'outputContract'),
+          skillMd: str(body, 'skillMd'),
+          userTemplate: optStr(body, 'userTemplate') ?? '',
         },
         actor,
       )

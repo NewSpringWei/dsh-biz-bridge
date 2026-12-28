@@ -13,26 +13,9 @@ const { Text } = Typography
 const VERSION_RE = /^(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})$/
 const VERSION_RULE = { pattern: VERSION_RE, message: '版本号必须是三段式（0–999），如 1.0.0' }
 
-/** 提示词模板编辑弹窗里所有文本域统一行数。 */
-const PROMPT_TEXTAREA_ROWS = 8
-
-const PROMPT_PREVIEW_FIELDS = [
-  { key: 'description', label: '能力说明' },
-  { key: 'when_to_use', label: '适用场景' },
-  { key: 'output_contract', label: '输出契约' },
-  { key: 'examples', label: '示例' },
-  { key: 'system_policy', label: '硬约束' },
-  { key: 'user_template', label: '用户模板' },
-]
-
-const PROMPT_FORM_FIELDS = [
-  { name: 'description', label: '能力说明' },
-  { name: 'whenToUse', label: '适用场景' },
-  { name: 'outputContract', label: '输出契约' },
-  { name: 'examples', label: '示例' },
-  { name: 'systemPolicy', label: '硬约束' },
-  { name: 'userTemplate', label: '用户模板（支持 {{变量}} 占位符）' },
-]
+const PROMPT_SKILL_ROWS = 18
+const PROMPT_USER_ROWS = 6
+const SKILL_MD_PLACEHOLDER = '---\nname: my-skill\ndescription: 这个 Skill 做什么\n---\n\n# 标题\n\n在这里编写指令正文（frontmatter 之后的正文会作为系统指令；正文中的 {{变量}} 保持字面量）。'
 
 /** 上下文来源的默认表单值，与后端新建默认值保持一致。 */
 const CONTEXT_SOURCE_DEFAULTS = {
@@ -65,29 +48,35 @@ function PromptContent({ prompt }) {
   if (!prompt) {
     return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有提示词模板" />
   }
-  const blocks = PROMPT_PREVIEW_FIELDS
-    .map((field) => ({ label: field.label, value: String(prompt[field.key] ?? '').trim() }))
-    .filter((block) => block.value !== '')
-  if (blocks.length === 0) {
+  const skillMd = String(prompt.skill_md ?? '').trim()
+  const userTemplate = String(prompt.user_template ?? '').trim()
+  if (skillMd === '' && userTemplate === '') {
     return <Text type="secondary">（空模板，点击「编辑模板」补全内容）</Text>
+  }
+  const preStyle = {
+    margin: '6px 0 0',
+    padding: '10px 12px',
+    background: 'rgba(0,0,0,0.03)',
+    borderRadius: 6,
+    whiteSpace: 'pre-wrap',
+    wordBreak: 'break-word',
+    fontFamily: 'inherit',
+    fontSize: 13,
   }
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-      {blocks.map((block) => (
-        <div key={block.label}>
-          <Text strong>{block.label}</Text>
-          <pre style={{
-            margin: '6px 0 0',
-            padding: '10px 12px',
-            background: 'rgba(0,0,0,0.03)',
-            borderRadius: 6,
-            whiteSpace: 'pre-wrap',
-            wordBreak: 'break-word',
-            fontFamily: 'inherit',
-            fontSize: 13,
-          }}>{block.value}</pre>
+      {skillMd !== '' && (
+        <div>
+          <Text strong>SKILL.md（frontmatter + 正文）</Text>
+          <pre style={preStyle}>{skillMd}</pre>
         </div>
-      ))}
+      )}
+      {userTemplate !== '' && (
+        <div>
+          <Text strong>{'用户模板（运行期 {{变量}} 渲染）'}</Text>
+          <pre style={preStyle}>{userTemplate}</pre>
+        </div>
+      )}
     </div>
   )
 }
@@ -238,11 +227,7 @@ export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
 
   const fillPromptForm = (target) => {
     promptForm.setFieldsValue({
-      description: target.description ?? '',
-      whenToUse: target.when_to_use ?? '',
-      outputContract: target.output_contract ?? '',
-      examples: target.examples ?? '',
-      systemPolicy: target.system_policy ?? '',
+      skillMd: target.skill_md ?? '',
       userTemplate: target.user_template ?? '',
     })
   }
@@ -270,19 +255,13 @@ export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
   const readPromptForm = async () => {
     const values = await promptForm.validateFields().catch(() => null)
     if (values === null) return null
-    const filled = ['systemPolicy', 'userTemplate', 'description', 'whenToUse', 'outputContract', 'examples']
-      .some((key) => String(values[key] ?? '').trim() !== '')
-    if (!filled) {
-      messageApi.warning('提示词内容至少填一项')
+    if (String(values.skillMd ?? '').trim() === '') {
+      messageApi.warning('请填写 SKILL.md 内容（至少包含 frontmatter）')
       return null
     }
     return {
-      systemPolicy: values.systemPolicy ?? '',
+      skillMd: values.skillMd ?? '',
       userTemplate: values.userTemplate ?? '',
-      description: values.description ?? '',
-      whenToUse: values.whenToUse ?? '',
-      outputContract: values.outputContract ?? '',
-      examples: values.examples ?? '',
     }
   }
 
@@ -539,10 +518,21 @@ export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
       ),
     },
     {
-      title: '能力说明',
-      dataIndex: 'description',
-      ellipsis: true,
-      render: (value) => (value ? <span title={value}>{value}</span> : <Text type="secondary">—</Text>),
+      title: 'Skill',
+      dataIndex: 'skill_name',
+      render: (value, record) => {
+        const name = String(value ?? '').trim()
+        const description = String(record.skill_description ?? '').trim()
+        if (name === '' && description === '') return <Text type="secondary">—</Text>
+        return (
+          <Space size={6}>
+            {name !== '' && <span className="biz-mono">{name}</span>}
+            {description !== '' && (
+              <Text type="secondary" ellipsis style={{ maxWidth: 360 }} title={description}>{description}</Text>
+            )}
+          </Space>
+        )
+      },
     },
     { title: '操作者', dataIndex: 'created_by', width: 110, render: (value) => value || <Text type="secondary">—</Text> },
     {
@@ -669,7 +659,7 @@ export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
   const promptsPane = (
     <Section
       title="提示词模板"
-      hint="提示词模板独立按版本管理，共三态：草稿可编辑；发布后内容冻结；设为生效后运行时使用该版本。已发布版本不可修改，需要调整请另存新版本后重新发布。"
+      hint="提示词模板采用通用 Skill 协议（SKILL.md：YAML frontmatter + Markdown 正文），独立按版本管理。正文作为系统指令、不参与 {{变量}} 渲染；用户模板单独保存并在运行时渲染。三态：草稿可编辑、发布后冻结、设为生效后运行时使用；已发布版本不可修改，需要调整请另存新版本后重新发布。"
       extra={(
         <Button type="primary" onClick={openCreatePrompt}>新建模板</Button>
       )}
@@ -914,13 +904,25 @@ export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
               <Input placeholder="如 1.0.0" />
             </Form.Item>
           )}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
-            {PROMPT_FORM_FIELDS.map((field) => (
-              <Form.Item key={field.name} name={field.name} label={field.label} style={{ marginBottom: 0 }}>
-                <Input.TextArea rows={PROMPT_TEXTAREA_ROWS} disabled={readonlyPrompt} />
-              </Form.Item>
-            ))}
-          </div>
+          <Form.Item
+            name="skillMd"
+            label="SKILL.md（YAML frontmatter + Markdown 正文）"
+            rules={[{ required: true, message: '请填写 SKILL.md 内容' }]}
+            style={{ marginBottom: 16 }}
+          >
+            <Input.TextArea rows={PROMPT_SKILL_ROWS} disabled={readonlyPrompt} placeholder={SKILL_MD_PLACEHOLDER} />
+          </Form.Item>
+          <Form.Item
+            name="userTemplate"
+            label={'用户模板（运行期 {{变量}} 渲染；可选）'}
+            style={{ marginBottom: 0 }}
+          >
+            <Input.TextArea
+              rows={PROMPT_USER_ROWS}
+              disabled={readonlyPrompt}
+              placeholder={'如：业务标识：{{bizId}}…'}
+            />
+          </Form.Item>
         </Form>
       </Modal>
 

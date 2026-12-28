@@ -36,6 +36,7 @@ import {
   SdkFingerprintMismatchError,
 } from '../src/shared/errors.ts'
 import type { BridgeRuntime } from '../src/shared/runtime.ts'
+import { skillMd } from './skill-fixture.ts'
 
 function fakeResponse(): {
   status: number
@@ -113,7 +114,7 @@ function makeHarness(options: { published?: boolean } = {}): Harness {
     artifactStore.publish(capability.id, '1.0.0')
     promptTemplate.save(capability.id, {
       version: '1.0.0',
-      systemPolicy: 'policy',
+      skillMd: skillMd('hello', '测试 Skill', 'policy'),
       userTemplate: 'biz={{bizId}}',
     })
     promptTemplate.publish(capability.id, '1.0.0')

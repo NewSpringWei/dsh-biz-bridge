@@ -42,6 +42,7 @@ import {
   SdkFingerprintMismatchError,
 } from '../src/shared/errors.ts'
 import type { BridgeRuntime } from '../src/shared/runtime.ts'
+import { skillMd } from './skill-fixture.ts'
 
 const SDK_BYTES = Buffer.from('window.__cap = function(){}\n')
 const SDK_SHA = createHash('sha256').update(SDK_BYTES).digest('hex')
@@ -205,7 +206,7 @@ function makeHarness(options: HarnessOptions = {}): Harness {
   if (options.publishPrompt !== false) {
     promptTemplate.save(capability.id, {
       version: '1.0.0',
-      systemPolicy: 'policy',
+      skillMd: skillMd('hello', '测试 Skill', '## 硬约束\npolicy'),
       userTemplate: 'biz={{bizId}}',
     })
     promptTemplate.publish(capability.id, '1.0.0')

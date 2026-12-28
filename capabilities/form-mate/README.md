@@ -163,10 +163,9 @@ node scripts/publish-capability.mjs --slug form-mate
 ```
 capabilities/form-mate/
 ├── capability.json         # 能力元数据：slug / 名称 / 认证模式 / 版本 / 构建入口 / 提示词文件
-├── prompt/                 # 提示词源，对应 biz_prompt 六列
-│   ├── system.md           #   systemPolicy
-│   ├── user.md             #   userTemplate（{{bizId}} / {{payload}}）
-│   └── skill.json          #   description / whenToUse / outputContract / examples
+├── SKILL.md                # 静态系统指令：通用 Skill 协议（YAML frontmatter + Markdown 正文）
+├── prompt/
+│   └── user.md             # 运行期用户模板（{{bizId}} / {{payload}}；bridge 私有）
 ├── README.md               # 本文件
 └── sdk/
     ├── src/index.js            # 装配点：全局名、文案、script data、钩子 → 实例

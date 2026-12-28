@@ -1,50 +1,53 @@
 /**
- * 提示词模板（P4 §3.4，v3 重构为 skill 式提示词工程）。
+ * 提示词模板（通用 Skill 协议）。
  *
+ * - 一个模板版本 = 一份 `SKILL.md`（YAML frontmatter + Markdown 正文，与 SkillRepository 的
+ *   通用 Skill 协议一致）+ 一份 bridge 私有运行期模板 `user_template`。
+ * - `SKILL.md` 原文按字节保存；运行时系统指令取 frontmatter 之后的正文（trim），正文不参与
+ *   `{{var}}` 替换，示例/说明中的占位符保持字面量。
  * - 版本号由使用者填写三段式（0..999），系统只校验格式与唯一性，不比较大小、不自动递增。
- * - 提示词分块：description / when_to_use / examples / output_contract 是 skill 式说明，
- *   system_policy 是硬约束，user_template 用 `{{var}}` 变量渲染业务数据。
  * - 三态：草稿（published=0，可编辑）、已发布（published=1，内容冻结）、生效
  *   （biz_capability.active_prompt_version 指针，只能指向已发布版本）。
  *   允许同一能力多个已发布版本共存，便于历史能力版本回切。
- * - 渲染器自实现：只做 `{{name}}` / `{{a.b}}` 替换，缺失变量为空串；
- *   单次替换，替换结果里再次出现的占位符不会二次展开（防注入递归）。
+ * - `user_template` 渲染器只做 `{{name}}` / `{{a.b}}` 单次替换，缺失变量为空串；
+ *   替换结果里再次出现的占位符不会二次展开。
  */
 
 import type { DbConnection } from '../core/db.ts'
 import { nowIso } from '../core/db.ts'
 import { CapabilityNotFoundError, InvalidRequestError } from '../shared/errors.ts'
 import type { AuditLog } from './audit.ts'
+import { parseSkillDocument, summarizeSkillDocument } from '../shared/skill-doc.ts'
 import { assertThreePartVersion } from './version.ts'
 
-/** 提示词版本行（`biz_prompt`）。 */
+/** 提示词版本行（`biz_prompt`）。旧版自定义列（system_policy 等）已停用，不再读取/写入。 */
 export interface PromptRow {
   id: number
   capability_id: number
   version: string
-  system_policy: string
+  /** SKILL.md 原文（frontmatter + Markdown 正文）。 */
+  skill_md: string
+  /** 从 SKILL.md 解析出的 name/description（仅展示；内容无效时为 ''）。 */
+  skill_name: string
+  skill_description: string
+  /** bridge 私有运行期用户模板（支持 {{var}}）。 */
   user_template: string
-  description: string
-  when_to_use: string
-  examples: string
-  output_contract: string
   published: boolean
   created_by: string | null
   created_at: string
-  /** 最近一次编辑时间；旧数据回退 created_at。 */
   updated_at: string
 }
 
 export interface SavePromptInput {
-  /** 三段式版本号（必填，由使用者决定）。 */
   version: string
-  systemPolicy: string
-  userTemplate: string
-  description?: string
-  whenToUse?: string
-  examples?: string
-  outputContract?: string
+  skillMd: string
+  userTemplate?: string
   createdBy?: string | null
+}
+
+export interface UpdatePromptInput {
+  skillMd: string
+  userTemplate?: string
 }
 
 export interface PromptTemplateOptions {
@@ -53,21 +56,20 @@ export interface PromptTemplateOptions {
   now?: () => string
 }
 
-/** `{{ name }}` / `{{ a.b }}`；name 允许字母数字、下划线、点、连字符。 */
 const PLACEHOLDER_RE = /\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}/g
 
 function mapRow(row: Record<string, unknown>): PromptRow {
   const optional = (value: unknown): string => (value === null || value === undefined ? '' : String(value))
+  const skillMd = optional(row.skill_md)
+  const summary = summarizeSkillDocument(skillMd)
   return {
     id: Number(row.id),
     capability_id: Number(row.capability_id),
     version: String(row.version),
-    system_policy: String(row.system_policy ?? ''),
-    user_template: String(row.user_template ?? ''),
-    description: optional(row.description),
-    when_to_use: optional(row.when_to_use),
-    examples: optional(row.examples),
-    output_contract: optional(row.output_contract),
+    skill_md: skillMd,
+    skill_name: summary.name,
+    skill_description: summary.description,
+    user_template: optional(row.user_template),
     published: Number(row.published) !== 0,
     created_by: row.created_by === null || row.created_by === undefined ? null : String(row.created_by),
     created_at: String(row.created_at),
@@ -105,7 +107,7 @@ export class PromptTemplate {
     this.now = options.now ?? nowIso
   }
 
-  /** 存一版新模板；版本号由使用者填写，同能力重复 → 400。 */
+  /** 存一版新模板；版本号由使用者填写，同能力重复 → 400；SKILL.md 不合法 → 400。 */
   save(capabilityId: number, input: SavePromptInput, actor = 'admin'): PromptRow {
     if (this.findCapability(capabilityId) === null) {
       throw new CapabilityNotFoundError(`capability ${capabilityId} does not exist`)
@@ -114,24 +116,22 @@ export class PromptTemplate {
     if (this.findVersion(capabilityId, version) !== null) {
       throw new InvalidRequestError(`prompt version "${version}" already exists for capability ${capabilityId}`)
     }
+    parseSkillDocument(input.skillMd)
+    const now = this.now()
     const row = this.db
       .prepare(
         `INSERT INTO biz_prompt
-           (capability_id, version, system_policy, user_template, description, when_to_use, examples, output_contract, published, created_by, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
+           (capability_id, version, skill_md, user_template, published, created_by, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 0, ?, ?, ?)`,
       )
       .run(
         capabilityId,
         version,
-        input.systemPolicy,
-        input.userTemplate,
-        input.description ?? '',
-        input.whenToUse ?? '',
-        input.examples ?? '',
-        input.outputContract ?? '',
+        input.skillMd,
+        input.userTemplate ?? '',
         input.createdBy ?? null,
-        this.now(),
-        this.now(),
+        now,
+        now,
       )
     const saved = this.findVersion(capabilityId, version)
     if (saved === null) throw new Error('prompt version vanished after insert')
@@ -147,7 +147,7 @@ export class PromptTemplate {
   }
 
   /** 覆盖草稿内容（不新增版本、不改发布态）；已发布版本冻结 → 400。 */
-  update(capabilityId: number, version: string, input: Omit<SavePromptInput, 'version'>, actor = 'admin'): PromptRow {
+  update(capabilityId: number, version: string, input: UpdatePromptInput, actor = 'admin'): PromptRow {
     if (this.findCapability(capabilityId) === null) {
       throw new CapabilityNotFoundError(`capability ${capabilityId} does not exist`)
     }
@@ -158,19 +158,16 @@ export class PromptTemplate {
     if (target.published) {
       throw new InvalidRequestError(`prompt version "${version}" is published; save a new draft instead`)
     }
+    parseSkillDocument(input.skillMd)
     this.db
       .prepare(
         `UPDATE biz_prompt
-            SET system_policy = ?, user_template = ?, description = ?, when_to_use = ?, examples = ?, output_contract = ?, updated_at = ?
+            SET skill_md = ?, user_template = ?, updated_at = ?
           WHERE id = ?`,
       )
       .run(
-        input.systemPolicy,
-        input.userTemplate,
-        input.description ?? '',
-        input.whenToUse ?? '',
-        input.examples ?? '',
-        input.outputContract ?? '',
+        input.skillMd,
+        input.userTemplate ?? '',
         this.now(),
         target.id,
       )
@@ -287,26 +284,18 @@ export class PromptTemplate {
   }
 
   /**
-   * 渲染 `userTemplate`：`{{var}}` 就地替换；缺失变量为空串。
+   * 渲染 `user_template`：`{{var}}` 就地替换；缺失变量为空串。
    * 只做单次替换，替换结果里再次出现的 `{{...}}` 不会被二次展开（防注入递归）。
+   * `SKILL.md` 正文不经过这里。
    */
   render(row: PromptRow, variables: Record<string, unknown>): string {
     return row.user_template.replace(PLACEHOLDER_RE, (_match, name: string) =>
       stringifyVariable(lookupPath(variables, name)))
   }
 
-  /**
-   * skill 式系统提示词：description / when_to_use / output_contract / examples + 硬约束。
-   * 空块跳过，避免把标题塞进空内容。
-   */
+  /** 运行时系统指令：SKILL.md 正文（frontmatter 之后），逐字保留、不做变量替换。 */
   systemText(row: PromptRow): string {
-    const blocks: string[] = []
-    if (row.description.trim() !== '') blocks.push(`## 能力说明\n${row.description.trim()}`)
-    if (row.when_to_use.trim() !== '') blocks.push(`## 适用场景\n${row.when_to_use.trim()}`)
-    if (row.output_contract.trim() !== '') blocks.push(`## 输出契约\n${row.output_contract.trim()}`)
-    if (row.examples.trim() !== '') blocks.push(`## 示例\n${row.examples.trim()}`)
-    if (row.system_policy.trim() !== '') blocks.push(`## 硬约束\n${row.system_policy.trim()}`)
-    return blocks.join('\n\n')
+    return parseSkillDocument(row.skill_md).body.trim()
   }
 
   private findCapability(capabilityId: number): { id: number } | null {

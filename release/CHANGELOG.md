@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.2-dev.20261228b（未发布开发版本）
+
+**提示词模板按通用 Skill 协议重构（2026-12-28，仅 dev；不保留向前兼容）**
+
+- **数据模型**：提示词模板版本由「自定义六字段」改为「通用 `SKILL.md`（YAML frontmatter 至少 `name` / `description`，后接 Markdown 正文）+ bridge 私有 `user_template`（运行期 `{{var}}` 模板）」。`biz_prompt` 新增 `skill_md` 列（schema v8 → v9，沿用迁移前备份）；旧 `system_policy` / `description` / `when_to_use` / `examples` / `output_contract` 列停用、不再读/写（旧行 `skill_md` 为空，不再可用；按约定不考虑向前兼容）。
+- **运行时语义**：系统指令取 `SKILL.md` frontmatter 之后的正文、trim 后原样使用；正文里的 `{{...}}` 保持字面量、不参与变量渲染（`form-mate` 示例输入里的占位符不会被替换）。`user_template` 继续由既有渲染器单次替换 `{{name}}` / `{{a.b}}`；`composeCapabilityPrompt` 顺序（系统指令 → 渲染后的 user_template → 上下文注入 → 用户输入）不变，上下文注入 v0.3 未改。
+- **校验**：新增 `src/shared/skill-doc.ts`，对齐 SkillRepository 的 `parseSkillMd` 约束（frontmatter 必填 `name` / `description`、name 正则与 64 字符上限、description 1024 码点、`SKILL.md` ≤ 512 KiB、可选字段类型等）；不合法返回 `InvalidRequestError`，不截断、不丢内容。
+- **管理面**：`POST /bizbridge/api/v1/admin/capabilities/prompt` 的 `save` / `update` 入参改为 `skillMd`、`userTemplate`；返回行包含 `skill_md`、`skill_name`、`skill_description`、`user_template`。管理台提示词弹窗改为「SKILL.md 编辑器 + 用户模板」；新建能力时自动生成的默认草稿是最小可解析 `SKILL.md`。
+- **能力包与发布脚本**：`capabilities/form-mate` 提示词迁为 `SKILL.md`（采用 SkillRepository 的 form-mate v2 内容）+ `prompt/user.md`（`user_template`）；`capability.json` 的 `prompt` 改为 `{ "skill": "SKILL.md", "user": "prompt/user.md" }`；`publish-capability.mjs` 按新字段上传 `skillMd` / `userTemplate`；版本标记 capability 2.19.0 / artifact 2.18.1 / prompt 2.8.0（尚未实际发布到桥）。
+- **测试与构建**：`npm run build` 成功（含管理台 Vite 构建）；`npm test` **535 / 535 pass**（新增 `skill-doc` 7 项、`biz-admin-api` 提示词 API 1 项；迁移/路由/上下文测试夹具同步改为 SKILL.md），0 fail。
+
 ## 0.2.2-dev.20261228（未发布开发版本）
 
 **适配 DSH 0.4.0-rc.1 尖端（2026-12-28，仅 dev，未合并 main、未打 tag、未发布）**

@@ -126,7 +126,7 @@ test('SPA 入口：三个路径都回单页且不缓存，登录态由前端探�
       assert.ok(res.body.length > 0, pathname)
     }
     // 页面壳不含模板原文与业务字段
-    for (const secret of ['systemPolicy', 'userTemplate', 'public_key', 'BEGIN PUBLIC KEY']) {
+    for (const secret of ['skillMd', 'userTemplate', 'public_key', 'BEGIN PUBLIC KEY']) {
       assert.doesNotMatch(readBizAdminHtml(h.assets), new RegExp(secret), secret)
     }
   } finally {

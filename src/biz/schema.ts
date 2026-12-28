@@ -13,7 +13,7 @@
 import { BizError } from '../shared/errors.ts'
 
 /** 当前 biz 层 schema 版本。新增一组表/列时 +1，并补一条 `BIZ_MIGRATIONS`。 */
-export const BIZ_SCHEMA_VERSION = 8
+export const BIZ_SCHEMA_VERSION = 9
 
 /**
  * 迁移只需要的最小连接面（`BridgeDb` 内部的 `DbConnection` 结构兼容）：
@@ -282,6 +282,12 @@ CREATE INDEX IF NOT EXISTS idx_biz_context_snapshot_session
   ON biz_context_snapshot(session_id);
 CREATE INDEX IF NOT EXISTS idx_biz_context_snapshot_created
   ON biz_context_snapshot(created_at);
+`,
+  9: `
+-- v9：提示词模板按通用 Skill 协议存储（SKILL.md 原文：frontmatter + 正文）。
+-- 旧版自定义提示词列（system_policy / user_template 以外的字段）不再使用，也不删除旧列。
+-- 旧行 skill_md 默认为空串，属于旧协议数据，不参与新运行时（本次不考虑向前兼容）。
+ALTER TABLE biz_prompt ADD COLUMN skill_md TEXT NOT NULL DEFAULT '';
 `,
 }
 

@@ -31,6 +31,7 @@ import {
 } from '../src/http/admin-api.ts'
 import { ArtifactTooLargeError, ForbiddenError, InvalidRequestError } from '../src/shared/errors.ts'
 import type { BridgeRuntime } from '../src/shared/runtime.ts'
+import { skillMd } from './skill-fixture.ts'
 
 interface FakeResponse {
   status: number
@@ -219,6 +220,65 @@ test('非 admin caller 调管理路由 → ForbiddenError', async () => {
       async () => handleAdminDispatch(h.runtime, CUSTOMER, '/bizbridge/api/v1/admin/capabilities', { action: 'list' }, fakeResponse() as never),
       (error: unknown) => error instanceof ForbiddenError,
     )
+  } finally {
+    cleanup(h)
+  }
+})
+
+test('提示词模板 API：新模型 skillMd + userTemplate 的保存、校验、发布、激活', async () => {
+  const h = makeHarness()
+  try {
+    const createRes = fakeResponse()
+    await handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities', {
+      action: 'create', slug: 'hello', name: '填表助手',
+    }, createRes as never)
+    const created = createRes.json() as {
+      capability: { id: number }
+      prompt: { version: string; skill_md: string; skill_name: string; published: boolean }
+    }
+    assert.equal(created.prompt.version, '1.0.0')
+    assert.equal(created.prompt.skill_name, 'hello')
+    assert.equal(created.prompt.published, false)
+    assert.match(created.prompt.skill_md, /^---\nname: "hello"\ndescription: /)
+
+    const saveRes = fakeResponse()
+    await handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities/prompt', {
+      action: 'save',
+      capabilityId: created.capability.id,
+      version: '1.1.0',
+      skillMd: skillMd('hello', '测试 Skill', '# 你好'),
+      userTemplate: 'biz={{bizId}}',
+    }, saveRes as never)
+    const saved = (saveRes.json() as {
+      prompt: { skill_md: string; skill_name: string; skill_description: string; user_template: string; published: boolean }
+    }).prompt
+    assert.equal(saved.skill_name, 'hello')
+    assert.equal(saved.skill_description, '测试 Skill')
+    assert.equal(saved.user_template, 'biz={{bizId}}')
+    assert.equal(saved.published, false)
+
+    await assert.rejects(
+      () => handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities/prompt', {
+        action: 'update',
+        capabilityId: created.capability.id,
+        version: '1.1.0',
+        skillMd: 'no frontmatter',
+        userTemplate: '',
+      }, fakeResponse() as never),
+      InvalidRequestError,
+    )
+
+    const publishRes = fakeResponse()
+    await handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities/prompt', {
+      action: 'publish', capabilityId: created.capability.id, version: '1.1.0',
+    }, publishRes as never)
+    assert.equal((publishRes.json() as { prompt: { published: boolean } }).prompt.published, true)
+
+    const activateRes = fakeResponse()
+    await handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities/prompt', {
+      action: 'activate', capabilityId: created.capability.id, version: '1.1.0',
+    }, activateRes as never)
+    assert.equal((activateRes.json() as { prompt: { version: string } }).prompt.version, '1.1.0')
   } finally {
     cleanup(h)
   }

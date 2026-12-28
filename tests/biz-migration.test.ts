@@ -17,6 +17,7 @@ import { BIZ_SCHEMA_VERSION, BIZ_MIGRATIONS, runBizMigrations, type MigratableDb
 import { CapabilityStore } from '../src/biz/capability-store.ts'
 import { PromptTemplate } from '../src/biz/prompt-template.ts'
 import { BizError } from '../src/shared/errors.ts'
+import { skillMd } from './skill-fixture.ts'
 
 /** 全部 `biz_*` 表（v3 起新增 grant 与 capability_version，测试要跟着 schema 演进）。 */
 const BIZ_TABLES = [
@@ -161,8 +162,8 @@ test('v7：历史被能力版本引用的提示词补发布态，未引用的草
       try {
         const capability = new CapabilityStore(db).create({ slug: 'chat' })
         const prompts = new PromptTemplate(db)
-        prompts.save(capability.id, { version: '1.0.0', systemPolicy: '引用版', userTemplate: 't' })
-        prompts.save(capability.id, { version: '1.0.1', systemPolicy: '草稿', userTemplate: 't' })
+        prompts.save(capability.id, { version: '1.0.0', skillMd: skillMd('chat', '测试 Skill', '引用版'), userTemplate: 't' })
+        prompts.save(capability.id, { version: '1.0.1', skillMd: skillMd('chat', '测试 Skill', '草稿'), userTemplate: 't' })
         // 历史发布记录：能力版本 2.0.0 引用提示词 1.0.0（旧库中该模板仍 published=0）。
         new CapabilityStore(db).publishVersion({
           capabilityId: capability.id,
@@ -178,6 +179,7 @@ test('v7：历史被能力版本引用的提示词补发布态，未引用的草
       const conn = new DatabaseSync(path)
       try {
         conn.exec('UPDATE biz_prompt SET published = 0')
+        conn.exec('ALTER TABLE biz_prompt DROP COLUMN skill_md')
         conn.exec('PRAGMA user_version = 6')
       } finally {
         conn.close()

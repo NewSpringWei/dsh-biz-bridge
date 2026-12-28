@@ -1,8 +1,9 @@
 /**
- * v3 `PromptTemplate` 测试：版本号由使用者填写（三段式），skill 化字段随版本保存。
+ * `PromptTemplate` 测试：提示词模板版本 = SKILL.md（通用 Skill 协议）+ bridge 私有 user_template。
  *
- * 验收门：同能力同版本重复 → 400；只增不删；草稿可编辑、已发布冻结、多个已发布可共存；
- * 渲染只做 {{var}} / {{a.b}} 替换、缺失变量为空串、不做二次展开；
+ * 验收门：同能力同版本重复 → 400；SKILL.md 不合法 → 400；只增不删；
+ * 草稿可编辑、已发布冻结、多个已发布可共存；系统指令取正文、不做变量替换；
+ * user_template 只做 {{var}} / {{a.b}} 单次替换、缺失变量为空串、不做二次展开；
  * 能力/版本不存在分别 404/400。
  */
 
@@ -12,6 +13,7 @@ import { BridgeDb } from '../src/core/db.ts'
 import { CapabilityStore } from '../src/biz/capability-store.ts'
 import { PromptTemplate } from '../src/biz/prompt-template.ts'
 import { CapabilityNotFoundError, InvalidRequestError } from '../src/shared/errors.ts'
+import { skillMd } from './skill-fixture.ts'
 
 function open(): {
   db: BridgeDb
@@ -23,26 +25,24 @@ function open(): {
   return { db, prompts: new PromptTemplate(db), capabilityId: capability.id }
 }
 
-const BASE = { systemPolicy: 'be brief', userTemplate: 'hi {{name}}' }
+const BASE = { skillMd: skillMd('chat', '测试 Skill'), userTemplate: 'hi {{name}}' }
 
-test('save：三段式版本、skill 字段落库，默认未发布', () => {
+test('save：SKILL.md 原文与 user_template 落库，默认未发布，派生 name/description', () => {
   const { db, prompts, capabilityId } = open()
   try {
+    const md = skillMd('chat', '助手说明', '# 标题\n\n正文 {{bizId}}')
     const v1 = prompts.save(capabilityId, {
       ...BASE,
       version: '1.0.0',
-      description: '填表助手',
-      whenToUse: '页面有表单且用户要求回填时',
-      examples: '示例一',
-      outputContract: '{\"fields\":{}}',
+      skillMd: md,
+      userTemplate: 'hi {{name}}',
     })
     assert.equal(v1.version, '1.0.0')
     assert.equal(v1.published, false)
-    assert.equal(v1.system_policy, 'be brief')
-    assert.equal(v1.description, '填表助手')
-    assert.equal(v1.when_to_use, '页面有表单且用户要求回填时')
-    assert.equal(v1.examples, '示例一')
-    assert.equal(v1.output_contract, '{"fields":{}}')
+    assert.equal(v1.skill_md, md)
+    assert.equal(v1.skill_name, 'chat')
+    assert.equal(v1.skill_description, '助手说明')
+    assert.equal(v1.user_template, 'hi {{name}}')
     const v2 = prompts.save(capabilityId, { ...BASE, version: '1.0.1', userTemplate: 'hi again' })
     assert.equal(v2.version, '1.0.1')
     assert.deepEqual(prompts.list(capabilityId).map(row => row.version), ['1.0.1', '1.0.0'])
@@ -51,13 +51,28 @@ test('save：三段式版本、skill 字段落库，默认未发布', () => {
   }
 })
 
-test('save：版本号非法或重复 → InvalidRequestError；能力不存在 → 404', () => {
+test('save：版本号非法、重复或 SKILL.md 不合法 → InvalidRequestError；能力不存在 → 404', () => {
   const { db, prompts, capabilityId } = open()
   try {
     assert.throws(() => prompts.save(capabilityId, { ...BASE, version: '1' }), InvalidRequestError)
     prompts.save(capabilityId, { ...BASE, version: '1.0.0' })
     assert.throws(() => prompts.save(capabilityId, { ...BASE, version: '1.0.0' }), InvalidRequestError)
+    const invalidDocs = [
+      'no frontmatter at all',
+      '---\nname: Bad Name\ndescription: x\n---\n\nbody\n',
+      '---\nname: chat\ndescription: ""\n---\n\nbody\n',
+      '---\nname: [broken\ndescription: x\n---\n\nbody\n',
+      '---\nname: chat\ndescription: x\n---\n\nbody\n'.repeat(0) + '---\ndescription: x\n---\nbody\n',
+    ]
+    invalidDocs.forEach((doc, index) => {
+      assert.throws(
+        () => prompts.save(capabilityId, { version: '1.0.' + (index + 1), skillMd: doc, userTemplate: '' }),
+        InvalidRequestError,
+        doc,
+      )
+    })
     assert.throws(() => prompts.save(999, { ...BASE, version: '1.0.0' }), CapabilityNotFoundError)
+    assert.deepEqual(prompts.list(capabilityId).map(row => row.version), ['1.0.0'])
   } finally {
     db.close()
   }
@@ -114,12 +129,13 @@ test('resolvePublished：未发布返回 null', () => {
   }
 })
 
-test('render：{{var}} 替换、缺失为空串、a.b 嵌套取值', () => {
+test('render：user_template 的 {{var}} 替换、缺失为空串、a.b 嵌套取值；SKILL.md 正文不被替换', () => {
   const { db, prompts, capabilityId } = open()
   try {
     const row = prompts.save(capabilityId, {
       ...BASE,
       version: '1.0.0',
+      skillMd: skillMd('chat', '测试 Skill', '正文 {{bizId}} 与 {{payload}} 保持字面量'),
       userTemplate: '客户 {{customer.name}} 下单 {{orderId}}，备注：{{note}}！',
     })
     const text = prompts.render(row, {
@@ -132,6 +148,7 @@ test('render：{{var}} 替换、缺失为空串、a.b 嵌套取值', () => {
       prompts.render(row, { customer: { name: 1 }, orderId: true, note: { a: 1 } }),
       '客户 1 下单 true，备注：{"a":1}！',
     )
+    assert.equal(prompts.systemText(row), '正文 {{bizId}} 与 {{payload}} 保持字面量')
   } finally {
     db.close()
   }
@@ -147,22 +164,18 @@ test('render：单次替换，不展开替换结果里的占位符（防递归�
   }
 })
 
-test('systemText：systemPolicy 与 skill 段落拼接', () => {
+test('systemText：只取 SKILL.md 正文（不含 frontmatter、trim），原文占位符与 Markdown 不变', () => {
   const { db, prompts, capabilityId } = open()
   try {
-    const row = prompts.save(capabilityId, {
-      ...BASE,
-      version: '1.0.0',
-      systemPolicy: '你是填表助手。',
-      description: '把页面表单交给模型回填',
-      whenToUse: '用户要求填表时',
-      outputContract: '输出 JSON',
-    })
-    const text = prompts.systemText(row)
-    assert.ok(text.includes('你是填表助手。'))
-    assert.ok(text.includes('把页面表单交给模型回填'))
-    assert.ok(text.includes('用户要求填表时'))
-    assert.ok(text.includes('输出 JSON'))
+    const md = '---\nname: chat\ndescription: 说明\n---\n\n# 标题\n\n## 硬约束\npolicy\n\n示例：{{bizId}}\n'
+    const row = prompts.save(capabilityId, { ...BASE, version: '1.0.0', skillMd: md })
+    assert.equal(prompts.systemText(row), '# 标题\n\n## 硬约束\npolicy\n\n示例：{{bizId}}')
+    // 模拟旧协议遗留行：skill_md 为空，运行时应以 InvalidRequestError 明确拒绝，而不是静默给空指令。
+    db.prepare('UPDATE biz_prompt SET skill_md = ? WHERE id = ?').run('', row.id)
+    const stale = prompts.findVersion(capabilityId, '1.0.0')
+    assert.ok(stale !== null)
+    assert.equal(stale.skill_name, '')
+    assert.throws(() => prompts.systemText(stale), InvalidRequestError)
   } finally {
     db.close()
   }
@@ -172,11 +185,17 @@ test('update：仅草稿可编辑；已发布版本冻结 → 400', () => {
   const { db, prompts, capabilityId } = open()
   try {
     const saved = prompts.save(capabilityId, { ...BASE, version: '1.0.0', userTemplate: 'old' })
-    const updated = prompts.update(capabilityId, '1.0.0', { systemPolicy: '硬约束', userTemplate: 'new {{name}}' })
+    const newMd = skillMd('chat', '已改写', '## 硬约束\n新的正文')
+    const updated = prompts.update(capabilityId, '1.0.0', { skillMd: newMd, userTemplate: 'new {{name}}' })
     assert.equal(updated.id, saved.id)
+    assert.equal(updated.skill_md, newMd)
+    assert.equal(updated.skill_description, '已改写')
     assert.equal(updated.user_template, 'new {{name}}')
-    assert.equal(updated.system_policy, '硬约束')
     assert.ok(typeof updated.updated_at === 'string' && updated.updated_at !== '')
+    assert.throws(
+      () => prompts.update(capabilityId, '1.0.0', { skillMd: 'not a skill doc', userTemplate: 'x' }),
+      InvalidRequestError,
+    )
     prompts.publish(capabilityId, '1.0.0')
     assert.throws(() => prompts.update(capabilityId, '1.0.0', { ...BASE }), InvalidRequestError)
     assert.throws(() => prompts.update(capabilityId, '9.9.9', { ...BASE }), InvalidRequestError)
@@ -211,6 +230,7 @@ test('findVersion：按版本取回；不存在为 null', () => {
   try {
     prompts.save(capabilityId, { ...BASE, version: '1.0.0', userTemplate: 't' })
     assert.equal(prompts.findVersion(capabilityId, '1.0.0')?.user_template, 't')
+    assert.equal(prompts.findVersion(capabilityId, '1.0.0')?.skill_name, 'chat')
     assert.equal(prompts.findVersion(capabilityId, '9.9.9'), null)
   } finally {
     db.close()

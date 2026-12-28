@@ -39,6 +39,7 @@ import {
   NORMAL_TEXT,
   TOOL_ERROR_TEXT,
 } from '../tools/context-test-server/scenarios.ts'
+import { skillMd } from './skill-fixture.ts'
 
 const SERVER_SCRIPT = fileURLToPath(new URL('../tools/context-test-server/server.ts', import.meta.url))
 const LISTENING_PREFIX = 'CONTEXT_TEST_SERVER_LISTENING '
@@ -246,7 +247,7 @@ function makeHarness(serverOrigin: string, options: HarnessOptions = {}): Harnes
   artifactStore.publish(capability.id, '1.0.0')
   promptTemplate.save(capability.id, {
     version: '1.0.0',
-    systemPolicy: 'policy',
+    skillMd: skillMd('hello', '测试 Skill', '## 硬约束\npolicy'),
     userTemplate: 'biz={{bizId}}',
   })
   promptTemplate.publish(capability.id, '1.0.0')

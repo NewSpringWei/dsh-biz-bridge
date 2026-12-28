@@ -2,7 +2,7 @@
 /**
  * 能力发布脚本：把一个能力包（capabilities/<slug>/）发布到桥接系统。
  *
- * 能力包 = capability.json（元数据与版本）+ prompt/（提示词源）+ sdk/（浏览器端源码）。
+ * 能力包 = capability.json（元数据与版本）+ SKILL.md（通用 Skill 文档）+ 运行期用户模板 + sdk/（浏览器端源码）。
  * 发布后运行时才认识这个能力：能力记录 + 制品（sdk.js）+ 提示词 + 能力版本指针。
  *
  * 用法：
@@ -78,29 +78,9 @@ function readCapFile(relative) {
   return existsSync(full) ? readFileSync(full, "utf8") : ""
 }
 
-/** 提示词六列：examples 允许字符串或数组（数组按段落拼接）。 */
-function examplesText(value) {
-  if (value === undefined || value === null) return ""
-  if (typeof value === "string") return value
-  if (Array.isArray(value)) {
-    return value.map((item) => (typeof item === "string" ? item : JSON.stringify(item, null, 2))).join("\n\n")
-  }
-  return JSON.stringify(value, null, 2)
-}
-
 const promptFiles = meta.prompt ?? {}
-const systemPolicy = readCapFile(promptFiles.system).trim()
-const userTemplate = readCapFile(promptFiles.user).trim()
-let skill = {}
-const skillRaw = readCapFile(promptFiles.skill).trim()
-if (skillRaw !== "") {
-  try {
-    skill = JSON.parse(skillRaw)
-  } catch (error) {
-    console.error("prompt/skill.json 不是合法 JSON：" + error.message)
-    process.exit(2)
-  }
-}
+const skillMd = promptFiles.skill ? readCapFile(promptFiles.skill) : ""
+const userTemplate = promptFiles.user ? readCapFile(promptFiles.user).trim() : ""
 
 console.log("能力包：" + capDir)
 console.log("  能力 " + meta.slug + "（" + meta.name + "）")
@@ -232,18 +212,14 @@ if (bytes !== null) {
 }
 
 // ⑥ 保存并发布提示词
-if (args.skipPrompt !== true && (systemPolicy !== "" || userTemplate !== "")) {
+if (args.skipPrompt !== true && (skillMd.trim() !== "" || userTemplate !== "")) {
   try {
     await call("/capabilities/prompt", {
       action: "save",
       capabilityId: capability.id,
       version: promptVersion,
-      systemPolicy,
+      skillMd,
       userTemplate,
-      description: skill.description ?? meta.description ?? "",
-      whenToUse: skill.whenToUse ?? "",
-      examples: examplesText(skill.examples),
-      outputContract: skill.outputContract ?? "",
     })
     console.log("· 提示词 " + promptVersion + " 已保存")
   } catch (error) {
@@ -258,7 +234,7 @@ if (args.skipPrompt !== true && (systemPolicy !== "" || userTemplate !== "")) {
     else throw error
   }
 } else {
-  console.log("跳过提示词（--skip-prompt 或能力包没有 prompt 文件）")
+  console.log("跳过提示词（--skip-prompt 或能力包没有 SKILL.md/用户模板）")
 }
 
 // ⑦ 发布能力版本：记录这一版指向的制品 / 提示词版本，运行时按指针取

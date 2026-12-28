@@ -17,10 +17,9 @@ capabilities/
 ├── form-mate/                     # 能力包：一个目录 = 一个能力
 │   ├── capability.json            # 元数据：slug / 名称 / 认证模式 / 版本 / 构建入口
 │   ├── README.md                  # 接入文档（给业务系统看）
-│   ├── prompt/                    # 提示词源，对应 biz_prompt 的六列
-│   │   ├── system.md              #   systemPolicy：角色、规则、输出契约
-│   │   ├── user.md                #   userTemplate：{{bizId}} / {{payload}} 渲染
-│   │   └── skill.json             #   description / whenToUse / outputContract / examples
+│   ├── SKILL.md                   # 静态系统指令：通用 Skill 协议（YAML frontmatter + Markdown 正文）
+│   ├── prompt/
+│   │   └── user.md                # 运行期用户模板：{{bizId}} / {{payload}} 渲染（bridge 私有）
 │   └── sdk/                       # 浏览器端源码与构建（三层结构）
 │       ├── src/index.js           #   装配点：读 script data 与钩子，装配并挂载实例
 │       ├── src/protocol/          #   协议层：BFF 组包 / SSE / 上传 / 错误码，不含 UI
@@ -34,7 +33,7 @@ capabilities/
 
 能力包内的目录按需增加：脚本工具、MCP server 配置、RAG 素材、静态资源都可以放在
 能力目录下，按包自身的方式组织。**包里有什么，能力就能做什么**——发布脚本只认识 `capability.json`
-声明的构建入口与提示词文件。
+声明的构建入口、`SKILL.md` 与运行期用户模板。
 
 ## 发布
 
@@ -60,6 +59,10 @@ node scripts/publish-capability.mjs --slug form-mate
 缺省版本取 `capability.json` 的 `versions` 字段——它记录「当前已发布」的那一组版本；
 发布新版本时用 `--version` 显式指定，发布成功后再把 `versions` 更新为这一组。
 
+> 提示词模板采用通用 Skill 协议：`SKILL.md`（YAML frontmatter 至少含 `name` / `description`，后接
+> Markdown 正文）原样保存为 `biz_prompt.skill_md`；运行时系统指令取 frontmatter 之后的正文，正文内
+> 的 `{{...}}` 保持字面量、不做变量渲染。运行期 `user_template` 独立保存并渲染 `{{bizId}}` / `{{payload}}`
+> 等变量，与 `SKILL.md` 同属一个提示词版本。
 > 提示词模板分**草稿 / 已发布 / 生效**三态：脚本对草稿执行保存/更新后发布并设为生效；
 > **已发布**模板内容冻结、不能再改（重复发布会提示已是发布态并跳过），要改提示词需给新的
 > `--prompt-version`（或 `--version`）发一个新模板版本。SDK 制品同样按版本落盘；

@@ -26,6 +26,7 @@ import {
   SdkFingerprintMismatchError,
 } from '../src/shared/errors.ts'
 import type { BridgeRuntime } from '../src/shared/runtime.ts'
+import { skillMd } from './skill-fixture.ts'
 
 const SDK_BYTES = Buffer.from('window.__cap = function(){}\n')
 const SDK_SHA = createHash('sha256').update(SDK_BYTES).digest('hex')
@@ -77,7 +78,7 @@ function makeHarness(): Harness {
   const capability = capabilityStore.create({ slug: 'hello', name: '填表助手' })
   artifactStore.upload({ slug: 'hello', version: '1.0.0', fileName: 'sdk.js', bytes: SDK_BYTES })
   artifactStore.publish(capability.id, '1.0.0')
-  promptTemplate.save(capability.id, { version: '1.0.0', systemPolicy: 'p', userTemplate: '{{bizId}}' })
+  promptTemplate.save(capability.id, { version: '1.0.0', skillMd: skillMd('hello', '测试 Skill', 'p'), userTemplate: '{{bizId}}' })
   promptTemplate.publish(capability.id, '1.0.0')
   capabilityGrantStore.grant({ capabilityId: capability.id, clientId: 'acme' })
 

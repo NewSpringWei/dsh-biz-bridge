@@ -999,13 +999,18 @@ bridge 私有的运行期模板，支持 `{{bizId}}`、`{{sessionId}}`、`{{payl
 列表/详情返回行包含 `skill_md`、`skill_name`、`skill_description`、`user_template` 等字段。
 
 **技能仓库远程获取（0.2.2 dev）**：`capabilities/prompt` 另支持以下管理动作，均由 bridge 后端代理
-请求 SkillRepository 对外只读 API（配置 `biz.skillRepository.baseUrl`，默认空 = 未启用）：
+请求 SkillRepository 对外只读 API。技能仓库地址/超时有两层来源：profile 的 `biz.skillRepository`
+是部署默认（默认空 = 未启用）；管理台保存的覆盖值落 `biz_setting`（schema v11）并优先于 profile，
+可即时切换、留空覆盖 = 停用、重置 = 回到 profile 默认：
 
 | action | 入参 | 说明 |
 |--------|------|------|
-| `remote-list` | 无 | 返回 `{configured, baseUrl, items}`；`items` 为远程对外可见（已启用且有发布）的 Skill 摘要：`name` / `description` / `version`（远程整数发布版本）/ `updatedAt`（Unix 毫秒）/ `sha512` / `downloadUrl`。未配置时 `configured:false, items:[]`，不发远程请求 |
+| `remote-list` | 无 | 返回 `{configured, baseUrl, timeoutMs, source, profile, items}`（`source`: `'database'` / `'profile'` / `'none'`）；`items` 为远程对外可见（已启用且有发布）的 Skill 摘要：`name` / `description` / `version`（远程整数发布版本）/ `updatedAt`（Unix 毫秒）/ `sha512` / `downloadUrl`。未配置时 `configured:false, items:[]`，不发远程请求 |
 | `remote-detail` | `name`（远程 Skill 名） | 返回 `{configured, baseUrl, item}`；`item.content` 为远程当前发布快照的 `SKILL.md` 全文，内容先按本地 Skill 协议校验（不合法 → 400） |
 | `remote-import` | `capabilityId`、`name`、`version`（本地三段式**新**版本号）、可选 `userTemplate` | 拉取远程当前发布快照并生成本地**草稿**：不发布、不生效、不覆盖任何已有版本；`userTemplate` 未传时沿用该能力当前生效版本的 `user_template`（其次最近已发布/最新草稿/空） |
+| `remote-config-get` | 无 | 返回 `{config: {configured, baseUrl, timeoutMs, source, profile: {baseUrl, timeoutMs}}}`；`source` 为 `'database'`（管理台覆盖）/`'profile'`/`'none'` |
+| `remote-config-set` | `baseUrl`（字符串，留空 = 在覆盖层显式停用）、`timeoutMs`（100–60000，缺省 5000） | 校验 http(s) URL（不含 userinfo/query/hash）后写入 `biz_setting` 覆盖并即时生效；审计 `skillRepository.config.saved`；返回 `{config}` |
+| `remote-config-reset` | 无 | 清除管理台覆盖，回退 profile 默认；审计 `skillRepository.config.cleared`；返回 `{config}` |
 
 远程导入的来源字段随 `list` / `save` / `update` / `remote-import` 返回行一起返回：
 `source_kind`（`'skill-repository'` 或空）、`source_name`、`source_version`（远程整数版本）、`source_sha512`、
@@ -1013,6 +1018,7 @@ bridge 私有的运行期模板，支持 `{{bizId}}`、`{{sessionId}}`、`{{payl
 `source_modified`（本地编辑后与导入快照不一致时为 `true`）。来源是导入时的快照元数据，本地编辑不改写它；
 `save` / `update` 不接受来源参数。远程网络失败、超时、非 2xx、非法 JSON/结构或响应超限统一映射为
 `502 E_SKILL_REPOSITORY_UNAVAILABLE`；未配置或入参/远程内容非法为 `400 INVALID_REQUEST`。
+覆盖配置在每次管理台远程请求时读取，即时生效；覆盖值持久化在 SQLite，重启后仍保留。profile 配置始终作为「恢复默认」的回退值。
 历史经验与限制：远程只提供**当前**发布版本（无历史版本接口），远程列表无搜索/分页；筛选在管理台已拉取列表上做。
 运行时不实时访问技能仓库，生效模板始终来自 bridge 本地 SQLite。
 
@@ -1100,7 +1106,7 @@ bridge 私有的运行期模板，支持 `{{bizId}}`、`{{sessionId}}`、`{{payl
 | 端点 | 动作 |
 |------|------|
 | `/admin/capabilities` | `list` / `get` / `create` / `update` / `publish` / `activate` / `versions` / `disable` / `delete` |
-| `/admin/capabilities/prompt` | `list` / `save`（新建草稿）/ `update`（仅草稿）/ `publish` / `activate`（仅已发布）/ `resolve`（按运行时顺序解析生效模板）/ `remote-list` / `remote-detail`（技能仓库只读代理）/ `remote-import`（从技能仓库导入为内部草稿） |
+| `/admin/capabilities/prompt` | `list` / `save`（新建草稿）/ `update`（仅草稿）/ `publish` / `activate`（仅已发布）/ `resolve`（按运行时顺序解析生效模板）/ `remote-list` / `remote-detail`（技能仓库只读代理）/ `remote-import`（从技能仓库导入为内部草稿）/ `remote-config-get` / `remote-config-set` / `remote-config-reset`（管理台覆盖技能仓库地址与超时） |
 | `/admin/capabilities/artifact/publish` | 制品直传：`publish`（上传并登记）/ `activate` / `rollback` |
 | `/admin/capabilities/artifact/list` | 列出某能力的制品版本；下载为 **GET** `/admin/capabilities/artifact/download?id=…`，认证是 admin 会话 Cookie（非 RSA scope），且仅本机/内网来源 + 同源请求可访问 |
 | `/admin/capabilities/grants` | 客户端分配：`list` / `grant` / `revoke` |

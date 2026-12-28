@@ -187,7 +187,7 @@ export default function Capabilities() {
 
       <Drawer
         title={detail === null ? '能力详情' : `${detail.name || detail.slug} · ${detail.slug}`}
-        size="80%"
+        width="100vw"
         open={detail !== null}
         onClose={() => setDetail(null)}
         destroyOnHidden

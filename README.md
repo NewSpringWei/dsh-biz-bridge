@@ -75,7 +75,7 @@ dsh plugin --profile bizbridge add ./release/dsh-biz-bridge-0.2.2.tgz
 - `webServer.host / port`（默认 `127.0.0.1:42731`；改端口就改这一行）
 - **LLM 默认模型**（`agent-default-model` 行）与 **API Key**（放 `<DSH_HOME>/.credentials.yaml`，或启动环境变量）
 - `biz.adminPasswordHash`（管理台登录用；**空 = 管理台不开放密码登录**）
-- `biz.skillRepository.baseUrl`（可选；如 `http://127.0.0.1:8080/api/app/v1`）：启用管理台「从技能仓库导入」；**空 = 不启用**（默认）。只读 SkillRepository 对外 API，导入只生成内部草稿，不自动发布/生效
+- `biz.skillRepository.baseUrl`（可选；如 `http://127.0.0.1:8080/api/app/v1`）：启用管理台「从技能仓库导入」；**空 = 不启用**（默认）。也可在管理台「从技能仓库导入」面板顶部直接配置并保存（覆盖值存 SQLite，优先于 profile，可一键恢复 profile 默认）。只读 SkillRepository 对外 API，导入只生成内部草稿，不自动发布/生效
 
 生成管理员密码哈希（把输出整行填进 `adminPasswordHash`）：
 

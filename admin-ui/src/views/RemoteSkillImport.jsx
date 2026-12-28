@@ -1,8 +1,9 @@
 /**
  * 从技能仓库（SkillRepository 对外只读 API）浏览并导入 Skill 为 bridge 内部草稿。
  *
- * - 由 bridge 后端代理请求（不依赖浏览器 CORS）；baseUrl 来自 profile 配置
- *   biz.skillRepository.baseUrl，默认未启用。
+ * - 由 bridge 后端代理请求（不依赖浏览器 CORS）；技能仓库地址/超时可在本面板顶部配置：
+ *   保存后写入桥接数据库（biz_setting，schema v11）并即时生效；未覆盖时使用 profile 的
+ *   biz.skillRepository 配置；地址留空 = 停用远程导入。
  * - 仅展示远程当前对外可见（已启用且有发布）的 Skill；远程不提供历史版本与搜索，
  *   这里的搜索只是在已拉取的列表上做本地筛选。
  * - 导入只生成内部草稿（不发布、不生效、不覆盖已有版本）；user_template 由后端沿用
@@ -21,12 +22,16 @@ import { suggestNextVersion, validateVersion } from './skillEditorModel'
 const { Text } = Typography
 
 const MONO_FONT = 'ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace'
+const DEFAULT_TIMEOUT_MS = 5000
 
 export default function RemoteSkillImport({ open, capability, prompts = [], onClose, onImported }) {
   const [messageApi, holder] = message.useMessage()
   const [loading, setLoading] = useState(false)
-  const [configured, setConfigured] = useState(false)
-  const [baseUrl, setBaseUrl] = useState('')
+  const [config, setConfig] = useState(null)
+  const [baseUrlInput, setBaseUrlInput] = useState('')
+  const [timeoutMsInput, setTimeoutMsInput] = useState(String(DEFAULT_TIMEOUT_MS))
+  const [configBusy, setConfigBusy] = useState('')
+  const [configError, setConfigError] = useState('')
   const [items, setItems] = useState([])
   const [error, setError] = useState('')
   const [search, setSearch] = useState('')
@@ -41,13 +46,31 @@ export default function RemoteSkillImport({ open, capability, prompts = [], onCl
   const detailSeq = useRef(0)
 
   const localVersions = useMemo(() => prompts.map((item) => item.version), [prompts])
+  const configured = config?.configured === true
 
   const importedFor = (item) => prompts.find((local) => local.source_kind === 'skill-repository'
     && local.source_name === item.name
     && Number(local.source_version) === Number(item.version)
     && local.source_sha512 === item.sha512) ?? null
 
-  const selectItem = async (name, sourceItems = items) => {
+  const applyConfig = (next) => {
+    if (next === null || next === undefined) return
+    const normalized = {
+      configured: next.configured === true,
+      baseUrl: String(next.baseUrl ?? ''),
+      timeoutMs: Number(next.timeoutMs ?? DEFAULT_TIMEOUT_MS),
+      source: String(next.source ?? 'none'),
+      profile: {
+        baseUrl: String(next.profile?.baseUrl ?? ''),
+        timeoutMs: Number(next.profile?.timeoutMs ?? DEFAULT_TIMEOUT_MS),
+      },
+    }
+    setConfig(normalized)
+    setBaseUrlInput(normalized.baseUrl)
+    setTimeoutMsInput(String(normalized.timeoutMs))
+  }
+
+  const selectItem = async (name) => {
     const seq = ++detailSeq.current
     setSelectedName(name)
     setDetailError('')
@@ -77,27 +100,34 @@ export default function RemoteSkillImport({ open, capability, prompts = [], onCl
     }
   }
 
+  const loadConfigOnce = async () => {
+    try {
+      const payload = await api('/capabilities/prompt', { action: 'remote-config-get' })
+      applyConfig(payload?.config)
+    } catch {
+      // 配置读取失败不阻断：下方的 remote-list 或配置栏错误会提示
+    }
+  }
+
   const loadList = async (selectFirst) => {
     setLoading(true)
     setError('')
     try {
       const payload = await api('/capabilities/prompt', { action: 'remote-list' })
+      applyConfig(payload)
       const ready = payload?.configured === true
       const list = Array.isArray(payload?.items) ? payload.items : []
-      setConfigured(ready)
-      setBaseUrl(String(payload?.baseUrl ?? ''))
       setItems(list)
       setSelectedName('')
       setDetail(null)
       setDetailError('')
       setImportError('')
-      if (selectFirst && ready && list.length > 0) void selectItem(list[0].name, list)
+      if (selectFirst && ready && list.length > 0) void selectItem(list[0].name)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
       setItems([])
       setSelectedName('')
       setDetail(null)
-      setConfigured(false)
     } finally {
       setLoading(false)
     }
@@ -113,7 +143,18 @@ export default function RemoteSkillImport({ open, capability, prompts = [], onCl
     setDetail(null)
     setSelectedName('')
     setLocalVersion('')
-    void loadList(true)
+    setError('')
+    setItems([])
+    setConfig(null)
+    setBaseUrlInput('')
+    setTimeoutMsInput(String(DEFAULT_TIMEOUT_MS))
+    setConfigBusy('')
+    setConfigError('')
+    const start = async () => {
+      await loadConfigOnce()
+      await loadList(true)
+    }
+    void start()
     return () => { detailSeq.current += 1 }
   }, [open])
 
@@ -141,7 +182,7 @@ export default function RemoteSkillImport({ open, capability, prompts = [], onCl
           <Text
             type="secondary"
             ellipsis
-            style={{ display: 'block', maxWidth: 280, fontSize: 12 }}
+            style={{ display: 'block', maxWidth: 300, fontSize: 12 }}
             title={record.description}
           >
             {record.description || '—'}
@@ -158,7 +199,7 @@ export default function RemoteSkillImport({ open, capability, prompts = [], onCl
     {
       title: '更新时间',
       dataIndex: 'updatedAt',
-      width: 150,
+      width: 160,
       render: (value) => <span className="biz-mono" style={{ fontSize: 12 }}>{formatLocalTime(new Date(value).toISOString())}</span>,
     },
   ]
@@ -190,7 +231,49 @@ export default function RemoteSkillImport({ open, capability, prompts = [], onCl
     }
   }
 
+  const saveConfig = async () => {
+    setConfigError('')
+    const trimmed = String(baseUrlInput).trim()
+    const timeoutRaw = String(timeoutMsInput).trim()
+    const timeoutMs = timeoutRaw === '' ? Number.NaN : Number(timeoutRaw)
+    if (!Number.isInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 60_000) {
+      setConfigError('超时必须是 100–60000 之间的整数（毫秒）')
+      return
+    }
+    setConfigBusy('save')
+    try {
+      const payload = await api('/capabilities/prompt', {
+        action: 'remote-config-set', baseUrl: trimmed, timeoutMs,
+      })
+      if (payload?.config) applyConfig(payload.config)
+      messageApi.success(trimmed === '' ? '已保存：技能仓库已停用（管理台覆盖）' : '技能仓库地址已保存')
+      await loadList(true)
+    } catch (cause) {
+      setConfigError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      setConfigBusy('')
+    }
+  }
+
+  const resetConfig = async () => {
+    setConfigError('')
+    setConfigBusy('reset')
+    try {
+      const payload = await api('/capabilities/prompt', { action: 'remote-config-reset' })
+      if (payload?.config) applyConfig(payload.config)
+      messageApi.success('已恢复 profile 默认技能仓库配置')
+      await loadList(true)
+    } catch (cause) {
+      setConfigError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      setConfigBusy('')
+    }
+  }
+
   const localAlready = detail !== null ? importedFor(detail) : null
+  const sourceLabel = config?.source === 'database'
+    ? '管理台覆盖（数据库）'
+    : (config?.source === 'profile' ? 'profile 配置' : '未配置')
 
   return (
     <>
@@ -204,16 +287,79 @@ export default function RemoteSkillImport({ open, capability, prompts = [], onCl
         )}
         open={open}
         onCancel={onClose}
-        width={1180}
+        width="100vw"
+        style={{ top: 0, paddingBottom: 0, maxWidth: '100vw', margin: 0 }}
+        styles={{
+          content: { borderRadius: 0, padding: 0 },
+          header: { padding: '14px 24px', marginBottom: 0 },
+          body: { padding: '16px 24px', height: 'calc(100vh - 92px)', overflowY: 'auto' },
+        }}
         footer={null}
         destroyOnHidden
         maskClosable={false}
-        styles={{ body: { maxHeight: 'calc(100vh - 170px)', overflowY: 'auto' } }}
       >
+        <div style={{ border: '1px solid rgba(0,0,0,0.08)', borderRadius: 8, padding: '10px 12px', background: '#fafafa', marginBottom: 12 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'flex-end' }}>
+            <div style={{ flex: '1 1 360px', minWidth: 260 }}>
+              <Text strong>技能仓库地址（对外只读 API 根）</Text>
+              <Input
+                aria-label="技能仓库地址"
+                value={baseUrlInput}
+                onChange={(event) => { setBaseUrlInput(event.target.value); setConfigError('') }}
+                placeholder="如 http://127.0.0.1:8080/api/app/v1（留空并保存 = 停用）"
+                style={{ marginTop: 4 }}
+                allowClear
+              />
+            </div>
+            <div>
+              <Text strong>超时（毫秒）</Text>
+              <Input
+                aria-label="技能仓库超时毫秒"
+                value={timeoutMsInput}
+                onChange={(event) => { setTimeoutMsInput(event.target.value); setConfigError('') }}
+                style={{ width: 112, marginTop: 4 }}
+                maxLength={5}
+              />
+            </div>
+            <Button
+              type="primary"
+              loading={configBusy === 'save'}
+              disabled={configBusy !== ''}
+              onClick={() => void saveConfig()}
+            >
+              保存并刷新
+            </Button>
+            <Button
+              loading={configBusy === 'reset'}
+              disabled={configBusy !== '' || config?.source !== 'database'}
+              onClick={() => void resetConfig()}
+            >
+              恢复 profile 默认
+            </Button>
+          </div>
+          {configError !== '' && (
+            <Alert type="error" showIcon style={{ marginTop: 8 }} title={configError} />
+          )}
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginTop: 8 }}>
+            <Text type="secondary" style={{ fontSize: 12 }}>
+              当前生效：{configured ? (config.baseUrl + ' · 超时 ' + config.timeoutMs + ' ms') : '未配置（空 = 不启用远程导入）'}
+            </Text>
+            <Tag color={config?.source === 'database' ? 'blue' : undefined}>{sourceLabel}</Tag>
+            {config?.source === 'database' && (
+              <Text type="secondary" style={{ fontSize: 12 }}>
+                profile 默认：{config.profile?.baseUrl || '（空）'}
+              </Text>
+            )}
+          </div>
+          <Text type="secondary" style={{ display: 'block', marginTop: 4, fontSize: 12 }}>
+            保存后写入桥接数据库（schema v11）并即时生效；「恢复 profile 默认」清除覆盖，回到 profile 的 biz.skillRepository 配置。
+            地址仅支持 http(s)，不能包含账号密码、query 或 hash。
+          </Text>
+        </div>
+
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
           <Space wrap size={[8, 4]}>
             <Text strong>技能仓库</Text>
-            {configured && <Text type="secondary" className="biz-mono" style={{ fontSize: 12 }}>{baseUrl}</Text>}
             {configured && <Text type="secondary">共 {items.length} 个对外可见 Skill</Text>}
           </Space>
           <Space wrap>
@@ -239,19 +385,11 @@ export default function RemoteSkillImport({ open, capability, prompts = [], onCl
             type="info"
             showIcon
             title="尚未配置技能仓库"
-            description={(
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                <span>
-                  在桥接 profile 的插件配置里设置 <span className="biz-mono">biz.skillRepository.baseUrl</span>，例如
-                  {' '}<span className="biz-mono">http://127.0.0.1:8080/api/app/v1</span>，保存后重启桥接即可从技能仓库浏览并导入。
-                </span>
-                <span>默认未启用远程获取；bridge 内的提示词模板与管理不受影响。</span>
-              </div>
-            )}
+            description="在上方填写技能仓库地址并点击「保存并刷新」，或在桥接 profile 配置 biz.skillRepository.baseUrl 后重启桥接。默认未启用远程获取；bridge 内的提示词模板与管理不受影响。"
           />
         )}
 
-        {loading && items.length === 0 && configured === false && error === '' && (
+        {loading && items.length === 0 && !configured && error === '' && (
           <div style={{ padding: '48px 0', textAlign: 'center' }}>
             <Spin tip="正在读取技能仓库列表…" />
           </div>
@@ -259,7 +397,7 @@ export default function RemoteSkillImport({ open, capability, prompts = [], onCl
 
         {configured && (
           <Row gutter={[16, 16]}>
-            <Col xs={24} lg={10}>
+            <Col xs={24} lg={9}>
               <Input
                 allowClear
                 prefix={<SearchOutlined />}
@@ -274,7 +412,7 @@ export default function RemoteSkillImport({ open, capability, prompts = [], onCl
                 columns={columns}
                 dataSource={filtered}
                 pagination={false}
-                scroll={{ y: 380 }}
+                scroll={{ y: 520 }}
                 rowSelection={{
                   type: 'radio',
                   selectedRowKeys: selectedName === '' ? [] : [selectedName],
@@ -298,7 +436,7 @@ export default function RemoteSkillImport({ open, capability, prompts = [], onCl
               </Text>
             </Col>
 
-            <Col xs={24} lg={14}>
+            <Col xs={24} lg={15}>
               {detailLoading && (
                 <div style={{ padding: '48px 0', textAlign: 'center' }}>
                   <Spin tip="正在读取远程 Skill 详情…" />
@@ -370,7 +508,7 @@ export default function RemoteSkillImport({ open, capability, prompts = [], onCl
                     readOnly
                     aria-label="远程 SKILL.md 原文"
                     value={detail.content}
-                    autoSize={{ minRows: 10, maxRows: 20 }}
+                    autoSize={{ minRows: 12, maxRows: 24 }}
                     style={{ fontFamily: MONO_FONT, fontSize: 12.5, background: '#fafafa' }}
                   />
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'flex-end', marginTop: 12 }}>

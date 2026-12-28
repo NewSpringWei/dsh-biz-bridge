@@ -37,6 +37,7 @@ import {
   SkillRepositoryUnavailableError,
 } from '../src/shared/errors.ts'
 import { SkillRepositoryClient } from '../src/biz/skill-repository.ts'
+import { SkillRepositorySettingsStore } from '../src/biz/skill-repository-settings.ts'
 import type { BridgeRuntime } from '../src/shared/runtime.ts'
 import { skillMd } from './skill-fixture.ts'
 
@@ -456,7 +457,20 @@ test('提示词模板 API：未配置技能仓库时 remote-list 返回 configur
     await handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities/prompt', {
       action: 'remote-list',
     }, listRes as never)
-    assert.deepEqual(listRes.json(), { configured: false, baseUrl: '', items: [] })
+    const unconfigured = listRes.json() as {
+      configured: boolean
+      baseUrl: string
+      items: unknown[]
+      source: string
+      timeoutMs: number
+      profile: { baseUrl: string; timeoutMs: number }
+    }
+    assert.equal(unconfigured.configured, false)
+    assert.equal(unconfigured.baseUrl, '')
+    assert.deepEqual(unconfigured.items, [])
+    assert.equal(unconfigured.source, 'none')
+    assert.equal(unconfigured.timeoutMs, 5000)
+    assert.deepEqual(unconfigured.profile, { baseUrl: '', timeoutMs: 5000 })
 
     await assert.rejects(() => handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities/prompt', {
       action: 'remote-detail', name: 'form-mate',
@@ -465,6 +479,132 @@ test('提示词模板 API：未配置技能仓库时 remote-list 返回 configur
       action: 'remote-import', capabilityId: 1, name: 'form-mate', version: '1.0.1',
     }, fakeResponse() as never), InvalidRequestError)
   } finally {
+    cleanup(h)
+  }
+})
+
+test('提示词模板 API：技能仓库地址可由管理台配置并持久化覆盖 profile，支持重置', async () => {
+  const h = makeHarness()
+  h.runtime.config.biz.skillRepository = { baseUrl: 'http://127.0.0.1:9/profile-default', timeoutMs: 4000 }
+  h.runtime.skillRepositorySettings = new SkillRepositorySettingsStore(h.db, { audit: h.runtime.auditLog })
+  let hits = 0
+  const server = createServer((_req, res) => {
+    hits += 1
+    const text = JSON.stringify({ schemaVersion: 1, generatedAt: 1, total: 0, data: [] })
+    res.writeHead(200, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(text) })
+    res.end(text)
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  assert.ok(address !== null && typeof address === 'object')
+  const baseUrl = `http://127.0.0.1:${address.port}/api/app/v1`
+  try {
+    const getRes = fakeResponse()
+    await handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities/prompt', {
+      action: 'remote-config-get',
+    }, getRes as never)
+    const initial = getRes.json() as {
+      config: {
+        configured: boolean
+        baseUrl: string
+        timeoutMs: number
+        source: string
+        profile: { baseUrl: string; timeoutMs: number }
+      }
+    }
+    assert.deepEqual(initial.config, {
+      configured: true,
+      baseUrl: 'http://127.0.0.1:9/profile-default',
+      timeoutMs: 4000,
+      source: 'profile',
+      profile: { baseUrl: 'http://127.0.0.1:9/profile-default', timeoutMs: 4000 },
+    })
+
+    await assert.rejects(() => handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities/prompt', {
+      action: 'remote-config-set', baseUrl: 'ftp://bad',
+    }, fakeResponse() as never), InvalidRequestError)
+    await assert.rejects(() => handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities/prompt', {
+      action: 'remote-config-set', baseUrl: 'http://127.0.0.1:9/x', timeoutMs: 50,
+    }, fakeResponse() as never), InvalidRequestError)
+    await assert.rejects(() => handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities/prompt', {
+      action: 'remote-config-set',
+    }, fakeResponse() as never), InvalidRequestError)
+
+    const setRes = fakeResponse()
+    await handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities/prompt', {
+      action: 'remote-config-set', baseUrl: ` ${baseUrl}/// `, timeoutMs: 2500,
+    }, setRes as never)
+    const saved = setRes.json() as {
+      config: {
+        configured: boolean
+        baseUrl: string
+        timeoutMs: number
+        source: string
+        profile: { baseUrl: string; timeoutMs: number }
+      }
+    }
+    assert.equal(saved.config.baseUrl, baseUrl)
+    assert.equal(saved.config.timeoutMs, 2500)
+    assert.equal(saved.config.source, 'database')
+    assert.equal(saved.config.configured, true)
+    assert.equal(saved.config.profile.baseUrl, 'http://127.0.0.1:9/profile-default')
+    assert.deepEqual(h.runtime.skillRepositorySettings.get(), { baseUrl, timeoutMs: 2500 })
+
+    // 数据库覆盖即时生效：remote-list 实际访问新地址（而非 profile 默认或注入的 client）。
+    const listRes = fakeResponse()
+    await handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities/prompt', {
+      action: 'remote-list',
+    }, listRes as never)
+    const listed = listRes.json() as { configured: boolean; baseUrl: string; source: string; items: unknown[] }
+    assert.equal(listed.configured, true)
+    assert.equal(listed.baseUrl, baseUrl)
+    assert.equal(listed.source, 'database')
+    assert.deepEqual(listed.items, [])
+    assert.equal(hits, 1)
+
+    // 写入空地址 = 在覆盖层显式停用（区别于重置为 profile 默认）。
+    const disableRes = fakeResponse()
+    await handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities/prompt', {
+      action: 'remote-config-set', baseUrl: '',
+    }, disableRes as never)
+    const disabled = disableRes.json() as {
+      config: {
+        configured: boolean
+        baseUrl: string
+        timeoutMs: number
+        source: string
+        profile: { baseUrl: string; timeoutMs: number }
+      }
+    }
+    assert.deepEqual(disabled.config, {
+      configured: false,
+      baseUrl: '',
+      timeoutMs: 5000,
+      source: 'database',
+      profile: { baseUrl: 'http://127.0.0.1:9/profile-default', timeoutMs: 4000 },
+    })
+    const listDisabled = fakeResponse()
+    await handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities/prompt', {
+      action: 'remote-list',
+    }, listDisabled as never)
+    assert.deepEqual((listDisabled.json() as { items: unknown[] }).items, [])
+    assert.equal(hits, 1)
+
+    // 重置：清除管理台覆盖，回到 profile 默认。
+    const resetRes = fakeResponse()
+    await handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities/prompt', {
+      action: 'remote-config-reset',
+    }, resetRes as never)
+    const reset = resetRes.json() as { config: { source: string; baseUrl: string } }
+    assert.equal(reset.config.source, 'profile')
+    assert.equal(reset.config.baseUrl, 'http://127.0.0.1:9/profile-default')
+    assert.equal(h.runtime.skillRepositorySettings.get(), null)
+
+    const actions = h.db.prepare("SELECT action FROM biz_audit WHERE action LIKE 'skillRepository.config.%'").all()
+    assert.equal(actions.length, 3)
+  } finally {
+    server.closeAllConnections?.()
+    await new Promise<void>((resolve) => server.close(() => resolve()))
     cleanup(h)
   }
 })

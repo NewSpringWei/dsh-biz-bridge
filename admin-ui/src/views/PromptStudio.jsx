@@ -461,7 +461,7 @@ export default function PromptStudio({ open, prompt, capability, prompts = [], a
         title={drawerTitle}
         open={open}
         onClose={requestClose}
-        width="min(1240px, 96vw)"
+        width="100vw"
         destroyOnHidden
         maskClosable={false}
         styles={{ body: { padding: 0, background: '#f5f6f8' }, header: { padding: '12px 20px' } }}

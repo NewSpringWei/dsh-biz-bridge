@@ -9,8 +9,8 @@ const { Text } = Typography
 export function Section({ title, hint, extra, children }) {
   return (
     <div>
-      <Flex justify="space-between" align="center" gap={8} style={{ marginBottom: 12 }}>
-        <Flex align="baseline" gap={8} wrap>
+      <Flex justify="space-between" align="flex-start" gap={12} style={{ marginBottom: 12 }}>
+        <Flex align="baseline" gap={8} wrap style={{ flex: 1, minWidth: 0 }}>
           <Text strong>{title}</Text>
           {hint ? (
             <Text type="secondary" style={{ fontSize: 12 }}>
@@ -18,7 +18,7 @@ export function Section({ title, hint, extra, children }) {
             </Text>
           ) : null}
         </Flex>
-        {extra ?? null}
+        {extra ? <div style={{ flexShrink: 0 }}>{extra}</div> : null}
       </Flex>
       {children}
     </div>

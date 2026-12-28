@@ -24,6 +24,7 @@ import {
 } from '../biz/context-contract.ts'
 import { buildDefaultSkillDocument, parseSkillDocument } from '../shared/skill-doc.ts'
 import { SkillRepositoryClient } from '../biz/skill-repository.ts'
+import { SKILL_REPOSITORY_TIMEOUT_MS } from '../shared/skill-repository-config.ts'
 import type { ContextSourceRow, ContextSourceSaveInput } from '../biz/context-store.ts'
 import type { BridgeRuntime } from '../shared/runtime.ts'
 import type { AuthScope } from '../shared/types.ts'
@@ -72,14 +73,44 @@ function clearSessionCookie(res: ServerResponse): void {
   res.setHeader('set-cookie', `${ADMIN_COOKIE_NAME}=; Path=/bizbridge; HttpOnly; SameSite=Lax; Max-Age=0`)
 }
 
-/** 取技能仓库只读客户端；测试 harness 或旧 runtime 未注入时按配置临时构建。 */
+/** 取技能仓库只读客户端：管理台覆盖（数据库）> profile/注入的客户端 > profile 配置临时构建。 */
 function skillRepositoryOf(runtime: BridgeRuntime): SkillRepositoryClient {
+  const stored = runtime.skillRepositorySettings?.get() ?? null
+  if (stored !== null) return new SkillRepositoryClient({ baseUrl: stored.baseUrl, timeoutMs: stored.timeoutMs })
   if (runtime.skillRepository !== undefined) return runtime.skillRepository
   const config = runtime.config?.biz?.skillRepository
   return new SkillRepositoryClient({
     baseUrl: config?.baseUrl ?? '',
-    timeoutMs: config?.timeoutMs ?? 5000,
+    timeoutMs: config?.timeoutMs ?? SKILL_REPOSITORY_TIMEOUT_MS.default,
   })
+}
+
+/** 管理台显示的技能仓库有效配置：数据库覆盖 > profile/注入客户端；profile 作为重置后的默认。 */
+function skillRepositoryConfigView(runtime: BridgeRuntime): {
+  configured: boolean
+  baseUrl: string
+  timeoutMs: number
+  source: 'database' | 'profile' | 'none'
+  profile: { baseUrl: string; timeoutMs: number }
+} {
+  const configuredProfile = runtime.config?.biz?.skillRepository
+  const injected = runtime.skillRepository
+  const profile = configuredProfile ?? {
+    baseUrl: injected?.baseUrl ?? '',
+    timeoutMs: injected?.timeoutMs ?? SKILL_REPOSITORY_TIMEOUT_MS.default,
+  }
+  const stored = runtime.skillRepositorySettings?.get() ?? null
+  const effective = stored ?? profile
+  const source: 'database' | 'profile' | 'none' = stored !== null
+    ? 'database'
+    : (profile.baseUrl !== '' ? 'profile' : 'none')
+  return {
+    configured: effective.baseUrl !== '',
+    baseUrl: effective.baseUrl,
+    timeoutMs: effective.timeoutMs,
+    source,
+    profile: { baseUrl: profile.baseUrl, timeoutMs: profile.timeoutMs },
+  }
 }
 
 /** 登录：body `{password}`（免签名，入口层直接调用）。 */
@@ -632,14 +663,41 @@ export async function handleAdminDispatch(
 
   if (pathname === '/bizbridge/api/v1/admin/capabilities/prompt') {
     const action = body.action ?? 'list'
+    if (action === 'remote-config-get') {
+      writeJson(res, 200, { config: skillRepositoryConfigView(runtime) })
+      return
+    }
+    if (action === 'remote-config-set') {
+      const settings = runtime.skillRepositorySettings
+      if (settings === undefined) throw new InvalidRequestError('skill repository settings are not available')
+      if (typeof body.baseUrl !== 'string') {
+        throw new InvalidRequestError('baseUrl must be a string (empty disables the skill repository)')
+      }
+      let timeoutMs: number | undefined
+      if (body.timeoutMs !== undefined) {
+        if (typeof body.timeoutMs !== 'number') throw new InvalidRequestError('timeoutMs must be a number')
+        timeoutMs = body.timeoutMs
+      }
+      settings.set({ baseUrl: body.baseUrl, timeoutMs }, actor)
+      writeJson(res, 200, { config: skillRepositoryConfigView(runtime) })
+      return
+    }
+    if (action === 'remote-config-reset') {
+      const settings = runtime.skillRepositorySettings
+      if (settings === undefined) throw new InvalidRequestError('skill repository settings are not available')
+      settings.clear(actor)
+      writeJson(res, 200, { config: skillRepositoryConfigView(runtime) })
+      return
+    }
     if (action === 'remote-list') {
       const repository = skillRepositoryOf(runtime)
+      const config = skillRepositoryConfigView(runtime)
       if (!repository.configured) {
-        writeJson(res, 200, { configured: false, baseUrl: '', items: [] })
+        writeJson(res, 200, { ...config, items: [] })
         return
       }
       const items = await repository.list()
-      writeJson(res, 200, { configured: true, baseUrl: repository.baseUrl, items })
+      writeJson(res, 200, { ...config, items })
       return
     }
     if (action === 'remote-detail') {

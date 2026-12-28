@@ -186,6 +186,7 @@ test('v7：历史被能力版本引用的提示词补发布态，未引用的草
           conn.exec(`ALTER TABLE biz_prompt DROP COLUMN ${column}`)
         }
         conn.exec('ALTER TABLE biz_prompt DROP COLUMN skill_md')
+        conn.exec('DROP TABLE biz_setting')
         conn.exec('PRAGMA user_version = 6')
       } finally {
         conn.close()

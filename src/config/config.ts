@@ -19,6 +19,7 @@ import { isAbsolute, join, resolve } from 'node:path'
 import type { AuthScope } from '../shared/types.ts'
 import type { ContextConfig } from '../biz/context-contract.ts'
 import { CONTEXT_BYTES, CONTEXT_CONFIG_DEFAULTS, CONTEXT_TIMEOUT_MS, normalizeContextOrigin } from '../biz/context-contract.ts'
+import { isValidSkillRepositoryTimeoutMs, normalizeSkillRepositoryBaseUrl } from '../shared/skill-repository-config.ts'
 
 /** 技能仓库（SkillRepository 对外只读 API）接入配置。 */
 export interface SkillRepositoryConfig {
@@ -473,25 +474,16 @@ export function normalizeConfig(raw: RawConfig | undefined): ResolvedConfig {
   if (typeof skillRepositoryBaseRaw !== 'string') {
     throw new Error('dsh-biz-bridge: config biz.skillRepository.baseUrl must be a string (empty disables remote skills)')
   }
-  const skillRepositoryBaseUrl = skillRepositoryBaseRaw.trim().replace(/\/+$/, '')
-  if (skillRepositoryBaseUrl !== '') {
-    let parsedSkillRepositoryUrl: URL
-    try {
-      parsedSkillRepositoryUrl = new URL(skillRepositoryBaseUrl)
-    } catch {
-      throw new Error('dsh-biz-bridge: config biz.skillRepository.baseUrl must be an http(s) URL or empty')
-    }
-    if (parsedSkillRepositoryUrl.protocol !== 'http:' && parsedSkillRepositoryUrl.protocol !== 'https:') {
-      throw new Error('dsh-biz-bridge: config biz.skillRepository.baseUrl must be an http(s) URL or empty')
-    }
-    if (parsedSkillRepositoryUrl.username !== '' || parsedSkillRepositoryUrl.password !== ''
-      || parsedSkillRepositoryUrl.search !== '' || parsedSkillRepositoryUrl.hash !== '') {
-      throw new Error('dsh-biz-bridge: config biz.skillRepository.baseUrl must not contain credentials, query or hash')
-    }
+  let skillRepositoryBaseUrl: string
+  try {
+    skillRepositoryBaseUrl = normalizeSkillRepositoryBaseUrl(skillRepositoryBaseRaw)
+  } catch (error) {
+    throw new Error(
+      `dsh-biz-bridge: config biz.skillRepository.baseUrl ${error instanceof Error ? error.message : String(error)}`,
+    )
   }
   const skillRepositoryTimeoutRaw = skillRepositoryRaw.timeoutMs ?? DEFAULTS.biz.skillRepository.timeoutMs
-  if (typeof skillRepositoryTimeoutRaw !== 'number' || !Number.isSafeInteger(skillRepositoryTimeoutRaw)
-    || skillRepositoryTimeoutRaw < 100 || skillRepositoryTimeoutRaw > 60_000) {
+  if (!isValidSkillRepositoryTimeoutMs(skillRepositoryTimeoutRaw)) {
     throw new Error('dsh-biz-bridge: config biz.skillRepository.timeoutMs must be an integer between 100 and 60000')
   }
   const biz = {

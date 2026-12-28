@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.2-dev.20261228d（未发布开发版本）
+
+**界面满宽与技能仓库地址可在管理台配置（2026-12-28，仅 dev）**
+
+- **管理台布局**：能力详情抽屉改为满宽（`width=100vw`）；提示词模板编辑抽屉改为满宽；「从技能仓库导入 Skill」弹窗改为满屏（100vw、顶部贴齐、内容区占满视口并滚动）。提示词模板工具栏的两个按钮并排等高、等宽（各 160px）、都带图标：「从技能仓库导入」（CloudDownloadOutlined）+「新建模板」（PlusOutlined）；`Section` 标题/说明区可换行、右侧操作区不被挤压，避免按钮竖排。
+- **技能仓库地址可配置（schema v10 → v11）**：新增 `biz_setting` 表（key/value/updated_at）保存管理台覆盖值。`capabilities/prompt` 新增 `remote-config-get`（查看生效地址、超时、来源、profile 默认）、`remote-config-set`（校验 http(s) URL / 无 userinfo-query-hash / 超时 100–60000，写入覆盖并即时生效；`baseUrl=''` 为显式停用）、`remote-config-reset`（清除覆盖，回退 profile 默认）；审计 `skillRepository.config.saved` / `skillRepository.config.cleared`。profile 的 `biz.skillRepository` 作为部署默认与「恢复默认」的回退值；数据库覆盖优先、重启保留，无需重启桥接。共享校验抽到 `src/shared/skill-repository-config.ts`。
+- **导入面板**：顶部新增配置区（地址、超时、保存并刷新、恢复 profile 默认；显示当前生效值与来源标签、profile 默认值），首次打开先取 `remote-config-get` 以在远程不可达/地址错误时仍可改地址；远程列表/详情/导入仍走 bridge 后端代理且只生成内部草稿。`remote-list` 返回增加 `timeoutMs` / `source` / `profile` 字段。左列 9 / 右列 15，表格滚动高度放宽，远程原文预览行数增加。
+- **测试**：新增 `tests/skill-repository-settings.test.ts`（无覆盖/归一化/显式停用/非法输入/审计）；`tests/biz-admin-api.test.ts` 新增管理台覆盖配置测试（profile 默认 → 覆盖 → 列表实际访问新地址 → 空值停用 → 重置回 profile、审计 3 条）；迁移测试适配 v11（含 `biz_setting` 表与夹具）。`npm run build` 成功；`npm test` **550 / 550 通过**。
+
 ## 0.2.2-dev.20261228c（未发布开发版本）
 
 **接入 SkillRepository 远程只读获取 & 提示词模板编辑器升级（2026-12-28，仅 dev）**

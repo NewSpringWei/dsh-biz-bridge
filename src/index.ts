@@ -32,6 +32,7 @@ import { CapabilityGrantStore } from './biz/capability-grant.ts'
 import { ArtifactStore } from './biz/artifact-store.ts'
 import { PromptTemplate } from './biz/prompt-template.ts'
 import { SkillRepositoryClient } from './biz/skill-repository.ts'
+import { SkillRepositorySettingsStore } from './biz/skill-repository-settings.ts'
 import { QuotaMeter } from './biz/quota.ts'
 import { Authorizer } from './biz/authorize.ts'
 import { ContextStore } from './biz/context-store.ts'
@@ -332,6 +333,8 @@ export function apply(ctx: Context, rawConfig: Config): void {
     timeoutMs: config.biz.skillRepository.timeoutMs,
     log: (message) => fileLogger.info('skill-repository', message),
   })
+  // 管理台可覆盖的技能仓库配置（数据库优先于 profile 默认；schema v11 biz_setting）。
+  const skillRepositorySettings = new SkillRepositorySettingsStore(db, { audit: auditLog })
   const quotaMeter = new QuotaMeter(db)
   const authorizer = new Authorizer({
     clients: clientRegistry,
@@ -441,6 +444,7 @@ export function apply(ctx: Context, rawConfig: Config): void {
     artifactStore,
     promptTemplate,
     skillRepository,
+    skillRepositorySettings,
     quotaMeter,
     auditLog,
     authorizer,

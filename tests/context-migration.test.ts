@@ -1,7 +1,7 @@
 /**
- * v0.3（0.2.2）biz schema v8/v9/v10 迁移 + 迁移前强制备份测试。
+ * v0.3（0.2.2）biz schema v8/v9/v10/v11 迁移 + 迁移前强制备份测试。
  *
- * 覆盖：新库直达 v10 不备份；真实 v7 文件库升级前生成 VACUUM INTO 一致性备份（校验完整性/
+ * 覆盖：新库直达 v11 不备份；真实 v7 文件库升级前生成 VACUUM INTO 一致性备份（校验完整性/
  * 版本/sha256/元数据）、保留既有数据与表；备份失败→E_SCHEMA_MIGRATION、连接关闭、原库仍是 v7
  * 且未建新表；移除故障后重开成功；库版本超前不备份直接拒绝；重复打开幂等。
  */
@@ -41,7 +41,7 @@ function rawOpen(path: string, readOnly = false): RawDb {
   return readOnly ? new Ctor(path, { readOnly: true }) : new Ctor(path)
 }
 
-/** 造一个真实的 v7 文件库：先由当前版本建满并写入探针数据，再删去 v8 的两个表、v9 的 skill_md 列与 v10 的来源列并回退 user_version=7。 */
+/** 造一个真实的 v7 文件库：先由当前版本建满并写入探针数据，再删去 v8 的两个表、v9 的 skill_md 列与 v10 的来源列与 v11 的 biz_setting 表并回退 user_version=7。 */
 function makeV7FileDb(dbPath: string): void {
   const db = open(dbPath)
   db.exec(`INSERT INTO biz_audit (at, actor, action, target, detail, result)
@@ -52,6 +52,7 @@ function makeV7FileDb(dbPath: string): void {
   const raw = rawOpen(dbPath)
   raw.exec('DROP TABLE biz_context_snapshot')
   raw.exec('DROP TABLE biz_capability_context_source')
+  raw.exec('DROP TABLE biz_setting')
   for (const column of [
     'source_kind', 'source_name', 'source_version', 'source_sha512',
     'source_updated_at', 'source_synced_at', 'source_content_hash',
@@ -67,17 +68,17 @@ function sha256(path: string): string {
   return createHash('sha256').update(readFileSync(path)).digest('hex')
 }
 
-test('新库直达 v10、不触发备份、无 backups 目录；重复打开幂等', () => {
+test('新库直达 v11、不触发备份、无 backups 目录；重复打开幂等', () => {
   withTempDir((dir) => {
     const dbPath = join(dir, 'bridge.db')
     const db = open(dbPath)
     try {
-      assert.equal(BIZ_SCHEMA_VERSION, 10)
+      assert.equal(BIZ_SCHEMA_VERSION, 11)
       assert.equal(db.bizMigrationBackup, null)
-      assert.deepEqual(db.bizMigration, { from: 0, to: 10 })
+      assert.deepEqual(db.bizMigration, { from: 0, to: 11 })
       assert.equal(existsSync(join(dir, 'backups')), false)
       const version = db.prepare('PRAGMA user_version').get()
-      assert.equal(Number(version?.user_version), 10)
+      assert.equal(Number(version?.user_version), 11)
       const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'biz_context%' ORDER BY name").all().map(r => String(r.name))
       assert.deepEqual(tables, ['biz_context_snapshot'])
       const cols = db.prepare('PRAGMA table_info(biz_capability_context_source)').all().map(r => String(r.name))
@@ -93,6 +94,8 @@ test('新库直达 v10、不触发备份、无 backups 目录；重复打开幂�
       assert.ok(promptCols.includes('source_updated_at'), 'v10 应新增 biz_prompt.source_updated_at')
       assert.ok(promptCols.includes('source_synced_at'), 'v10 应新增 biz_prompt.source_synced_at')
       assert.ok(promptCols.includes('source_content_hash'), 'v10 应新增 biz_prompt.source_content_hash')
+      const settingTable = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'biz_setting'").get()
+      assert.equal(settingTable?.name, 'biz_setting', 'v11 应建出 biz_setting 表')
       const indexes = db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_biz_%context%' ORDER BY name").all().map(r => String(r.name))
       assert.deepEqual(indexes, [
         'idx_biz_capability_context_source_client',
@@ -115,7 +118,7 @@ test('新库直达 v10、不触发备份、无 backups 目录；重复打开幂�
     const again = open(dbPath)
     try {
       assert.equal(again.bizMigrationBackup, null)
-      assert.deepEqual(again.bizMigration, { from: 10, to: 10 })
+      assert.deepEqual(again.bizMigration, { from: 11, to: 11 })
       assert.equal(existsSync(join(dir, 'backups')), false)
       assert.equal(again.prepare('SELECT * FROM biz_capability_context_source WHERE capability_id = 1').all().length, 1)
     } finally {
@@ -128,7 +131,7 @@ test(':memory: 不触发备份；needsPreMigrationBackup 仅对已有的滞后�
   const memory = new BridgeDb({ path: ':memory:', journalMode: 'memory', busyTimeout: 5000 })
   try {
     assert.equal(memory.bizMigrationBackup, null)
-    assert.deepEqual(memory.bizMigration, { from: 0, to: 10 })
+    assert.deepEqual(memory.bizMigration, { from: 0, to: 11 })
   } finally {
     memory.close()
   }
@@ -146,7 +149,7 @@ test(':memory: 不触发备份；needsPreMigrationBackup 仅对已有的滞后�
   })
 })
 
-test('真实 v7 库升级：先 VACUUM INTO 备份并校验（user_version=7/完整性/sha256/meta），再迁到 v10，旧数据保留', () => {
+test('真实 v7 库升级：先 VACUUM INTO 备份并校验（user_version=7/完整性/sha256/meta），再迁到 v11，旧数据保留', () => {
   withTempDir((dir) => {
     const dbPath = join(dir, 'bridge.db')
     makeV7FileDb(dbPath)
@@ -159,12 +162,12 @@ test('真实 v7 库升级：先 VACUUM INTO 备份并校验（user_version=7/完
     const db = open(dbPath)
     try {
       const backup = db.bizMigrationBackup
-      assert.ok(backup !== null, 'v7 → v10 must create a backup')
+      assert.ok(backup !== null, 'v7 → v11 must create a backup')
       assert.equal(backup.from, 7)
-      assert.equal(backup.to, 10)
-      assert.deepEqual(db.bizMigration, { from: 7, to: 10 })
+      assert.equal(backup.to, 11)
+      assert.deepEqual(db.bizMigration, { from: 7, to: 11 })
       assert.ok(backup.path.startsWith(join(dir, 'backups')))
-      assert.ok(backup.path.includes('pre-v10-from-v7-'))
+      assert.ok(backup.path.includes('pre-v11-from-v7-'))
       assert.ok(backup.path.endsWith('.db'))
       assert.ok(existsSync(backup.path))
       assert.ok(existsSync(backup.metaPath))
@@ -173,14 +176,14 @@ test('真实 v7 库升级：先 VACUUM INTO 备份并校验（user_version=7/完
       assert.match(backup.sha256, /^[0-9a-f]{64}$/)
       const meta = JSON.parse(readFileSync(backup.metaPath, 'utf8')) as Record<string, unknown>
       assert.equal(meta.from, 7)
-      assert.equal(meta.to, 10)
+      assert.equal(meta.to, 11)
       assert.equal(meta.sha256, backup.sha256)
       assert.equal(meta.bytes, backup.bytes)
       assert.equal(meta.path, backup.path)
       assert.equal(meta.sourceFile, dbPath)
 
-      // 主库已迁到 v10：新表/列存在、旧探针数据保留、v8 临时行已被备份（主库不再含 r-tmp，因为它是被删除的 v8 夹具数据）。
-      assert.equal(Number(db.prepare('PRAGMA user_version').get()?.user_version), 10)
+      // 主库已迁到 v11：新表/列存在、旧探针数据保留、v8 临时行已被备份（主库不再含 r-tmp，因为它是被删除的 v8 夹具数据）。
+      assert.equal(Number(db.prepare('PRAGMA user_version').get()?.user_version), 11)
       const auditRows = db.prepare("SELECT * FROM biz_audit WHERE action = 'probe.before'").all()
       assert.equal(auditRows.length, 1)
       assert.equal(String(auditRows[0].actor), 'admin')
@@ -215,7 +218,7 @@ test('真实 v7 库升级：先 VACUUM INTO 备份并校验（user_version=7/完
     const again = open(dbPath)
     try {
       assert.equal(again.bizMigrationBackup, null)
-      assert.deepEqual(again.bizMigration, { from: 10, to: 10 })
+      assert.deepEqual(again.bizMigration, { from: 11, to: 11 })
       assert.equal(again.prepare("SELECT COUNT(*) AS c FROM biz_context_snapshot WHERE request_id = 'r-new'").get()?.c, 1)
     } finally {
       again.close()
@@ -255,7 +258,7 @@ test('备份失败：E_SCHEMA_MIGRATION(backup_failed)、连接关闭、原库�
     unlinkSync(join(dir, 'backups'))
     const db = open(dbPath)
     try {
-      assert.deepEqual(db.bizMigration, { from: 7, to: 10 })
+      assert.deepEqual(db.bizMigration, { from: 7, to: 11 })
       assert.ok(db.bizMigrationBackup !== null)
       assert.equal(db.bizMigrationBackup.from, 7)
       assert.equal(db.bizMigrationBackup.sha256, sha256(db.bizMigrationBackup.path))

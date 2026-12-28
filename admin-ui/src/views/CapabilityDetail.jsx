@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import {
   Alert, Button, Descriptions, Empty, Form, Input, Modal, Popconfirm, Select, Space, Spin, Switch, Tabs, Tag, Typography, Upload, message,
 } from 'antd'
-import { CloudDownloadOutlined, InboxOutlined } from '@ant-design/icons'
+import { CloudDownloadOutlined, InboxOutlined, PlusOutlined } from '@ant-design/icons'
 import { api, downloadArtifact, uploadArtifact } from '../api'
 import { formatLocalTime } from '../format'
 import { Section } from '../section'
@@ -529,9 +529,22 @@ export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
       title="提示词模板"
       hint="提示词模板采用通用 Skill 协议（SKILL.md：YAML frontmatter + Markdown 正文），独立按版本管理。正文作为系统指令、不参与 {{变量}} 渲染；用户模板单独保存并在运行时渲染。三态：草稿可编辑、发布后冻结、设为生效后运行时使用；已发布版本不可修改，需要调整请另存新版本后重新发布。"
       extra={(
-        <Space wrap>
-          <Button icon={<CloudDownloadOutlined />} onClick={() => setRemoteImportOpen(true)}>从技能仓库导入</Button>
-          <Button type="primary" onClick={openCreatePrompt}>新建模板</Button>
+        <Space size={8} wrap={false} style={{ flexShrink: 0 }}>
+          <Button
+            style={{ width: 160, whiteSpace: 'nowrap' }}
+            icon={<CloudDownloadOutlined />}
+            onClick={() => setRemoteImportOpen(true)}
+          >
+            从技能仓库导入
+          </Button>
+          <Button
+            style={{ width: 160, whiteSpace: 'nowrap' }}
+            type="primary"
+            icon={<PlusOutlined />}
+            onClick={openCreatePrompt}
+          >
+            新建模板
+          </Button>
         </Space>
       )}
     >

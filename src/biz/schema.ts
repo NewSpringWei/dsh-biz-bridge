@@ -13,7 +13,7 @@
 import { BizError } from '../shared/errors.ts'
 
 /** 当前 biz 层 schema 版本。新增一组表/列时 +1，并补一条 `BIZ_MIGRATIONS`。 */
-export const BIZ_SCHEMA_VERSION = 10
+export const BIZ_SCHEMA_VERSION = 11
 
 /**
  * 迁移只需要的最小连接面（`BridgeDb` 内部的 `DbConnection` 结构兼容）：
@@ -300,6 +300,15 @@ ALTER TABLE biz_prompt ADD COLUMN source_sha512 TEXT NOT NULL DEFAULT '';
 ALTER TABLE biz_prompt ADD COLUMN source_updated_at TEXT NOT NULL DEFAULT '';
 ALTER TABLE biz_prompt ADD COLUMN source_synced_at TEXT NOT NULL DEFAULT '';
 ALTER TABLE biz_prompt ADD COLUMN source_content_hash TEXT NOT NULL DEFAULT '';
+`,
+  11: `
+-- v11：管理台可覆盖技能仓库连接配置（key-value）。
+-- 未写入时使用 profile 的 biz.skillRepository 默认配置；写入空 base_url 表示显式停用远程导入。
+CREATE TABLE IF NOT EXISTS biz_setting (
+  key        TEXT PRIMARY KEY,
+  value      TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
 `,
 }
 

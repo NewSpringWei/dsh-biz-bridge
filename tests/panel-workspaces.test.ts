@@ -1,8 +1,11 @@
 /**
  * 面板会话工作区（workspaces.ts 的纯逻辑与两个写操作）。
  *
- * mock 只提供结构子集：registry（list/create/archiveSession）与
+ * mock 只提供结构子集：registry（list/create/archiveSession/environments）与
  * sessionPersistence（list）；attachSession 挂在 workspace 对象上。
+ *
+ * DSH 0.4.0 起 Workspace 不再有 path，主目录由 defaultEnvironmentId 对应
+ * 环境的 mainDirectory() 给出；这里按同样的形态构造 mock。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -25,10 +28,24 @@ function root(): string {
   return resolveBridgeWorkspaceRoot()
 }
 
+const envDirs = new Map<string, string>()
+
+function environments(): PanelWorkspaceServices['registry']['environments'] {
+  return {
+    mainDirectory(id: string): string {
+      const dir = envDirs.get(id)
+      if (dir === undefined) throw new Error('unknown environment: ' + id)
+      return dir
+    },
+  }
+}
+
 function workspaceAt(path: string, id: string, sessionIds: string[] = []): PanelWorkspaceLike & { sessionIds: string[] } {
+  const envId = 'env:' + id
+  envDirs.set(envId, path)
   return {
     id,
-    path,
+    defaultEnvironmentId: envId,
     title: 'ws ' + id,
     sessionIds,
     attachSession(sessionId: string) {
@@ -72,6 +89,7 @@ test('buildWorkspacesView：统计 grouped/ungrouped，只列桥接根下的项�
   const outside = workspaceAt(join(tmpdir(), 'user-project'), 'w-user')
   const services: PanelWorkspaceServices = {
     registry: {
+      environments: environments(),
       list: () => [demo, outside],
       create: () => { throw new Error('unused') },
       archiveSession: () => {},
@@ -104,6 +122,7 @@ test('syncBridgeWorkspaces：已有项目只 attach 缺的会话，新 client �
   const created: Array<{ path: string; title?: string }> = []
   const services: PanelWorkspaceServices = {
     registry: {
+      environments: environments(),
       list: () => all,
       create: (path, title) => {
         const workspace = workspaceAt(path, 'w-new-' + created.length)
@@ -136,6 +155,7 @@ test('archiveUngroupedBridgeSessions：归档未归组，活跃会话跳过', as
   const archived: string[] = []
   const services: PanelWorkspaceServices = {
     registry: {
+      environments: environments(),
       list: () => [demo],
       create: () => { throw new Error('unused') },
       archiveSession: async (sessionId: string) => {

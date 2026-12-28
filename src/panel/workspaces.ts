@@ -41,13 +41,23 @@ export function resolveBridgeWorkspaceRoot(): string {
 
 export interface PanelWorkspaceLike {
   readonly id: string
-  readonly path: string
+  /**
+   * DSH 0.4.0 起 Workspace 不再记录 `path`；主目录挂在默认环境上，
+   * 通过 registry.environments.mainDirectory(id) 解析。
+   */
+  readonly defaultEnvironmentId: string
   readonly title: string
   readonly sessionIds: readonly string[]
   attachSession(sessionId: string): void | Promise<void>
 }
 
+/** 工作区环境的最小结构面（真实实现：ctx.workspaceRegistry.environments）。 */
+export interface PanelWorkspaceEnvironmentsLike {
+  mainDirectory(id: string): string
+}
+
 export interface PanelWorkspaceRegistryLike {
+  readonly environments: PanelWorkspaceEnvironmentsLike
   list(): readonly PanelWorkspaceLike[] | Promise<readonly PanelWorkspaceLike[]>
   create(path: string, title?: string): PanelWorkspaceLike | Promise<PanelWorkspaceLike>
   archiveSession(sessionId: string, options?: { stopActivity?: boolean }): void | Promise<void>
@@ -71,6 +81,11 @@ export interface PanelWorkspaceServices {
 /* ------------------------------------------------------------------ */
 
 const CASE_INSENSITIVE = process.platform === 'win32'
+
+/** 工作区默认环境的主目录（0.4.0 起取代已移除的 Workspace.path）。 */
+function workspacePath(registry: PanelWorkspaceRegistryLike, workspace: PanelWorkspaceLike): string {
+  return registry.environments.mainDirectory(workspace.defaultEnvironmentId)
+}
 
 /** 归一化：绝对路径 + 去掉尾分隔符 + （Windows）小写。 */
 function normalizePath(value: string): string {
@@ -184,11 +199,12 @@ export async function buildWorkspacesView(
   const bridgeIds = new Set(sessions.map(session => session.id))
   const groupedIds = collectGroupedIds(workspaces)
   const rows = workspaces
-    .filter(workspace => isUnderRoot(workspace.path, root))
-    .map(workspace => ({
+    .map(workspace => ({ workspace, path: workspacePath(services.registry, workspace) }))
+    .filter(({ path }) => isUnderRoot(path, root))
+    .map(({ workspace, path }) => ({
       id: workspace.id,
       title: workspace.title,
-      path: workspace.path,
+      path,
       sessionCount: workspace.sessionIds.length,
       bridgeSessionCount: workspace.sessionIds.filter(id => bridgeIds.has(id)).length,
     }))
@@ -240,7 +256,7 @@ async function doSync(services: PanelWorkspaceServices): Promise<WorkspacesSyncR
   }
   const workspaces = await services.registry.list()
   const byPath = new Map<string, PanelWorkspaceLike>()
-  for (const workspace of workspaces) byPath.set(normalizePath(workspace.path), workspace)
+  for (const workspace of workspaces) byPath.set(normalizePath(workspacePath(services.registry, workspace)), workspace)
   const created: string[] = []
   const failed: WorkspacesSyncResult['failed'] = []
   let attached = 0

@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.2.2-dev.20261228（未发布开发版本）
+
+**适配 DSH 0.4.0-rc.1 尖端（2026-12-28，仅 dev，未合并 main、未打 tag、未发布）**
+
+- **上游基线**：`deepseek-harness` `dsh-v0.3.0-rc.5`（`42235f1263`，2026-12-23）→ `upstream/master` `a27af8b272`（`0.4.0-rc.1`，2026-12-26 发布），共 1125 个提交。`apps/cli` 与各 `@deepseek-ai/dsh-*` 包版本均为 `0.4.0-rc.1`；Node 引擎仍为 `^24.22.3 || >=26.13.1`。
+- **破坏性变化与修复**：0.4.0 的 workspace 存储域升到 v3，`Workspace.path` 与 `Workspace.status()` 被移除，工作区主目录改由默认环境给出（`ctx.workspaceRegistry.environments.mainDirectory(workspace.defaultEnvironmentId)`）。据此改造 `src/panel/workspaces.ts`：
+  - `PanelWorkspaceLike` 去掉 `path`、增加 `defaultEnvironmentId`；`PanelWorkspaceRegistryLike` 增加 `environments.mainDirectory()`；新增 `workspacePath()` 统一解析默认环境主目录。
+  - 面板「会话工作区」只读视图与会话同步（按主目录匹配已存在项目）均改用该主目录；`BridgeWorkspaceView.workspaces[].path` 输出字段保持不变。
+  - 修复现象：宿主存在任一工作区（例如登录后自动创建的「默认工作区」）时，`GET /bizbridge/panel/workspaces` 曾因 `workspace.path === undefined` 返回 500（`The "paths[0]" argument must be of type string. Received undefined`）；修复后返回 200 并正确过滤非桥接根下的工作区。
+  - `tests/panel-workspaces.test.ts` 按 0.4.0 形态重构 mock（`defaultEnvironmentId` + `environments.mainDirectory`）并覆盖只读、同步、归档逻辑。
+- **兼容性核对（0.4.0 升级指南逐条）**：`ctx.agents.create/resume/get`（`agent-loop-create` 已是新式用法）、`sessionPersistence.stat/list`、`sessionQuery.readSession`、`ctx.attachments.saveImage/saveFile`、`ctx.llm.resolveCallConfig`、`ctx.webServer.register/getOrigin`、`systemPrompt.section/getSectionOrder`、`tools.restrict`、`sandbox/mode` 事件、`agent/assistant-stream`/`session/event`/`agent/inbox/claimed`/`agent/error` 监听均保留。客户端 `slots`/`locale`/`configForms` 与 `plugins.bundle.config`/`plugins.detail.section`/`settings.section`/`sidebar.panellist` 槽位仍有效，`@deepseek-ai/dsh-client-ui-primitives` 仍在。未受影响项：`agentCarrier`/`parentAgentOptionsForDelegation`（未引用）、`cordis` 事件第三参对象与 `remote.* → remote:*` 关联服务键（桥接只用两参 `ctx.on`，客户端无 remote 注入）、`JobRegistry`、`newFilePreview`、PTC、`sessionSearch`（桥接用 `sessionQuery` 读取会话消息，未用搜索工具/端点）、`auxiliary-model`/`timeline`、`client-commands`、`input-trigger`、`team-menu`、`transcript-width`、`subagent-fork-step`、`workspace-session-stop-session-ids`、`llm` 类型映射声明、`std:timer`（桥接不注入 timer）。pi-ai 1.11.0 模型目录变更属于宿主数据：桥接的模型同步/列示直接读取宿主模型目录，自动继承；此前保存的 `modelOverrides` 若引用已移除模型 ID，仍需按宿主提示处理（插件运行时不缓存模型目录）。
+- **版本闸门**：`version` 保持未发布的 `0.2.2`；`engines.dsh` → `^0.4.0-rc.1`；7 个 `@deepseek-ai/dsh-*` peer（agent/session/llm/session-persistence/host-webserver/attachment/app-boot）→ `^0.4.0-rc.1`；`@deepseek-ai/cordis` `^4.1.0` → `^4.3.0`、`@deepseek-ai/schemastery` `^3.19.0` → `^3.21.0`（与 0.4.0-rc.1 宿主对齐）；`engines.node` 保持 `^24.22.3 || >=26.13.1`。
+- **依赖锁**：`pnpm install --prefer-offline`（pnpm `12.30.1`）重解析：7 个直接 `dsh-*` 全为 `0.4.0-rc.1`，`@deepseek-ai/cordis` 实装 `4.3.0`、`@deepseek-ai/schemastery` 实装 `3.21.0`；`pnpm-lock.yaml` 无 `0.3.0-rc.5` 残留；`pnpm peers check` 输出 `No peer dependency issues found`；本次安装未触发 `minimumReleaseAge` 拦截，`pnpm-workspace.yaml` 未改（保留历史排除项）。
+- **兼容性卡与文档**：`client.js` 中英文两处 `compatDshValue` → `^0.4.0-rc.1`；`tests/client-compat.test.ts` 注释同步 0.4.0-rc.1（断言仍与 `package.json#engines` 对齐）；`README.md` 准备条件改为 DSH `0.4.0-rc.1` 的引擎要求。
+- **便携包配置**：`tools/bundle/bundle.config.json` 的 `dshVersion` → `0.4.0-rc.1`；`tools/bundle/templates/cordis.patch.yml` 仅同步版本注释。核对 0.4.0-rc.1 官方 `dsh-sdk-app` 的 `cordis.patch.yml`：Office 插件行仍为 `office-kit` / `tool-document` / `workspace-dependencies` / `skill-office`，与模板一致，行未改动。本轮未重建 win-x64 便携包。
+- **自动化回归**：`npm run build` 成功（`lib/index.mjs` 1.20 MB、`lib/panel.mjs` 67.45 kB、共享 runtime chunk 47.41 kB）；`npm test` **527 / 527 pass、0 fail、0 skipped**（含 `panel-workspaces` 6 / 6）；`node scripts/release.mjs 0.2.2` 覆盖重建 `release/dsh-biz-bridge-0.2.2.tgz`（857,401 B，SHA-256 `f5bab6a35391879c108052823940bf7f83587c7fd1c1a4e622bbb295fd653a4b`，37 个 tar 条目 / 27 个包内文件）；包内 `engines.dsh=^0.4.0-rc.1`、7 个 `dsh-*` peer 为 `^0.4.0-rc.1`、`client.js` 两处 `^0.4.0-rc.1`，`lib/index.mjs`、`lib/panel.mjs` SHA-256 与源码构建产物一致。
+- **0.4.0-rc.1 实机验证**（隔离 npm 宿主 `@deepseek-ai/dsh@0.4.0-rc.1`，Node `v24.23.0`，独立 `DSH_HOME=.tmp-test/bizbridge-040rc1/verify/home`，双 profile：panel `b040bridge` 端口 57660、runtime `b040bridge-runtime` 端口 42771）：
+  - runtime 启动激活成功（`[dsh-biz-bridge] activated`，面板报告宿主 `dshVersion=0.4.0-rc.1` 来自 app-boot）；HTTP runtime 13/13、panel 8/8、shutdown 3/3 全部通过（RSA 签名、未知 client、错误签名、过期时间戳、nonce 防重放、缺 esign/错 esign 拒绝、异源 Origin 403、同源 200、shutdown 后进程退出并记录 stopped 等）。
+  - Web GUI（Edge headless + CDP，中文界面）：21/21 通过（登录、0.4.0 插件管理器新界面、业务桥接服务条目、统一详情页「设置/概述」标签、兼容性卡 `^0.4.0-rc.1`、`plugins.bundle.config` / `plugins.detail.section` 槽位渲染、侧边栏面板、无 console 异常/错误）。
+  - 工作区：宿主 `storages/workspace.json` 为 v3（含默认工作区）；`GET /bizbridge/panel/workspaces` 与 `POST /bizbridge/panel/workspaces/sync` 均 200（同步返回 `sessions:0, created:[], attached:0, failed:[]`），验证新环境主目录 API 生效。
+  - 边界：未调用真实模型或外部 ACP，runtime 启动后模型目录 0 个模型；未实机跑面板「启动/停止服务」「归档未归组会话」等带副作用路径；未复测归档；未验证旧版 DSH 回退（workspace v3 不支持回退到 0.3.x 读取）；未重建 win-x64 便携包。
+
 ## 0.2.2-dev.20261225（未发布开发版本）
 
 **适配 DSH 0.3.0-rc.5 尖端（2026-12-25，仅 dev，未合并 main、未打 tag、未发布）**

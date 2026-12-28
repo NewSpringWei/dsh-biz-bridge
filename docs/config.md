@@ -354,6 +354,16 @@ DSH 自带 `@deepseek-ai/dsh-skill-office`（提供 `office-docx` / `office-pptx
 | `adminPasswordHash` | `""` | 管理员密码哈希，格式 `scrypt$<salt_hex 32>$<hash_hex 64>`。**空 = 管理台不开放密码登录**，管理面只认 `admin` scope 的 RSA client |
 | `sessionTtlMs` | `28800000`（8h） | 管理台会话 Cookie 有效期（毫秒） |
 
+#### `biz.skillRepository`（技能仓库远程只读接入，0.2.2 dev）
+
+| 键 | 缺省 | 说明 |
+|----|------|------|
+| `baseUrl` | `""` | SkillRepository 对外只读 API 根（如 `http://127.0.0.1:8080/api/app/v1`）；**空 = 未启用远程导入**。必须为 http(s) URL，不含 userinfo/query/hash；末尾 `/` 自动去掉 |
+| `timeoutMs` | `5000` | 单次远程请求超时（毫秒，范围 `100`–`60000`） |
+
+- 管理台「能力详情 → 提示词模板 → 从技能仓库导入」与 `capabilities/prompt` 的 `remote-list` / `remote-detail` / `remote-import` 由 bridge 后端代理读取（不依赖浏览器 CORS）；未配置时管理台提示未配置，桥接不发起任何远程请求。
+- 只读取远程当前对外可见（已启用且有当前发布）的 Skill；远程没有历史版本、搜索或分页接口。导入只生成**内部草稿**（不自动发布/生效，不覆盖已有草稿、已发布版本或 `user_template`），来源写入 `biz_prompt` 的 `source_*` 列（schema v10）；运行时不实时访问技能仓库。
+
 #### `biz.context`（上下文拓展接口，0.2.2 dev）
 
 一次能力对话在 `authorize` 放行且提示词模板准备完成后，桥接可按（能力 × client）开放关系上

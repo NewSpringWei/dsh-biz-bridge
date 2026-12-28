@@ -9,6 +9,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash, generateKeyPairSync } from 'node:crypto'
@@ -29,7 +30,13 @@ import {
   handleAdminLogout,
   handleArtifactUpload,
 } from '../src/http/admin-api.ts'
-import { ArtifactTooLargeError, ForbiddenError, InvalidRequestError } from '../src/shared/errors.ts'
+import {
+  ArtifactTooLargeError,
+  ForbiddenError,
+  InvalidRequestError,
+  SkillRepositoryUnavailableError,
+} from '../src/shared/errors.ts'
+import { SkillRepositoryClient } from '../src/biz/skill-repository.ts'
 import type { BridgeRuntime } from '../src/shared/runtime.ts'
 import { skillMd } from './skill-fixture.ts'
 
@@ -279,6 +286,184 @@ test('提示词模板 API：新模型 skillMd + userTemplate 的保存、校验�
       action: 'activate', capabilityId: created.capability.id, version: '1.1.0',
     }, activateRes as never)
     assert.equal((activateRes.json() as { prompt: { version: string } }).prompt.version, '1.1.0')
+  } finally {
+    cleanup(h)
+  }
+})
+
+test('提示词模板 API：技能仓库远程列表/详情/导入草稿（保留 user_template、不自动发布、记录来源）', async () => {
+  const h = makeHarness()
+  const content = skillMd('form-mate', '远程 Skill 描述', '# 远程标题\n\n## 步骤\n- 第一步')
+  const sha512 = 'b'.repeat(128)
+  const updatedAt = 1798271056512
+  let failList = false
+  const remoteItem = {
+    name: 'form-mate',
+    description: '远程 Skill 描述',
+    updatedAt,
+    version: 2,
+    sha512,
+    downloadUrl: 'http://127.0.0.1:8080/api/app/v1/skills/form-mate/archive?version=2',
+  }
+  const server = createServer((req, res) => {
+    const send = (status: number, body: unknown): void => {
+      const text = JSON.stringify(body)
+      res.writeHead(status, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(text) })
+      res.end(text)
+    }
+    if (req.url === '/api/app/v1/skills') {
+      if (failList) {
+        send(500, { error: { code: 'INTERNAL', message: 'boom' } })
+        return
+      }
+      send(200, { schemaVersion: 1, generatedAt: 1, total: 1, data: [remoteItem] })
+      return
+    }
+    if (req.url === '/api/app/v1/skills/form-mate') {
+      send(200, { schemaVersion: 1, generatedAt: 1, data: { ...remoteItem, content } })
+      return
+    }
+    if (req.url === '/api/app/v1/skills/bad-skill') {
+      send(200, { schemaVersion: 1, generatedAt: 1, data: { ...remoteItem, name: 'bad-skill', content: 'no frontmatter' } })
+      return
+    }
+    send(500, { error: { code: 'INTERNAL', message: 'boom' } })
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  assert.ok(address !== null && typeof address === 'object')
+  const baseUrl = `http://127.0.0.1:${address.port}/api/app/v1`
+  h.runtime.skillRepository = new SkillRepositoryClient({ baseUrl, timeoutMs: 2000 })
+  try {
+    const createRes = fakeResponse()
+    await handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities', {
+      action: 'create', slug: 'hello', name: '填表助手',
+    }, createRes as never)
+    const capabilityId = (createRes.json() as { capability: { id: number } }).capability.id
+
+    // 先发布并激活一个带 user_template 的版本：导入草稿应沿用该 user_template，且不影响生效指针。
+    const ownRes = fakeResponse()
+    await handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities/prompt', {
+      action: 'save', capabilityId, version: '1.0.1',
+      skillMd: skillMd('hello', '本地版本', '# 本地'), userTemplate: 'biz={{bizId}}',
+    }, ownRes as never)
+    await handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities/prompt', {
+      action: 'publish', capabilityId, version: '1.0.1',
+    }, fakeResponse() as never)
+    await handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities/prompt', {
+      action: 'activate', capabilityId, version: '1.0.1',
+    }, fakeResponse() as never)
+
+    const listRes = fakeResponse()
+    await handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities/prompt', {
+      action: 'remote-list',
+    }, listRes as never)
+    const listPayload = listRes.json() as { configured: boolean; baseUrl: string; items: typeof remoteItem[] }
+    assert.equal(listPayload.configured, true)
+    assert.equal(listPayload.baseUrl, baseUrl)
+    assert.deepEqual(listPayload.items, [remoteItem])
+
+    const detailRes = fakeResponse()
+    await handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities/prompt', {
+      action: 'remote-detail', name: 'form-mate',
+    }, detailRes as never)
+    const detailPayload = detailRes.json() as { item: typeof remoteItem & { content: string } }
+    assert.equal(detailPayload.item.content, content)
+    assert.equal(detailPayload.item.version, 2)
+
+    const importRes = fakeResponse()
+    await handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities/prompt', {
+      action: 'remote-import', capabilityId, name: 'form-mate', version: '2.0.0',
+    }, importRes as never)
+    const imported = (importRes.json() as {
+      prompt: {
+        version: string
+        published: boolean
+        skill_md: string
+        user_template: string
+        skill_name: string
+        source_kind: string
+        source_name: string
+        source_version: number
+        source_sha512: string
+        source_updated_at: string
+        source_synced_at: string
+        source_content_hash: string
+        source_modified: boolean
+      }
+    }).prompt
+    assert.equal(imported.version, '2.0.0')
+    assert.equal(imported.published, false)
+    assert.equal(imported.skill_md, content)
+    assert.equal(imported.skill_name, 'form-mate')
+    assert.equal(imported.user_template, 'biz={{bizId}}')
+    assert.equal(imported.source_kind, 'skill-repository')
+    assert.equal(imported.source_name, 'form-mate')
+    assert.equal(imported.source_version, 2)
+    assert.equal(imported.source_sha512, sha512)
+    assert.equal(imported.source_updated_at, new Date(updatedAt).toISOString())
+    assert.equal(imported.source_modified, false)
+    assert.match(imported.source_synced_at, /^\d{4}-\d{2}-\d{2}T/)
+    assert.match(imported.source_content_hash, /^[0-9a-f]{64}$/)
+
+    // 只生成草稿：不改变能力的生效提示词指针，也没有自动发布。
+    const cap = h.runtime.capabilityStore.byId(capabilityId)
+    assert.equal(cap?.active_prompt_version, '1.0.1')
+    assert.equal(h.runtime.promptTemplate.findVersion(capabilityId, '2.0.0')?.published, false)
+    const auditRows = h.db.prepare("SELECT action FROM biz_audit WHERE action = 'prompt.import'").all()
+    assert.equal(auditRows.length, 1)
+
+    // 本地编辑导入草稿：来源快照保留，source_modified 变 true；user_template 不被覆盖。
+    const edited = h.runtime.promptTemplate.update(capabilityId, '2.0.0', {
+      skillMd: content + '\n补充一句。',
+      userTemplate: imported.user_template,
+    })
+    assert.equal(edited.source_modified, true)
+    assert.equal(edited.source_name, 'form-mate')
+    assert.equal(edited.source_version, 2)
+
+    // 同本地版本重复导入 → 400。
+    await assert.rejects(() => handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities/prompt', {
+      action: 'remote-import', capabilityId, name: 'form-mate', version: '2.0.0',
+    }, fakeResponse() as never), InvalidRequestError)
+
+    // 远程内容不是合法 SKILL.md → 400（详情与导入都在落库前校验）。
+    await assert.rejects(() => handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities/prompt', {
+      action: 'remote-detail', name: 'bad-skill',
+    }, fakeResponse() as never), InvalidRequestError)
+    await assert.rejects(() => handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities/prompt', {
+      action: 'remote-import', capabilityId, name: 'bad-skill', version: '3.0.0',
+    }, fakeResponse() as never), InvalidRequestError)
+    assert.equal(h.runtime.promptTemplate.findVersion(capabilityId, '3.0.0'), null)
+
+    // 远程返回 500 → SkillRepositoryUnavailableError（502 映射）。
+    failList = true
+    await assert.rejects(() => handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities/prompt', {
+      action: 'remote-list',
+    }, fakeResponse() as never), (error: unknown) => error instanceof SkillRepositoryUnavailableError
+      && error.code === 'E_SKILL_REPOSITORY_UNAVAILABLE')
+  } finally {
+    server.closeAllConnections?.()
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+    cleanup(h)
+  }
+})
+
+test('提示词模板 API：未配置技能仓库时 remote-list 返回 configured=false，详情/导入抛 InvalidRequestError', async () => {
+  const h = makeHarness()
+  try {
+    const listRes = fakeResponse()
+    await handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities/prompt', {
+      action: 'remote-list',
+    }, listRes as never)
+    assert.deepEqual(listRes.json(), { configured: false, baseUrl: '', items: [] })
+
+    await assert.rejects(() => handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities/prompt', {
+      action: 'remote-detail', name: 'form-mate',
+    }, fakeResponse() as never), InvalidRequestError)
+    await assert.rejects(() => handleAdminDispatch(h.runtime, ADMIN, '/bizbridge/api/v1/admin/capabilities/prompt', {
+      action: 'remote-import', capabilityId: 1, name: 'form-mate', version: '1.0.1',
+    }, fakeResponse() as never), InvalidRequestError)
   } finally {
     cleanup(h)
   }

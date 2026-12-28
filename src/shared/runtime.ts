@@ -18,6 +18,7 @@ import type { CapabilityStore } from '../biz/capability-store.ts'
 import type { CapabilityGrantStore } from '../biz/capability-grant.ts'
 import type { ArtifactStore } from '../biz/artifact-store.ts'
 import type { PromptTemplate } from '../biz/prompt-template.ts'
+import type { SkillRepositoryClient } from '../biz/skill-repository.ts'
 import type { QuotaMeter } from '../biz/quota.ts'
 import type { AuditLog } from '../biz/audit.ts'
 import type { Authorizer } from '../biz/authorize.ts'
@@ -166,6 +167,8 @@ export interface BridgeRuntime {
   artifactStore: ArtifactStore
   /** 提示词模板（P4 S3）。 */
   promptTemplate: PromptTemplate
+  /** 技能仓库（SkillRepository）远程只读客户端；未注入时管理 API 回退按配置临时构建。 */
+  skillRepository?: SkillRepositoryClient
   /** 用量计数（P4 S3）。 */
   quotaMeter: QuotaMeter
   /** 审计日志（P4 S3）。 */

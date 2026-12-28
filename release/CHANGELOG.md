@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.2-dev.20261228c（未发布开发版本）
+
+**接入 SkillRepository 远程只读获取 & 提示词模板编辑器升级（2026-12-28，仅 dev）**
+
+- **远程获取**：新增 `biz.skillRepository.{baseUrl,timeoutMs}` 配置（`baseUrl` 默认空 = 不启用，须为 http(s) URL、无 userinfo/query/hash）；新增 `src/biz/skill-repository.ts` 只读客户端（Node 内置 fetch，2 MiB 响应上限、可配超时，解析 SkillRepository 对外契约 `GET /skills` / `GET /skills/{name}`，校验字段与 `schemaVersion=1`；失败统一 `502 E_SKILL_REPOSITORY_UNAVAILABLE`，不透传上游正文）；管理 API `capabilities/prompt` 新增 `remote-list` / `remote-detail` / `remote-import`，**不依赖浏览器 CORS**，`baseUrl` 由管理员配置而非前端传入。
+- **导入语义**：`remote-import` 拉取远程当前发布快照（远程只提供当前版，无历史版本），校验为合法 `SKILL.md` 后生成本地**内部草稿**（`published=0`，不发布、不生效、不覆盖已有版本）；`userTemplate` 未传时沿用该能力当前生效版本的 `user_template`（其次最近已发布/最新草稿/空）。来源只由导入写入，`save`/`update` 不接受来源参数；本地编辑不更新 `source_content_hash`。
+- **数据模型（schema v9 → v10）**：`biz_prompt` 新增 `source_kind` / `source_name` / `source_version`（远程整数版本）/ `source_sha512` / `source_updated_at` / `source_synced_at` / `source_content_hash` 列；返回行同时派生 `source_modified`（导入后本地是否改过 `SKILL.md`）；来源字段随 `list` / `save` / `update` / `remote-import` 返回；迁移前备份保持。审计新增 `prompt.import` 动作（含远程名/版本/sha512 前缀）。
+- **管理台（参考 SkillRepository 编辑页）**：提示词模板编辑弹窗改为宽抽屉两栏编辑器——主档元数据（`name`/`description` 表单，最小改写 frontmatter，块状 YAML 提示在原文修改）、`SKILL.md` 内容（引导编辑：导语 + 按 `## ` 章节分块 + 常用章节快捷添加；原文编辑：整份原文；字节计数与前端静态检查）、用户模板；侧栏显示三态操作（保存草稿 / 发布 / 设为生效 / 另存为新版本）、来源（技能仓库名称、远程版本、sha512、远程更新时间、导入时间、是否已本地修改）与模板信息；草稿保存后不自动发布/生效，已发布内容冻结，未保存修改关闭前确认。新增「从技能仓库导入」弹窗：远程列表搜索（本地过滤）、详情只读预览、已导入标记、本地版本号（默认建议下一个版本）、导入后自动打开草稿编辑器；未配置时给出 `biz.skillRepository.baseUrl` 提示。列表新增「来源」列。
+- **测试/验证**：新增 `tests/skill-repository.test.ts`（列表/详情、未配置、非法名称/超长内容、非 2xx/非法 JSON/结构、超时）与 `tests/skill-editor-model.test.ts`（frontmatter 最小改写/块状标量、章节拆合与围栏代码块、版本建议、默认文档、前端预检）；`tests/config.test.ts` 增 `skillRepository` 归一化/校验/schema 默认一致；`tests/biz-admin-api.test.ts` 增远程列表/详情/导入（沿用 user_template、不自动发布、来源字段、source_modified、重复/非法内容/远程 500、未配置）；`tests/context-migration.test.ts` / `tests/biz-migration.test.ts` 适配 v10（fixture 删除 v10 来源列）。`npm run build`、`npm test` 结果见交付说明。
+- **边界**：运行时仍只读 bridge 本地 SQLite，不实时访问 SkillRepository；本轮未做远程历史版本、归档下载、自动同步/定时拉取、SSRF 白名单和远程鉴权配置（SkillRepository 对外当前无鉴权）；`dist/` 便携包与 POC 测试环境在本次构建后另行刷新。
+
 ## 0.2.2-dev.20261228b（未发布开发版本）
 
 **提示词模板按通用 Skill 协议重构（2026-12-28，仅 dev；不保留向前兼容）**

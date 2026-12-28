@@ -20,6 +20,14 @@ import type { AuthScope } from '../shared/types.ts'
 import type { ContextConfig } from '../biz/context-contract.ts'
 import { CONTEXT_BYTES, CONTEXT_CONFIG_DEFAULTS, CONTEXT_TIMEOUT_MS, normalizeContextOrigin } from '../biz/context-contract.ts'
 
+/** 技能仓库（SkillRepository 对外只读 API）接入配置。 */
+export interface SkillRepositoryConfig {
+  /** 对外 API 根，如 `http://127.0.0.1:8080/api/app/v1`；空 = 未启用远程获取。 */
+  baseUrl: string
+  /** 单次远程请求超时（毫秒）。 */
+  timeoutMs: number
+}
+
 /** 已解析的完整配置（与设计 §8.1 Config 接口一一对应）。 */
 export interface ResolvedConfig {
   runtime: {
@@ -152,6 +160,8 @@ export interface ResolvedConfig {
     sessionTtlMs: number
     /** 上下文拓展接口（MCP 上下文供给，v0.3）：超时/字节上限/受信源/快照保留策略。 */
     context: ContextConfig
+    /** 技能仓库（SkillRepository）远程只读接入；baseUrl 为空表示未启用。 */
+    skillRepository: SkillRepositoryConfig
   }
 }
 
@@ -199,6 +209,7 @@ export const DEFAULTS = {
     adminPasswordHash: '',
     sessionTtlMs: 8 * 60 * 60 * 1000,
     context: CONTEXT_CONFIG_DEFAULTS,
+    skillRepository: { baseUrl: '', timeoutMs: 5000 },
   },
 } as const
 
@@ -226,7 +237,10 @@ export type RawConfig = Partial<{
   attachments: Partial<Omit<ResolvedConfig['attachments'], 'outbound'> & {
     outbound: Partial<ResolvedConfig['attachments']['outbound']>
   } & { denyInternalHosts?: boolean; maxRedirects?: number }>
-  biz: Partial<Omit<ResolvedConfig['biz'], 'context'> & { context: Partial<ContextConfig> }>
+  biz: Partial<Omit<ResolvedConfig['biz'], 'context' | 'skillRepository'> & {
+    context: Partial<ContextConfig>
+    skillRepository: Partial<SkillRepositoryConfig>
+  }>
 }>
 
 /** 由 runtime 根派生的磁盘布局（全部绝对路径）。 */
@@ -451,6 +465,35 @@ export function normalizeConfig(raw: RawConfig | undefined): ResolvedConfig {
   const contextRetentionDays = ctxInt(contextRaw.snapshotRetentionDays, CONTEXT_CONFIG_DEFAULTS.snapshotRetentionDays, 1, 3650, 'snapshotRetentionDays')
   const contextMaxRows = ctxInt(contextRaw.snapshotMaxRows, CONTEXT_CONFIG_DEFAULTS.snapshotMaxRows, 1, 1_000_000, 'snapshotMaxRows')
   const contextMaxBytesCap = ctxInt(contextRaw.snapshotMaxBytes, CONTEXT_CONFIG_DEFAULTS.snapshotMaxBytes, 1024, 100 * 1024 * 1024 * 1024, 'snapshotMaxBytes')
+  const skillRepositoryRaw = bizRaw.skillRepository ?? {}
+  if (typeof skillRepositoryRaw !== 'object' || skillRepositoryRaw === null || Array.isArray(skillRepositoryRaw)) {
+    throw new Error('dsh-biz-bridge: config biz.skillRepository must be an object')
+  }
+  const skillRepositoryBaseRaw = skillRepositoryRaw.baseUrl ?? DEFAULTS.biz.skillRepository.baseUrl
+  if (typeof skillRepositoryBaseRaw !== 'string') {
+    throw new Error('dsh-biz-bridge: config biz.skillRepository.baseUrl must be a string (empty disables remote skills)')
+  }
+  const skillRepositoryBaseUrl = skillRepositoryBaseRaw.trim().replace(/\/+$/, '')
+  if (skillRepositoryBaseUrl !== '') {
+    let parsedSkillRepositoryUrl: URL
+    try {
+      parsedSkillRepositoryUrl = new URL(skillRepositoryBaseUrl)
+    } catch {
+      throw new Error('dsh-biz-bridge: config biz.skillRepository.baseUrl must be an http(s) URL or empty')
+    }
+    if (parsedSkillRepositoryUrl.protocol !== 'http:' && parsedSkillRepositoryUrl.protocol !== 'https:') {
+      throw new Error('dsh-biz-bridge: config biz.skillRepository.baseUrl must be an http(s) URL or empty')
+    }
+    if (parsedSkillRepositoryUrl.username !== '' || parsedSkillRepositoryUrl.password !== ''
+      || parsedSkillRepositoryUrl.search !== '' || parsedSkillRepositoryUrl.hash !== '') {
+      throw new Error('dsh-biz-bridge: config biz.skillRepository.baseUrl must not contain credentials, query or hash')
+    }
+  }
+  const skillRepositoryTimeoutRaw = skillRepositoryRaw.timeoutMs ?? DEFAULTS.biz.skillRepository.timeoutMs
+  if (typeof skillRepositoryTimeoutRaw !== 'number' || !Number.isSafeInteger(skillRepositoryTimeoutRaw)
+    || skillRepositoryTimeoutRaw < 100 || skillRepositoryTimeoutRaw > 60_000) {
+    throw new Error('dsh-biz-bridge: config biz.skillRepository.timeoutMs must be an integer between 100 and 60000')
+  }
   const biz = {
     capabilitiesDir: capabilitiesDirRaw.trim() === ''
       ? resolveRuntimeLayout(runtime.path).capabilitiesDir
@@ -468,6 +511,10 @@ export function normalizeConfig(raw: RawConfig | undefined): ResolvedConfig {
       snapshotMaxRows: contextMaxRows,
       snapshotMaxBytes: contextMaxBytesCap,
     } satisfies ContextConfig,
+    skillRepository: {
+      baseUrl: skillRepositoryBaseUrl,
+      timeoutMs: skillRepositoryTimeoutRaw,
+    } satisfies SkillRepositoryConfig,
   }
   for (const key of ['artifactMaxBytes', 'authorizeTimeoutMs', 'sessionTtlMs'] as const) {
     if (!Number.isSafeInteger(biz[key]) || biz[key] < 1) {

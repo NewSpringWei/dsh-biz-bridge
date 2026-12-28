@@ -66,6 +66,46 @@ test('defaults applied when no config given', () => {
   assert.ok(!('logging' in c))
 })
 
+test('skillRepository: 缺省未启用、baseUrl 归一化与校验、timeout 范围、schema 与 DEFAULTS 一致', () => {
+  const c = normalizeConfig(undefined)
+  assert.deepEqual(c.biz.skillRepository, { baseUrl: '', timeoutMs: 5000 })
+
+  const custom = normalizeConfig({
+    biz: { skillRepository: { baseUrl: ' http://127.0.0.1:8080/api/app/v1/// ', timeoutMs: 2500 } },
+  })
+  assert.deepEqual(custom.biz.skillRepository, {
+    baseUrl: 'http://127.0.0.1:8080/api/app/v1',
+    timeoutMs: 2500,
+  })
+
+  assert.throws(
+    () => normalizeConfig({ biz: { skillRepository: { baseUrl: 'ftp://example.test/api' } } }),
+    /skillRepository\.baseUrl/,
+  )
+  assert.throws(
+    () => normalizeConfig({ biz: { skillRepository: { baseUrl: 'http://user:pass@example.test/api' } } }),
+    /skillRepository\.baseUrl/,
+  )
+  assert.throws(
+    () => normalizeConfig({ biz: { skillRepository: { baseUrl: 123 as unknown as string } } }),
+    /skillRepository\.baseUrl/,
+  )
+  assert.throws(
+    () => normalizeConfig({ biz: { skillRepository: { timeoutMs: 50 } } }),
+    /skillRepository\.timeoutMs/,
+  )
+  assert.throws(
+    () => normalizeConfig({ biz: { skillRepository: { timeoutMs: 60_001 } } }),
+    /skillRepository\.timeoutMs/,
+  )
+
+  const fromSchema = Config({}) as { biz: { skillRepository: unknown } }
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(fromSchema.biz.skillRepository)),
+    JSON.parse(JSON.stringify(DEFAULTS.biz.skillRepository)),
+  )
+})
+
 test('deep partial override merges with defaults', () => {
   const c = normalizeConfig({
     runtime: { path: '/tmp/bridge-runtime' },

@@ -2,20 +2,18 @@ import { useEffect, useRef, useState } from 'react'
 import {
   Alert, Button, Descriptions, Empty, Form, Input, Modal, Popconfirm, Select, Space, Spin, Switch, Tabs, Tag, Typography, Upload, message,
 } from 'antd'
-import { InboxOutlined } from '@ant-design/icons'
+import { CloudDownloadOutlined, InboxOutlined } from '@ant-design/icons'
 import { api, downloadArtifact, uploadArtifact } from '../api'
 import { formatLocalTime } from '../format'
 import { Section } from '../section'
 import { LocalTable } from '../table'
+import PromptStudio, { PromptSourceTag } from './PromptStudio'
+import RemoteSkillImport from './RemoteSkillImport'
 
 const { Text } = Typography
 
 const VERSION_RE = /^(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})$/
 const VERSION_RULE = { pattern: VERSION_RE, message: '版本号必须是三段式（0–999），如 1.0.0' }
-
-const PROMPT_SKILL_ROWS = 18
-const PROMPT_USER_ROWS = 6
-const SKILL_MD_PLACEHOLDER = '---\nname: my-skill\ndescription: 这个 Skill 做什么\n---\n\n# 标题\n\n在这里编写指令正文（frontmatter 之后的正文会作为系统指令；正文中的 {{变量}} 保持字面量）。'
 
 /** 上下文来源的默认表单值，与后端新建默认值保持一致。 */
 const CONTEXT_SOURCE_DEFAULTS = {
@@ -44,43 +42,6 @@ function MonoText({ value }) {
   return <span className="biz-mono">{String(value)}</span>
 }
 
-function PromptContent({ prompt }) {
-  if (!prompt) {
-    return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有提示词模板" />
-  }
-  const skillMd = String(prompt.skill_md ?? '').trim()
-  const userTemplate = String(prompt.user_template ?? '').trim()
-  if (skillMd === '' && userTemplate === '') {
-    return <Text type="secondary">（空模板，点击「编辑模板」补全内容）</Text>
-  }
-  const preStyle = {
-    margin: '6px 0 0',
-    padding: '10px 12px',
-    background: 'rgba(0,0,0,0.03)',
-    borderRadius: 6,
-    whiteSpace: 'pre-wrap',
-    wordBreak: 'break-word',
-    fontFamily: 'inherit',
-    fontSize: 13,
-  }
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-      {skillMd !== '' && (
-        <div>
-          <Text strong>SKILL.md（frontmatter + 正文）</Text>
-          <pre style={preStyle}>{skillMd}</pre>
-        </div>
-      )}
-      {userTemplate !== '' && (
-        <div>
-          <Text strong>{'用户模板（运行期 {{变量}} 渲染）'}</Text>
-          <pre style={preStyle}>{userTemplate}</pre>
-        </div>
-      )}
-    </div>
-  )
-}
-
 export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
   const [messageApi, holder] = message.useMessage()
   const [detail, setDetail] = useState(null)
@@ -89,11 +50,8 @@ export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
   const [busy, setBusy] = useState(false)
   const [tab, setTab] = useState('prompts')
   const [promptOpen, setPromptOpen] = useState(false)
-  /** create：新建草稿；edit：编辑草稿；view：只读查看已发布模板。 */
-  const [promptMode, setPromptMode] = useState('create')
   const [promptTarget, setPromptTarget] = useState(null)
-  const [newVersionOpen, setNewVersionOpen] = useState(false)
-  const [pendingPromptValues, setPendingPromptValues] = useState(null)
+  const [remoteImportOpen, setRemoteImportOpen] = useState(false)
   const [contextOpen, setContextOpen] = useState(false)
   const [contextGrant, setContextGrant] = useState(null)
   const [contextSource, setContextSource] = useState(null)
@@ -105,8 +63,6 @@ export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
 
   const [artifactForm] = Form.useForm()
   const [grantForm] = Form.useForm()
-  const [promptForm] = Form.useForm()
-  const [newVersionForm] = Form.useForm()
   const [contextForm] = Form.useForm()
 
   const row = detail?.capability ?? capability
@@ -115,8 +71,6 @@ export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
   const grants = Array.isArray(detail?.grants) ? detail.grants : []
   const activePrompt = detail?.activePrompt ?? prompts.find((item) => item.version === row?.active_prompt_version) ?? null
   const activeArtifact = detail?.activeArtifact ?? artifacts.find((item) => item.version === row?.active_artifact_version) ?? null
-  const readonlyPrompt = promptMode === 'view'
-  const editingDraft = promptMode === 'edit' ? promptTarget : null
 
   useEffect(() => {
     let cancelled = false
@@ -219,115 +173,23 @@ export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
   }
 
   const openCreatePrompt = () => {
-    promptForm.resetFields()
     setPromptTarget(null)
-    setPromptMode('create')
     setPromptOpen(true)
   }
 
-  const fillPromptForm = (target) => {
-    promptForm.setFieldsValue({
-      skillMd: target.skill_md ?? '',
-      userTemplate: target.user_template ?? '',
-    })
-  }
-
   const openEditPrompt = (target) => {
-    fillPromptForm(target)
     setPromptTarget(target)
-    setPromptMode('edit')
     setPromptOpen(true)
   }
 
   const openViewPrompt = (target) => {
-    fillPromptForm(target)
     setPromptTarget(target)
-    setPromptMode('view')
     setPromptOpen(true)
   }
 
   const closePrompt = () => {
     setPromptOpen(false)
     setPromptTarget(null)
-    setPromptMode('create')
-  }
-
-  const readPromptForm = async () => {
-    const values = await promptForm.validateFields().catch(() => null)
-    if (values === null) return null
-    if (String(values.skillMd ?? '').trim() === '') {
-      messageApi.warning('请填写 SKILL.md 内容（至少包含 frontmatter）')
-      return null
-    }
-    return {
-      skillMd: values.skillMd ?? '',
-      userTemplate: values.userTemplate ?? '',
-    }
-  }
-
-  const savePrompt = async () => {
-    const values = await readPromptForm()
-    if (values === null) return
-    setBusy(true)
-    try {
-      if (promptMode === 'create') {
-        const version = String(promptForm.getFieldValue('version') ?? '').trim()
-        await api('/capabilities/prompt', {
-          action: 'save',
-          capabilityId: row.id,
-          version,
-          ...values,
-        })
-        messageApi.success('已创建草稿 v' + version + '，发布后可设为生效')
-      } else if (editingDraft !== null) {
-        await api('/capabilities/prompt', {
-          action: 'update',
-          capabilityId: row.id,
-          version: editingDraft.version,
-          ...values,
-        })
-        messageApi.success('已保存草稿 v' + editingDraft.version)
-      }
-      closePrompt()
-      await reload()
-      onChanged?.()
-    } catch (cause) {
-      showError(cause)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const openSaveAsNew = async () => {
-    const values = await readPromptForm()
-    if (values === null) return
-    setPendingPromptValues(values)
-    newVersionForm.resetFields()
-    setNewVersionOpen(true)
-  }
-
-  const savePromptAsNew = async () => {
-    const values = await newVersionForm.validateFields().catch(() => null)
-    if (values === null || pendingPromptValues === null) return
-    setBusy(true)
-    try {
-      const payload = await api('/capabilities/prompt', {
-        action: 'save',
-        capabilityId: row.id,
-        version: values.version.trim(),
-        ...pendingPromptValues,
-      })
-      messageApi.success('已存为草稿 v' + String(payload?.prompt?.version ?? values.version.trim()) + '，发布后可设为生效')
-      setNewVersionOpen(false)
-      closePrompt()
-      setPendingPromptValues(null)
-      await reload()
-      onChanged?.()
-    } catch (cause) {
-      showError(cause)
-    } finally {
-      setBusy(false)
-    }
   }
 
   const publishPrompt = async (record) => {
@@ -534,6 +396,12 @@ export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
         )
       },
     },
+    {
+      title: '来源',
+      dataIndex: 'source_kind',
+      width: 160,
+      render: (_, record) => <PromptSourceTag prompt={record} />,
+    },
     { title: '操作者', dataIndex: 'created_by', width: 110, render: (value) => value || <Text type="secondary">—</Text> },
     {
       title: '更新时间',
@@ -661,7 +529,10 @@ export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
       title="提示词模板"
       hint="提示词模板采用通用 Skill 协议（SKILL.md：YAML frontmatter + Markdown 正文），独立按版本管理。正文作为系统指令、不参与 {{变量}} 渲染；用户模板单独保存并在运行时渲染。三态：草稿可编辑、发布后冻结、设为生效后运行时使用；已发布版本不可修改，需要调整请另存新版本后重新发布。"
       extra={(
-        <Button type="primary" onClick={openCreatePrompt}>新建模板</Button>
+        <Space wrap>
+          <Button icon={<CloudDownloadOutlined />} onClick={() => setRemoteImportOpen(true)}>从技能仓库导入</Button>
+          <Button type="primary" onClick={openCreatePrompt}>新建模板</Button>
+        </Space>
       )}
     >
       <LocalTable
@@ -742,27 +613,6 @@ export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
       </Section>
     </div>
   )
-
-  const promptModalTitle = promptMode === 'create'
-    ? '新建提示词模板'
-    : (promptTarget === null
-      ? '提示词模板'
-      : '提示词模板 v' + promptTarget.version + (
-        promptMode === 'view'
-          ? (promptStatus(promptTarget) === 'active' ? '（生效中，只读）' : '（已发布，只读）')
-          : '（草稿）'
-      ))
-
-  const promptAlert = promptMode === 'create'
-    ? { type: 'info', title: '保存后为草稿，不会自动生效；发布并设为生效后才参与运行时。' }
-    : (promptMode === 'view'
-      ? {
-          type: 'warning',
-          title: promptStatus(promptTarget) === 'active'
-            ? '该模板已发布并正在生效，内容已冻结；需要调整请点「另存为新版本」，再发布并设为生效。'
-            : '该模板已发布，内容已冻结；需要调整请点「另存为新版本」，再发布并设为生效。',
-        }
-      : { type: 'info', title: '草稿模板可继续编辑；保存只更新草稿，不会自动生效。' })
 
   const contextGrantActive = contextGrant?.status === 'active'
   const contextBusy = contextAction !== null
@@ -863,90 +713,34 @@ export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
         ]}
       />
 
-      <Modal
-        title={promptModalTitle}
+      <PromptStudio
         open={promptOpen}
-        onCancel={closePrompt}
-        width={1200}
-        destroyOnHidden
-        style={{ top: 24 }}
-        styles={{ body: { maxHeight: 'calc(100vh - 200px)', overflowY: 'auto' } }}
-        footer={[
-          <Button key="cancel" onClick={closePrompt}>取消</Button>,
-          promptMode === 'create'
-            ? null
-            : <Button key="saveAsNew" loading={busy} onClick={() => void openSaveAsNew()}>另存为新版本</Button>,
-          <Button
-            key="save"
-            type="primary"
-            loading={busy}
-            disabled={readonlyPrompt}
-            onClick={() => void savePrompt()}
-          >
-            {promptMode === 'create' ? '保存草稿' : '保存'}
-          </Button>,
-        ]}
-      >
-        <Alert
-          type={promptAlert.type}
-          showIcon
-          style={{ marginBottom: 16 }}
-          title={promptAlert.title}
-        />
-        <Form form={promptForm} layout="vertical" requiredMark={false} style={{ marginTop: 8 }}>
-          {promptMode === 'create' && (
-            <Form.Item
-              name="version"
-              label="版本号"
-              rules={[VERSION_RULE, { required: true, message: '请填写版本号' }]}
-              style={{ marginBottom: 16, maxWidth: 240 }}
-            >
-              <Input placeholder="如 1.0.0" />
-            </Form.Item>
-          )}
-          <Form.Item
-            name="skillMd"
-            label="SKILL.md（YAML frontmatter + Markdown 正文）"
-            rules={[{ required: true, message: '请填写 SKILL.md 内容' }]}
-            style={{ marginBottom: 16 }}
-          >
-            <Input.TextArea rows={PROMPT_SKILL_ROWS} disabled={readonlyPrompt} placeholder={SKILL_MD_PLACEHOLDER} />
-          </Form.Item>
-          <Form.Item
-            name="userTemplate"
-            label={'用户模板（运行期 {{变量}} 渲染；可选）'}
-            style={{ marginBottom: 0 }}
-          >
-            <Input.TextArea
-              rows={PROMPT_USER_ROWS}
-              disabled={readonlyPrompt}
-              placeholder={'如：业务标识：{{bizId}}…'}
-            />
-          </Form.Item>
-        </Form>
-      </Modal>
+        prompt={promptTarget}
+        capability={row}
+        prompts={prompts}
+        activeVersion={row.active_prompt_version ?? ''}
+        onClose={closePrompt}
+        onChanged={async () => {
+          await reload()
+          onChanged?.()
+        }}
+      />
 
-      <Modal
-        title="保存为新版本"
-        open={newVersionOpen}
-        onCancel={() => setNewVersionOpen(false)}
-        onOk={() => void savePromptAsNew()}
-        okText="保存"
-        cancelText="取消"
-        confirmLoading={busy}
-        destroyOnHidden
-      >
-        <Form form={newVersionForm} layout="vertical" requiredMark={false} style={{ marginTop: 8 }}>
-          <Form.Item
-            name="version"
-            label="新版本号"
-            rules={[VERSION_RULE, { required: true, message: '请填写版本号' }]}
-            extra="保存后为新草稿，不会自动生效；需要在「提示词模板」列表里发布并设为生效。"
-          >
-            <Input placeholder="如 1.1.0" />
-          </Form.Item>
-        </Form>
-      </Modal>
+      <RemoteSkillImport
+        open={remoteImportOpen}
+        capability={row}
+        prompts={prompts}
+        onClose={() => setRemoteImportOpen(false)}
+        onImported={async (importedPrompt) => {
+          await reload()
+          onChanged?.()
+          setRemoteImportOpen(false)
+          if (importedPrompt) {
+            setPromptTarget(importedPrompt)
+            setPromptOpen(true)
+          }
+        }}
+      />
 
       <Modal
         title={contextGrant ? '上下文来源 · ' + contextGrant.client_id : '上下文来源'}

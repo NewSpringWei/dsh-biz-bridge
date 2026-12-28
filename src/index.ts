@@ -31,6 +31,7 @@ import { CapabilityStore } from './biz/capability-store.ts'
 import { CapabilityGrantStore } from './biz/capability-grant.ts'
 import { ArtifactStore } from './biz/artifact-store.ts'
 import { PromptTemplate } from './biz/prompt-template.ts'
+import { SkillRepositoryClient } from './biz/skill-repository.ts'
 import { QuotaMeter } from './biz/quota.ts'
 import { Authorizer } from './biz/authorize.ts'
 import { ContextStore } from './biz/context-store.ts'
@@ -186,6 +187,11 @@ export const Config: z<Config> = z.object({
       snapshotMaxRows: CONTEXT_CONFIG_DEFAULTS.snapshotMaxRows,
       snapshotMaxBytes: CONTEXT_CONFIG_DEFAULTS.snapshotMaxBytes,
     }),
+    // 技能仓库（SkillRepository 对外只读 API）接入；baseUrl 为空 = 未启用远程获取
+    skillRepository: z.object({
+      baseUrl: z.string().default(''),
+      timeoutMs: z.natural().min(100).default(5000),
+    }).default({ baseUrl: '', timeoutMs: 5000 }),
   }).default({
     capabilitiesDir: '',
     artifactMaxBytes: 2 * 1024 * 1024,
@@ -201,6 +207,7 @@ export const Config: z<Config> = z.object({
       snapshotMaxRows: CONTEXT_CONFIG_DEFAULTS.snapshotMaxRows,
       snapshotMaxBytes: CONTEXT_CONFIG_DEFAULTS.snapshotMaxBytes,
     },
+    skillRepository: { baseUrl: '', timeoutMs: 5000 },
   }),
 })
 
@@ -319,6 +326,12 @@ export function apply(ctx: Context, rawConfig: Config): void {
     audit: auditLog,
     log: (message) => logger.info(`prompt-template: ${message}`),
   })
+  // 技能仓库只读客户端：baseUrl 为空时不发起任何远程请求（管理台的远程导入入口会提示未配置）。
+  const skillRepository = new SkillRepositoryClient({
+    baseUrl: config.biz.skillRepository.baseUrl,
+    timeoutMs: config.biz.skillRepository.timeoutMs,
+    log: (message) => fileLogger.info('skill-repository', message),
+  })
   const quotaMeter = new QuotaMeter(db)
   const authorizer = new Authorizer({
     clients: clientRegistry,
@@ -427,6 +440,7 @@ export function apply(ctx: Context, rawConfig: Config): void {
     capabilityGrantStore,
     artifactStore,
     promptTemplate,
+    skillRepository,
     quotaMeter,
     auditLog,
     authorizer,

@@ -11,7 +11,7 @@ agent 产出的文件也会被发现、登记并以签名下载接口回传。
 附件体量与完整性）与 agent 能力约束（`security.denyTools` 移除工具、`security.sandboxMode: read-only`
 拒绝写入与删除）；**读边界与容器隔离由运行时承担**——详见 [`docs/security.md`](docs/security.md)。
 
-**业务能力平台（P4）**：把「能力」作为可发布单元接入——能力包（`capabilities/`）里的元数据、`SKILL.md`（通用 Skill 协议）+ 运行期用户模板、浏览器端 SDK 源码，经发布脚本落到 SQLite 与 `<runtime>/capabilities/` 制品目录；业务方经 `/bizbridge/cap/<client>/<slug>/chat|upload` 调用（浏览器 SDK 直传附件，不经业务后端）。提示词模板采用通用 Skill 协议（`SKILL.md`：YAML frontmatter + Markdown 正文，运行时以正文作为系统指令、不做变量渲染；运行期 `user_template` 独立渲染 `{{变量}}`），分**草稿 / 已发布 / 生效**三态：已发布内容冻结、修改须另存新草稿，生效指针只能指向已发布版本；SDK 制品独立版本轴，由桥接在下发 sdk.js 时按 sha256 指纹锁定（业务页面无感）。管理台 `/bizbridge/admin` 管理能力、模板、制品与客户端分配，另有审计与 token 用量。细节见 [`capabilities/README.md`](capabilities/README.md)。
+**业务能力平台（P4）**：把「能力」作为可发布单元接入——能力包（`capabilities/`）里的元数据、`SKILL.md`（通用 Skill 协议）+ 运行期用户模板、浏览器端 SDK 源码，经发布脚本落到 SQLite 与 `<runtime>/capabilities/` 制品目录；业务方经 `/bizbridge/cap/<client>/<slug>/chat|upload` 调用（浏览器 SDK 直传附件，不经业务后端）。提示词模板采用通用 Skill 协议（`SKILL.md`：YAML frontmatter + Markdown 正文，运行时以正文作为系统指令、不做变量渲染；运行期 `user_template` 独立渲染 `{{变量}}`），分**草稿 / 已发布 / 生效**三态：已发布内容冻结、修改须另存新草稿，生效指针只能指向已发布版本；SDK 制品独立版本轴，由桥接在下发 sdk.js 时按 sha256 指纹锁定（业务页面无感）。提示词模板编辑器参考技能仓库的编辑页：主档元数据表单 + 引导/原文双模式编辑 + 状态/来源侧栏；配置 `biz.skillRepository.baseUrl` 后可「从技能仓库导入」当前已发布 Skill 为内部草稿（记录来源、沿用 user_template、不自动发布/生效）。管理台 `/bizbridge/admin` 管理能力、模板、制品与客户端分配，另有审计与 token 用量。细节见 [`capabilities/README.md`](capabilities/README.md)。
 
 - **当前版本**：`0.2.2`（未发布开发版本；源码；`release/` 下的同名 tgz 即在库发布包，源码改动后需重建，见「产物一览」）
 - **一个包两种角色**：主入口 `.` 是 GUI 里的轻量面板（`lib/panel.mjs`，不建目录、不开库、不起进程）；`./runtime` 是业务桥接服务本体（`lib/index.mjs`，在 `bizbridge` profile 里跑）。随包 `cordis.patch.yml` 只声明面板行，runtime 行由目标 profile 的用户层补丁写入。
@@ -75,6 +75,7 @@ dsh plugin --profile bizbridge add ./release/dsh-biz-bridge-0.2.2.tgz
 - `webServer.host / port`（默认 `127.0.0.1:42731`；改端口就改这一行）
 - **LLM 默认模型**（`agent-default-model` 行）与 **API Key**（放 `<DSH_HOME>/.credentials.yaml`，或启动环境变量）
 - `biz.adminPasswordHash`（管理台登录用；**空 = 管理台不开放密码登录**）
+- `biz.skillRepository.baseUrl`（可选；如 `http://127.0.0.1:8080/api/app/v1`）：启用管理台「从技能仓库导入」；**空 = 不启用**（默认）。只读 SkillRepository 对外 API，导入只生成内部草稿，不自动发布/生效
 
 生成管理员密码哈希（把输出整行填进 `adminPasswordHash`）：
 

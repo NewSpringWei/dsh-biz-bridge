@@ -36,6 +36,8 @@ export type BizErrorCode =
   | 'E_BFF_BODY_INVALID'
   // 上下文拓展接口（v0.3）：供给失败且 block 策略拦截 → 502 / 超时 504（见 ContextUnavailableError）。
   | 'E_CONTEXT_UNAVAILABLE'
+  // 技能仓库（SkillRepository）远程获取失败 → 502（未配置/入参问题仍用 INVALID_REQUEST）。
+  | 'E_SKILL_REPOSITORY_UNAVAILABLE'
 
 /** 错误码 → HTTP 状态（§6.3.1）。 */
 export const ERROR_HTTP_STATUS: Record<BizErrorCode, number> = {
@@ -67,6 +69,7 @@ export const ERROR_HTTP_STATUS: Record<BizErrorCode, number> = {
   E_BFF_BODY_INVALID: 400,
   // 默认 502；超时场景由 ContextUnavailableError.httpStatus 覆盖为 504。
   E_CONTEXT_UNAVAILABLE: 502,
+  E_SKILL_REPOSITORY_UNAVAILABLE: 502,
 }
 
 /** 桥接统一错误（业务侧抛出的全部错误都收敛为此类或其子类）。 */
@@ -335,5 +338,17 @@ export class ContextUnavailableError extends BizError {
     this.name = 'ContextUnavailableError'
     this.errorKind = errorKind
     this.httpStatus = errorKind === 'timeout' ? 504 : 502
+  }
+}
+
+/**
+ * 技能仓库（SkillRepository）远程获取失败：网络错误、超时、非 2xx、响应体超限或响应结构非法。
+ * 对外只给固定码与简短原因；不把上游响应体/地址透传给调用方。未配置或参数错误仍用
+ * InvalidRequestError（400），远程内容不是合法 SKILL.md 也由 parseSkillDocument 报 400。
+ */
+export class SkillRepositoryUnavailableError extends BizError {
+  constructor(message = 'skill repository is unavailable', details?: Record<string, unknown>) {
+    super('E_SKILL_REPOSITORY_UNAVAILABLE', message, details)
+    this.name = 'SkillRepositoryUnavailableError'
   }
 }

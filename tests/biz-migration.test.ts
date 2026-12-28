@@ -179,6 +179,12 @@ test('v7：历史被能力版本引用的提示词补发布态，未引用的草
       const conn = new DatabaseSync(path)
       try {
         conn.exec('UPDATE biz_prompt SET published = 0')
+        for (const column of [
+          'source_kind', 'source_name', 'source_version', 'source_sha512',
+          'source_updated_at', 'source_synced_at', 'source_content_hash',
+        ]) {
+          conn.exec(`ALTER TABLE biz_prompt DROP COLUMN ${column}`)
+        }
         conn.exec('ALTER TABLE biz_prompt DROP COLUMN skill_md')
         conn.exec('PRAGMA user_version = 6')
       } finally {

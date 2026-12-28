@@ -13,7 +13,7 @@
 import { BizError } from '../shared/errors.ts'
 
 /** 当前 biz 层 schema 版本。新增一组表/列时 +1，并补一条 `BIZ_MIGRATIONS`。 */
-export const BIZ_SCHEMA_VERSION = 9
+export const BIZ_SCHEMA_VERSION = 10
 
 /**
  * 迁移只需要的最小连接面（`BridgeDb` 内部的 `DbConnection` 结构兼容）：
@@ -288,6 +288,18 @@ CREATE INDEX IF NOT EXISTS idx_biz_context_snapshot_created
 -- 旧版自定义提示词列（system_policy / user_template 以外的字段）不再使用，也不删除旧列。
 -- 旧行 skill_md 默认为空串，属于旧协议数据，不参与新运行时（本次不考虑向前兼容）。
 ALTER TABLE biz_prompt ADD COLUMN skill_md TEXT NOT NULL DEFAULT '';
+`,
+  10: `
+-- v10：提示词模板可记录来自 SkillRepository 的来源（本地模板来源字段为空）。
+-- source_content_hash 记录导入时的 SKILL.md 内容摘要；本地编辑不更新它，
+-- 便于区分“与导入时一致”与“导入后被本地修改”。
+ALTER TABLE biz_prompt ADD COLUMN source_kind TEXT NOT NULL DEFAULT '';
+ALTER TABLE biz_prompt ADD COLUMN source_name TEXT NOT NULL DEFAULT '';
+ALTER TABLE biz_prompt ADD COLUMN source_version INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE biz_prompt ADD COLUMN source_sha512 TEXT NOT NULL DEFAULT '';
+ALTER TABLE biz_prompt ADD COLUMN source_updated_at TEXT NOT NULL DEFAULT '';
+ALTER TABLE biz_prompt ADD COLUMN source_synced_at TEXT NOT NULL DEFAULT '';
+ALTER TABLE biz_prompt ADD COLUMN source_content_hash TEXT NOT NULL DEFAULT '';
 `,
 }
 

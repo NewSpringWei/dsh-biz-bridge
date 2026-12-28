@@ -22,7 +22,8 @@ import {
   isValidContextToolName,
   normalizeContextOrigin,
 } from '../biz/context-contract.ts'
-import { buildDefaultSkillDocument } from '../shared/skill-doc.ts'
+import { buildDefaultSkillDocument, parseSkillDocument } from '../shared/skill-doc.ts'
+import { SkillRepositoryClient } from '../biz/skill-repository.ts'
 import type { ContextSourceRow, ContextSourceSaveInput } from '../biz/context-store.ts'
 import type { BridgeRuntime } from '../shared/runtime.ts'
 import type { AuthScope } from '../shared/types.ts'
@@ -69,6 +70,16 @@ function setSessionCookie(res: ServerResponse, token: string, ttlMs: number): vo
 /** 清会话 cookie。 */
 function clearSessionCookie(res: ServerResponse): void {
   res.setHeader('set-cookie', `${ADMIN_COOKIE_NAME}=; Path=/bizbridge; HttpOnly; SameSite=Lax; Max-Age=0`)
+}
+
+/** 取技能仓库只读客户端；测试 harness 或旧 runtime 未注入时按配置临时构建。 */
+function skillRepositoryOf(runtime: BridgeRuntime): SkillRepositoryClient {
+  if (runtime.skillRepository !== undefined) return runtime.skillRepository
+  const config = runtime.config?.biz?.skillRepository
+  return new SkillRepositoryClient({
+    baseUrl: config?.baseUrl ?? '',
+    timeoutMs: config?.timeoutMs ?? 5000,
+  })
 }
 
 /** 登录：body `{password}`（免签名，入口层直接调用）。 */
@@ -319,7 +330,7 @@ export async function handleAdminDispatch(
     pathname.startsWith(INTEGRATION_PREFIX)
     && pathname !== INTEGRATION_STREAM_PATH
     && pathname !== INTEGRATION_CAPABILITY_CHAT_PATH
-  ) {
+) {
     if (await handleIntegrationDispatch(runtime, pathname, body, res)) return
   }
 
@@ -621,7 +632,60 @@ export async function handleAdminDispatch(
 
   if (pathname === '/bizbridge/api/v1/admin/capabilities/prompt') {
     const action = body.action ?? 'list'
+    if (action === 'remote-list') {
+      const repository = skillRepositoryOf(runtime)
+      if (!repository.configured) {
+        writeJson(res, 200, { configured: false, baseUrl: '', items: [] })
+        return
+      }
+      const items = await repository.list()
+      writeJson(res, 200, { configured: true, baseUrl: repository.baseUrl, items })
+      return
+    }
+    if (action === 'remote-detail') {
+      const repository = skillRepositoryOf(runtime)
+      if (!repository.configured) {
+        throw new InvalidRequestError('skill repository is not configured (biz.skillRepository.baseUrl)')
+      }
+      const item = await repository.detail(str(body, 'name'))
+      parseSkillDocument(item.content)
+      writeJson(res, 200, { configured: true, baseUrl: repository.baseUrl, item })
+      return
+    }
     const capabilityId = int(body, 'capabilityId')
+    if (action === 'remote-import') {
+      const repository = skillRepositoryOf(runtime)
+      if (!repository.configured) {
+        throw new InvalidRequestError('skill repository is not configured (biz.skillRepository.baseUrl)')
+      }
+      const remote = await repository.detail(str(body, 'name'))
+      parseSkillDocument(remote.content)
+      // user_template 属 bridge 私有运行期模板，远程 Skill 不包含它：
+      // 未显式传入时沿用当前生效版本（其次最近已发布/最新草稿），避免导入丢失已有用户模板。
+      const inherited = runtime.promptTemplate.resolveActive(capabilityId)
+        ?? runtime.promptTemplate.resolvePublished(capabilityId)
+        ?? runtime.promptTemplate.list(capabilityId)[0]
+        ?? null
+      const row = runtime.promptTemplate.save(
+        capabilityId,
+        {
+          version: str(body, 'version'),
+          skillMd: remote.content,
+          userTemplate: optStr(body, 'userTemplate') ?? inherited?.user_template ?? '',
+          createdBy: actor,
+          source: {
+            kind: 'skill-repository',
+            name: remote.name,
+            version: remote.version,
+            sha512: remote.sha512,
+            updatedAt: new Date(remote.updatedAt).toISOString(),
+          },
+        },
+        actor,
+      )
+      writeJson(res, 200, { prompt: row })
+      return
+    }
     if (action === 'list') {
       writeJson(res, 200, { items: runtime.promptTemplate.list(capabilityId) })
       return

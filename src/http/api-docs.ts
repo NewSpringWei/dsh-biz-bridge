@@ -130,7 +130,7 @@ export function describeApiSurface(): ApiDocGroup[] {
         { method: 'POST', path: `${ADMIN_PREFIX}/capabilities/artifact`, auth: 'cookie', note: '上传制品（原始字节 + x-file-name，服务端算 sha256）' },
         { method: 'POST', path: `${ADMIN_PREFIX}/capabilities/artifact/publish`, auth: 'cookie', note: 'publish / activate / rollback（切换 current_version）' },
         { method: 'POST', path: `${ADMIN_PREFIX}/capabilities/artifact/list`, auth: 'cookie', note: '某能力的制品版本列表' },
-        { method: 'POST', path: `${ADMIN_PREFIX}/capabilities/prompt`, auth: 'cookie', note: 'list / save / update / publish / activate / resolve（提示词模板按通用 Skill 协议：SKILL.md + userTemplate；三态：草稿可编辑、已发布冻结、生效指针只能指向已发布）' },
+        { method: 'POST', path: `${ADMIN_PREFIX}/capabilities/prompt`, auth: 'cookie', note: 'list / save / update / publish / activate / resolve（提示词模板按通用 Skill 协议：SKILL.md + userTemplate；三态：草稿可编辑、已发布冻结、生效指针只能指向已发布）；remote-list / remote-detail / remote-import（技能仓库只读代理；导入只生成内部草稿并记录来源）' },
         { method: 'POST', path: `${ADMIN_PREFIX}/audit`, auth: 'cookie', note: 'tail（最近 N 条）/ page（服务端分页 + action/result 过滤；只追加，detail 已脱敏）' },
         { method: 'POST', path: `${ADMIN_PREFIX}/quota`, auth: 'cookie', note: 'summary（按客户端+本地日聚合，可传 from/to 与 tzOffsetMinutes）/ requests（某日请求明细分页 page/pageSize）/ snapshot / list 用量' },
         { method: 'POST', path: `${ADMIN_PREFIX}/tasks`, auth: 'cookie', note: '运行区：list / detail / logs / cancel / replay / redeliver / priority' },

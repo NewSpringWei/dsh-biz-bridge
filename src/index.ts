@@ -33,6 +33,8 @@ import { ArtifactStore } from './biz/artifact-store.ts'
 import { PromptTemplate } from './biz/prompt-template.ts'
 import { SkillRepositoryClient } from './biz/skill-repository.ts'
 import { SkillRepositorySettingsStore } from './biz/skill-repository-settings.ts'
+import { SpeechTranscriber } from './core/speech.ts'
+import { readSpeechToText } from './dsh/speech.ts'
 import { QuotaMeter } from './biz/quota.ts'
 import { Authorizer } from './biz/authorize.ts'
 import { ContextStore } from './biz/context-store.ts'
@@ -193,6 +195,22 @@ export const Config: z<Config> = z.object({
       baseUrl: z.string().default(''),
       timeoutMs: z.natural().min(100).default(5000),
     }).default({ baseUrl: '', timeoutMs: 5000 }),
+    // 语音转写（DSH 可选语音输入插件）接入；providerId/language 为空 = 沿用 DSH 语音输入的当前选择
+    speech: z.object({
+      enabled: z.boolean().default(true),
+      maxAudioBytes: z.natural().min(46).default(2 * 1024 * 1024),
+      maxDurationSeconds: z.natural().min(1).default(60),
+      timeoutMs: z.natural().min(1000).default(120_000),
+      providerId: z.string().default(''),
+      language: z.string().default(''),
+    }).default({
+      enabled: true,
+      maxAudioBytes: 2 * 1024 * 1024,
+      maxDurationSeconds: 60,
+      timeoutMs: 120_000,
+      providerId: '',
+      language: '',
+    }),
   }).default({
     capabilitiesDir: '',
     artifactMaxBytes: 2 * 1024 * 1024,
@@ -209,6 +227,14 @@ export const Config: z<Config> = z.object({
       snapshotMaxBytes: CONTEXT_CONFIG_DEFAULTS.snapshotMaxBytes,
     },
     skillRepository: { baseUrl: '', timeoutMs: 5000 },
+    speech: {
+      enabled: true,
+      maxAudioBytes: 2 * 1024 * 1024,
+      maxDurationSeconds: 60,
+      timeoutMs: 120_000,
+      providerId: '',
+      language: '',
+    },
   }),
 })
 
@@ -335,6 +361,12 @@ export function apply(ctx: Context, rawConfig: Config): void {
   })
   // 管理台可覆盖的技能仓库配置（数据库优先于 profile 默认；schema v11 biz_setting）。
   const skillRepositorySettings = new SkillRepositorySettingsStore(db, { audit: auditLog })
+  // 语音转写：作为 DSH 语音服务的第二个消费者（可选；每次请求实时读取，语音插件可动态启用）。
+  const speech = new SpeechTranscriber(
+    () => readSpeechToText(ctx),
+    config.biz.speech,
+    (message, detail) => fileLogger.info('speech', message, detail),
+  )
   const quotaMeter = new QuotaMeter(db)
   const authorizer = new Authorizer({
     clients: clientRegistry,
@@ -445,6 +477,7 @@ export function apply(ctx: Context, rawConfig: Config): void {
     promptTemplate,
     skillRepository,
     skillRepositorySettings,
+    speech,
     quotaMeter,
     auditLog,
     authorizer,

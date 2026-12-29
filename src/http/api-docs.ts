@@ -52,6 +52,7 @@ export function describeApiSurface(): ApiDocGroup[] {
         { method: 'POST', path: `${API_PREFIX}/attachments/download`, auth: 'RSA', note: '按附件 id 下载字节流（POST 签名，与业务调用方式一致）' },
         { method: 'POST', path: `${API_PREFIX}/stats`, auth: 'RSA', note: '运行统计（任务量/成功率/队列/回调）' },
         { method: 'POST', path: `${API_PREFIX}/models`, auth: 'RSA', note: '可用模型目录（provider 级失败如实上报）' },
+        { method: 'POST', path: `${API_PREFIX}/speech/transcribe`, auth: 'RSA · stream', note: '语音转文字：base64 的 16 kHz 单声道 PCM16 WAV → text；不建任务、不写会话、不落盘音频；需宿主启用 DSH「语音输入」插件' },
         { method: 'POST', path: `${API_PREFIX}/sessions/{id}/messages`, auth: 'RSA · admin', note: '会话消息投影' },
         { method: 'POST', path: `${API_PREFIX}/callback-test/{id}`, auth: 'RSA', note: '回调追踪：测试接收器里该任务的投递记录（仅任务所属 client 或 admin）' },
         { method: 'POST', path: `${API_PREFIX}/sync`, auth: '同源免签', note: '模型配置同步（第一方工具入口，不接受参数）' },

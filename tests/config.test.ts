@@ -106,6 +106,56 @@ test('skillRepository: 缺省未启用、baseUrl 归一化与校验、timeout �
   )
 })
 
+test('speech: 缺省启用并沿用 DSH 语音设置、上限与枚举校验、schema 与 DEFAULTS 一致', () => {
+  const c = normalizeConfig(undefined)
+  assert.deepEqual(c.biz.speech, {
+    enabled: true,
+    maxAudioBytes: 2 * 1024 * 1024,
+    maxDurationSeconds: 60,
+    timeoutMs: 120_000,
+    providerId: '',
+    language: '',
+  })
+
+  const custom = normalizeConfig({
+    biz: {
+      speech: {
+        enabled: false,
+        maxAudioBytes: 1_000_000,
+        maxDurationSeconds: 30,
+        timeoutMs: 5000,
+        providerId: ' sensevoice-local ',
+        language: ' zh ',
+      },
+    },
+  })
+  assert.deepEqual(custom.biz.speech, {
+    enabled: false,
+    maxAudioBytes: 1_000_000,
+    maxDurationSeconds: 30,
+    timeoutMs: 5000,
+    providerId: 'sensevoice-local',
+    language: 'zh',
+  })
+
+  assert.throws(() => normalizeConfig({ biz: { speech: { enabled: 'yes' as unknown as boolean } } }), /biz\.speech\.enabled/)
+  assert.throws(() => normalizeConfig({ biz: { speech: { maxAudioBytes: 45 } } }), /biz\.speech\.maxAudioBytes/)
+  assert.throws(() => normalizeConfig({ biz: { speech: { maxAudioBytes: 4 * 1024 * 1024 + 1 } } }), /biz\.speech\.maxAudioBytes/)
+  assert.throws(() => normalizeConfig({ biz: { speech: { maxDurationSeconds: 0 } } }), /biz\.speech\.maxDurationSeconds/)
+  assert.throws(() => normalizeConfig({ biz: { speech: { maxDurationSeconds: 121 } } }), /biz\.speech\.maxDurationSeconds/)
+  assert.throws(() => normalizeConfig({ biz: { speech: { timeoutMs: 999 } } }), /biz\.speech\.timeoutMs/)
+  assert.throws(() => normalizeConfig({ biz: { speech: { timeoutMs: 600_001 } } }), /biz\.speech\.timeoutMs/)
+  assert.throws(() => normalizeConfig({ biz: { speech: { providerId: 'bad id!' } } }), /biz\.speech\.providerId/)
+  assert.throws(() => normalizeConfig({ biz: { speech: { language: 'zh-CN!' } } }), /biz\.speech\.language/)
+  assert.throws(() => normalizeConfig({ biz: { speech: 'x' as never } }), /biz\.speech/)
+
+  const fromSchema = Config({}) as { biz: { speech: unknown } }
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(fromSchema.biz.speech)),
+    JSON.parse(JSON.stringify(DEFAULTS.biz.speech)),
+  )
+})
+
 test('deep partial override merges with defaults', () => {
   const c = normalizeConfig({
     runtime: { path: '/tmp/bridge-runtime' },

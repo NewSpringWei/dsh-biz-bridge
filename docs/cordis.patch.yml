@@ -149,3 +149,12 @@
     #   # 管理台密码哈希；留空 = 管理台不开放密码登录，只认 admin scope 的 RSA client
     #   adminPasswordHash: ''
     #   sessionTtlMs: 28800000           # 管理台会话有效期（8h）
+    #   # 语音转文字端点（0.2.2 dev）：先在 DSH 启用官方可选「语音输入」插件（本地 SenseVoice 或云端 ASR）；
+    #   # 以下均为缺省值，按需取消注释。未启用语音输入插件时端点返回 503，其它功能不受影响。
+    #   speech:
+    #     enabled: true
+    #     maxAudioBytes: 2097152         # 解码后 WAV 字节上限（46–4194304，默认 2 MiB）
+    #     maxDurationSeconds: 60         # 录音时长上限（1–120 秒，默认 60）
+    #     timeoutMs: 120000              # 单次转写超时（1000–600000 毫秒）
+    #     providerId: ''                 # 空 = 沿用 DSH 语音输入当前选择；可固定为 sensevoice-local / deepseek-asr
+    #     language: ''                   # 空 = 沿用 DSH 语音输入设置（如 auto / zh / en）

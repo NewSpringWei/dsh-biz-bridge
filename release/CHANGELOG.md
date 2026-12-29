@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.2-dev.20261229a（未发布开发版本）
+
+**新增语音转文字端点（2026-12-29，仅 dev）**
+
+- **新端点 `POST /bizbridge/api/v1/speech/transcribe`**（RSA 签名、scope `stream`）：请求 `{ "audio": "<base64>" }` 必须是标准 base64 的 16 kHz 单声道 PCM16 WAV，返回 `{ text, audioSeconds, inferenceSeconds, provider }`。与 DSH 官方语音输入同一语义：只转文字，不建任务、不写会话、不落盘音频、不触发模型；业务把文字放回输入框，确认后随文字、附件照常走现有 `/stream` / `/callback`。
+- **复用 DSH 语音输入插件的 `ctx.speechToText`**：作为可选服务按请求实时读取（语音输入插件可动态启用）；未启用或关闭时端点返回 503 `E_SPEECH_UNAVAILABLE`，bridge 启动与其它功能不受影响。Provider（DeepSeek 云端 ASR / 本地 SenseVoice）由 DSH 语音输入插件的设置决定；`biz.speech.providerId`、`biz.speech.language` 可显式固定，留空沿用 DSH 当前选择。
+- **配置 `biz.speech`**：`enabled`（默认 true）、`maxAudioBytes`（默认 2 MiB，≤4 MiB）、`maxDurationSeconds`（默认 60，≤120）、`timeoutMs`（默认 120000）、`providerId`、`language`；该端点单独放宽请求体上限为 base64 长度 + 8 KiB（默认约 2.8 MiB），其它 POST 仍 1 MiB。识别失败按 `SpeechTranscriptionError.code` 收敛为 400/429/502/503/504（`E_SPEECH_INVALID_AUDIO` / `E_SPEECH_RATE_LIMITED` / `E_SPEECH_FAILED` / `E_SPEECH_UNAVAILABLE` / `E_SPEECH_TIMEOUT`），不透传 Host 诊断信息；客户端断开即取消识别。新增 `src/shared/speech.ts`、`src/dsh/speech.ts`、`src/core/speech.ts`、`src/http/speech.ts`。
+
 ## 0.2.2-dev.20261228d（未发布开发版本）
 
 **界面满宽与技能仓库地址可在管理台配置（2026-12-28，仅 dev）**

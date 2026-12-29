@@ -915,6 +915,66 @@ DSH 不提供"本会话产物清单"，插件用**任务执行前后的工作目
 
 ---
 
+## 18. POST /api/v1/speech/transcribe —— 语音转文字
+
+与 DSH 官方「语音输入」同一语义：先把录音转成文字，业务系统把文字放进输入框供用户查看/编辑，用户确认后再随手打文字、附件一起通过现有 `/api/v1/stream` 或 `/api/v1/callback` 提交。本端点**不建任务、不写会话日志、不落盘音频、不触发模型**；agent 永远看不到音频。
+
+**所需 scope**：`stream`
+
+**前提**：宿主 DSH 已启用官方可选插件「语音输入」（`@deepseek-ai/dsh-experimental-voice-input-bundle`）；识别 Provider（DeepSeek 云端 ASR 或本地 SenseVoice）与该插件当前设置决定实际识别。`biz.speech.providerId` / `biz.speech.language` 为空时沿用 DSH 语音输入的当前选择。未启用或已停用语音输入时返回 503 `E_SPEECH_UNAVAILABLE`，bridge 其它功能不受影响。
+
+### 请求体
+
+| 字段 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `audio` | string | 是 | 标准 base64（带 `=` 填充，无空白、无 data URI 前缀）的完整 WAV；必须是 16 kHz、单声道、16-bit PCM（规范 44 字节头 + `data` 块） |
+
+- 浏览器 `MediaRecorder` 默认产出 webm/opus，**不是本接口接受的格式**；业务前端需要先把录音转成上述规范 WAV 再上传。bridge 初版不做音频转码。
+- 上限（`biz.speech.*`）：`maxAudioBytes` 默认 2 MiB（约 67 秒）、`maxDurationSeconds` 默认 60 秒、`timeoutMs` 默认 120000 ms。解码后音频超过 `maxAudioBytes` 返回 413 `PAYLOAD_TOO_LARGE`（请求体另有单独的 base64 上限，见 `docs/config.md` §biz.speech）；格式不合规或超过时长返回 400 `E_SPEECH_INVALID_AUDIO`。
+- 该端点单独放宽请求体上限（默认约 2.8 MiB）；其它业务 POST 仍为 1 MiB。
+
+### 响应体（200）
+
+```json
+{
+  "text": "帮我查一下上个月去上海的差旅报销",
+  "audioSeconds": 3.25,
+  "inferenceSeconds": 0.8,
+  "provider": "sensevoice-local"
+}
+```
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `text` | string | 识别出的纯文本（可能为空串：没有识别到语音） |
+| `audioSeconds` | number | 录音时长（秒，按规范 WAV 长度计算） |
+| `inferenceSeconds` | number | 识别推理耗时（秒，由识别 Provider 报告） |
+| `provider` | string | 实际执行识别的 Provider id（如 `sensevoice-local` / `deepseek-asr`） |
+
+### 错误情况
+
+| 错误码 | HTTP | 场景 |
+|--------|------|------|
+| `INVALID_REQUEST` | 400 | `audio` 缺失、不是非空字符串 |
+| `FORBIDDEN` | 403 | client 没有 `stream` scope |
+| `E_SPEECH_INVALID_AUDIO` | 400 | 不是合法标准 base64、不是规范 16 kHz 单声道 PCM16 WAV、超过时长上限，或被识别器判为非法音频 |
+| `PAYLOAD_TOO_LARGE` | 413 | 解码后音频超过 `biz.speech.maxAudioBytes`，或请求体超过该端点的 base64 上限 |
+| `E_SPEECH_RATE_LIMITED` | 429 | 识别服务限流，或配额/余额耗尽 |
+| `E_SPEECH_FAILED` | 502 | 识别服务错误（`service-error`）或未知失败 |
+| `E_SPEECH_UNAVAILABLE` | 503 | `biz.speech.enabled=false`、宿主未启用语音输入插件、Provider 未注册/未就绪/未登录/API Key 无效，或配置的 Provider/语言不被任何已注册识别器接受 |
+| `E_SPEECH_TIMEOUT` | 504 | 超过 `biz.speech.timeoutMs` |
+| `UNAUTHORIZED` | 401 | 签名缺失或验证失败 |
+
+### 语义与约束
+
+- **不落盘、不记录内容**：音频只在内存中用于本次识别，不写会话、不进附件、不写日志（日志只记录 client、Provider、时长与字符数）。
+- **客户端断开即取消**：识别进行中客户端断开，bridge 通过 `AbortSignal` 取消识别，不产生任何后续影响。
+- **无业务幂等键**：本端点不涉及任务，`biz_id` 不适用；转写成功后由业务把文字放进输入框，用户确认后再以新的 `biz_id` 调 `/stream` 或 `/callback`。
+- **不自动进会话**：与 DSH 官方语音输入一致，识别结果不写 Session；只有后续正式提交的文字才进入模型。
+- **错误不泄露上游细节**：统一错误体只给固定 code 与固定 message；识别器的 Host 诊断信息（含 Provider 原始报错）只写入 bridge 日志，不回传给业务方。
+
+---
+
 ## 错误码全集
 
 所有错误响应结构：`{ "error": { "code": string, "message": string, "details": object } }`
@@ -932,6 +992,11 @@ DSH 不提供"本会话产物清单"，插件用**任务执行前后的工作目
 | `INTERNAL` | 500 | 服务端内部错误 |
 | `NOT_IMPLEMENTED` | 501 | 宿主未提供所需服务（`sessionQuery` 缺失时的会话消息查询；`attachments` 缺失时带附件的请求） |
 | `E_CONTEXT_UNAVAILABLE` | 502（超时 504） | 能力调用时上下文拓展接口取数失败且来源策略为 `onFailure=block`（默认）；对外固定 `code` / `message`（`business context is unavailable`），不带上游状态、错误类型或原文；不进入模型 |
+| `E_SPEECH_UNAVAILABLE` | 503 | 语音转写不可用：语音端点被关闭、宿主未启用语音输入插件、Provider 未注册/未就绪/未登录/凭据无效，或 Provider/语言配置不被接受 |
+| `E_SPEECH_INVALID_AUDIO` | 400 | 语音音频非法：不是标准 base64 或规范 16 kHz 单声道 PCM16 WAV、超过时长上限，或被识别器拒绝 |
+| `E_SPEECH_RATE_LIMITED` | 429 | 语音识别被限流或配额/余额耗尽 |
+| `E_SPEECH_TIMEOUT` | 504 | 语音识别超过 `biz.speech.timeoutMs` |
+| `E_SPEECH_FAILED` | 502 | 语音识别服务错误或其它失败 |
 
 > `SESSION_ACTIVATING` 保留在错误码类型联合中，但当前实现不会触发，调用方无需专门处理。
 

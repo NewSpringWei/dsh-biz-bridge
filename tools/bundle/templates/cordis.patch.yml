@@ -160,6 +160,16 @@
     #     skillRepository:
     #       baseUrl: http://127.0.0.1:8080/api/app/v1
     #       timeoutMs: 5000                # 单次远程请求超时（100–60000 毫秒）
+    # 语音转文字端点（0.2.2 dev）：先在 DSH 启用官方可选「语音输入」插件（本地 SenseVoice 或云端 ASR），
+    # 业务侧把识别文字放进输入框，确认后随文字/附件照常走 /stream 或 /callback。未启用语音输入插件时
+    # 端点返回 503，其它功能不受影响。以下均为缺省值，按需取消注释：
+    #     speech:
+    #       enabled: true
+    #       maxAudioBytes: 2097152         # 解码后 WAV 字节上限（46–4194304，默认 2 MiB）
+    #       maxDurationSeconds: 60         # 录音时长上限（1–120 秒，默认 60）
+    #       timeoutMs: 120000              # 单次转写超时（1000–600000 毫秒）
+    #       providerId: ''                 # 空 = 沿用 DSH 语音输入当前选择；可固定为 sensevoice-local / deepseek-asr
+    #       language: ''                   # 空 = 沿用 DSH 语音输入设置（如 auto / zh / en）
 
 # 5) 禁用 GUI 面板行
 #    随包 patch 在**任何**包含本包的 profile 里都会 insert id=bizbridge-panel 行

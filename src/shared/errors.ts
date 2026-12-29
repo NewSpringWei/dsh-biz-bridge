@@ -38,6 +38,13 @@ export type BizErrorCode =
   | 'E_CONTEXT_UNAVAILABLE'
   // 技能仓库（SkillRepository）远程获取失败 → 502（未配置/入参问题仍用 INVALID_REQUEST）。
   | 'E_SKILL_REPOSITORY_UNAVAILABLE'
+  // 语音转写（DSH 可选语音输入插件）：服务缺失/关闭/未登录 → 503；音频非法 → 400；
+  // 限流或配额耗尽 → 429；超时 → 504；识别服务错误 → 502。
+  | 'E_SPEECH_UNAVAILABLE'
+  | 'E_SPEECH_INVALID_AUDIO'
+  | 'E_SPEECH_RATE_LIMITED'
+  | 'E_SPEECH_TIMEOUT'
+  | 'E_SPEECH_FAILED'
 
 /** 错误码 → HTTP 状态（§6.3.1）。 */
 export const ERROR_HTTP_STATUS: Record<BizErrorCode, number> = {
@@ -70,6 +77,11 @@ export const ERROR_HTTP_STATUS: Record<BizErrorCode, number> = {
   // 默认 502；超时场景由 ContextUnavailableError.httpStatus 覆盖为 504。
   E_CONTEXT_UNAVAILABLE: 502,
   E_SKILL_REPOSITORY_UNAVAILABLE: 502,
+  E_SPEECH_UNAVAILABLE: 503,
+  E_SPEECH_INVALID_AUDIO: 400,
+  E_SPEECH_RATE_LIMITED: 429,
+  E_SPEECH_TIMEOUT: 504,
+  E_SPEECH_FAILED: 502,
 }
 
 /** 桥接统一错误（业务侧抛出的全部错误都收敛为此类或其子类）。 */
@@ -350,5 +362,50 @@ export class SkillRepositoryUnavailableError extends BizError {
   constructor(message = 'skill repository is unavailable', details?: Record<string, unknown>) {
     super('E_SKILL_REPOSITORY_UNAVAILABLE', message, details)
     this.name = 'SkillRepositoryUnavailableError'
+  }
+}
+
+// ── 语音转写（DSH 语音输入插件）────────────────────────────────────────────
+
+/**
+ * 语音识别不可用：`biz.speech.enabled=false`、宿主未启用 DSH 语音输入插件、
+ * 配置的 Provider 未注册，或云端凭据缺失/被拒 → 503。
+ */
+export class SpeechUnavailableError extends BizError {
+  constructor(message = 'speech transcription is unavailable', details?: Record<string, unknown>) {
+    super('E_SPEECH_UNAVAILABLE', message, details)
+    this.name = 'SpeechUnavailableError'
+  }
+}
+
+/** 语音音频非法：不是标准 base64 或规范 WAV、超出时长限制，或被识别器拒绝 → 400。 */
+export class SpeechInvalidAudioError extends BizError {
+  constructor(message = 'speech audio is invalid', details?: Record<string, unknown>) {
+    super('E_SPEECH_INVALID_AUDIO', message, details)
+    this.name = 'SpeechInvalidAudioError'
+  }
+}
+
+/** 语音识别被限流或配额耗尽 → 429。 */
+export class SpeechRateLimitedError extends BizError {
+  constructor(message = 'speech recognition is rate limited or out of quota', details?: Record<string, unknown>) {
+    super('E_SPEECH_RATE_LIMITED', message, details)
+    this.name = 'SpeechRateLimitedError'
+  }
+}
+
+/** 语音识别超时 → 504。 */
+export class SpeechTimeoutError extends BizError {
+  constructor(message = 'speech recognition timed out', details?: Record<string, unknown>) {
+    super('E_SPEECH_TIMEOUT', message, details)
+    this.name = 'SpeechTimeoutError'
+  }
+}
+
+/** 语音识别失败（Provider 服务错误等）→ 502。 */
+export class SpeechFailedError extends BizError {
+  constructor(message = 'speech recognition failed', details?: Record<string, unknown>) {
+    super('E_SPEECH_FAILED', message, details)
+    this.name = 'SpeechFailedError'
   }
 }

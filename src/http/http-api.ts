@@ -13,6 +13,7 @@
  *   POST …/api/v1/tasks/{id}/priority 优先级
  *   POST …/api/v1/stats             统计
  *   POST …/api/v1/models            可用模型查询（provider 级失败如实上报）
+ *   POST …/api/v1/speech/transcribe 语音转文字（base64 WAV → text；不建任务、不写会话）
  *   POST …/api/v1/admin/models      模型配置面读取（admin）
  *   POST …/api/v1/admin/models/providers 模型 provider 段写入（admin）
  *   POST …/api/v1/sync              模型配置同步（免签名；第一方工具页触发，不接受参数）
@@ -60,6 +61,8 @@ import { cancelTask } from './task-actions.ts'
 import { enqueueCallback } from './callback-submit.ts'
 import { INTEGRATION_CAPABILITY_CHAT_PATH, INTEGRATION_STREAM_PATH, handleIntegrationCapabilityChat, handleIntegrationStream } from './integration.ts'
 import { handleCallbackTestReceive, handleCallbackTestStatus } from './callback-test-server.ts'
+import { SPEECH_TRANSCRIBE_PATH, handleSpeechTranscribe } from './speech.ts'
+import { maxSpeechBase64Length } from '../shared/speech.ts'
 import {
   handleCapabilityChat,
   handleCapabilitySdk,
@@ -306,9 +309,12 @@ export function createBridgeHandler(runtime: BridgeRuntime) {
         return
       }
       const isArtifactUpload = pathname === ADMIN_ARTIFACT_PATH
+      const isSpeechTranscribe = pathname === SPEECH_TRANSCRIBE_PATH
       const rawBody = await readBody(
         req,
-        isArtifactUpload ? runtime.config.biz.artifactMaxBytes + 1024 : undefined,
+        isArtifactUpload ? runtime.config.biz.artifactMaxBytes + 1024
+          : isSpeechTranscribe ? maxSpeechBase64Length(runtime.config.biz.speech.maxAudioBytes) + 8192
+            : undefined,
       )
       const caller = runtime.verifier.verify(req.headers, 'POST', pathname, rawBody, runtime.nonceSeen)
       if (isArtifactUpload) {
@@ -318,6 +324,10 @@ export function createBridgeHandler(runtime: BridgeRuntime) {
       }
       const body = parseJsonBody(rawBody)
       runtime.fileLogger.info('http', `<<< ${req.method} ${pathname} OK`, { clientId: caller.clientId, scope: caller.scope })
+      if (isSpeechTranscribe) {
+        await handleSpeechTranscribe(runtime, caller, body, res)
+        return
+      }
       await dispatch(runtime, caller, pathname, body, res)
     } catch (error: unknown) {
       const msg = error instanceof Error ? error.message : String(error)
@@ -582,4 +592,3 @@ async function sendAttachmentBytes(
   })
   res.end(Buffer.from(data))
 }
-

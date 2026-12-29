@@ -29,6 +29,22 @@ export interface SkillRepositoryConfig {
   timeoutMs: number
 }
 
+/** 语音转写（DSH 可选语音输入插件）接入配置。 */
+export interface SpeechConfig {
+  /** 是否允许语音转写端点；false 时端点返回 503（服务未启用同码）。 */
+  enabled: boolean
+  /** 解码后 WAV 字节上限（≥46，≤ 4 MiB，与 DSH 语音输入 Web 默认上限一致）。 */
+  maxAudioBytes: number
+  /** 录音时长上限（秒，1–120，与 DSH 语音输入 Web 默认上限一致）。 */
+  maxDurationSeconds: number
+  /** 单次转写超时（毫秒，1000–600000）。 */
+  timeoutMs: number
+  /** 固定识别 Provider id（如 `sensevoice-local` / `deepseek-asr`）；空 = 沿用 DSH 语音输入的当前选择。 */
+  providerId: string
+  /** 语言提示（如 `auto` / `zh` / `en`）；空 = 沿用 DSH 语音输入的当前设置。 */
+  language: string
+}
+
 /** 已解析的完整配置（与设计 §8.1 Config 接口一一对应）。 */
 export interface ResolvedConfig {
   runtime: {
@@ -163,6 +179,8 @@ export interface ResolvedConfig {
     context: ContextConfig
     /** 技能仓库（SkillRepository）远程只读接入；baseUrl 为空表示未启用。 */
     skillRepository: SkillRepositoryConfig
+    /** 语音转写接入（DSH 语音输入插件，可选）。 */
+    speech: SpeechConfig
   }
 }
 
@@ -211,6 +229,14 @@ export const DEFAULTS = {
     sessionTtlMs: 8 * 60 * 60 * 1000,
     context: CONTEXT_CONFIG_DEFAULTS,
     skillRepository: { baseUrl: '', timeoutMs: 5000 },
+    speech: {
+      enabled: true,
+      maxAudioBytes: 2 * 1024 * 1024,
+      maxDurationSeconds: 60,
+      timeoutMs: 120_000,
+      providerId: '',
+      language: '',
+    },
   },
 } as const
 
@@ -238,9 +264,10 @@ export type RawConfig = Partial<{
   attachments: Partial<Omit<ResolvedConfig['attachments'], 'outbound'> & {
     outbound: Partial<ResolvedConfig['attachments']['outbound']>
   } & { denyInternalHosts?: boolean; maxRedirects?: number }>
-  biz: Partial<Omit<ResolvedConfig['biz'], 'context' | 'skillRepository'> & {
+  biz: Partial<Omit<ResolvedConfig['biz'], 'context' | 'skillRepository' | 'speech'> & {
     context: Partial<ContextConfig>
     skillRepository: Partial<SkillRepositoryConfig>
+    speech: Partial<SpeechConfig>
   }>
 }>
 
@@ -486,6 +513,42 @@ export function normalizeConfig(raw: RawConfig | undefined): ResolvedConfig {
   if (!isValidSkillRepositoryTimeoutMs(skillRepositoryTimeoutRaw)) {
     throw new Error('dsh-biz-bridge: config biz.skillRepository.timeoutMs must be an integer between 100 and 60000')
   }
+  const speechRaw = bizRaw.speech ?? {}
+  if (typeof speechRaw !== 'object' || speechRaw === null || Array.isArray(speechRaw)) {
+    throw new Error('dsh-biz-bridge: config biz.speech must be an object')
+  }
+  const speechEnabled = speechRaw.enabled ?? DEFAULTS.biz.speech.enabled
+  if (typeof speechEnabled !== 'boolean') {
+    throw new Error('dsh-biz-bridge: config biz.speech.enabled must be a boolean')
+  }
+  const speechMaxAudioBytes = speechRaw.maxAudioBytes ?? DEFAULTS.biz.speech.maxAudioBytes
+  if (!Number.isSafeInteger(speechMaxAudioBytes) || speechMaxAudioBytes < 46 || speechMaxAudioBytes > 4 * 1024 * 1024) {
+    throw new Error('dsh-biz-bridge: config biz.speech.maxAudioBytes must be an integer between 46 and 4194304')
+  }
+  const speechMaxDurationSeconds = speechRaw.maxDurationSeconds ?? DEFAULTS.biz.speech.maxDurationSeconds
+  if (!Number.isSafeInteger(speechMaxDurationSeconds) || speechMaxDurationSeconds < 1 || speechMaxDurationSeconds > 120) {
+    throw new Error('dsh-biz-bridge: config biz.speech.maxDurationSeconds must be an integer between 1 and 120')
+  }
+  const speechTimeoutMs = speechRaw.timeoutMs ?? DEFAULTS.biz.speech.timeoutMs
+  if (!Number.isSafeInteger(speechTimeoutMs) || speechTimeoutMs < 1000 || speechTimeoutMs > 600_000) {
+    throw new Error('dsh-biz-bridge: config biz.speech.timeoutMs must be an integer between 1000 and 600000')
+  }
+  const speechProviderRaw = speechRaw.providerId ?? DEFAULTS.biz.speech.providerId
+  if (typeof speechProviderRaw !== 'string') {
+    throw new Error('dsh-biz-bridge: config biz.speech.providerId must be a string (empty follows the DSH speech setting)')
+  }
+  const speechProviderId = speechProviderRaw.trim()
+  if (speechProviderId !== '' && !/^[A-Za-z0-9._-]{1,64}$/.test(speechProviderId)) {
+    throw new Error('dsh-biz-bridge: config biz.speech.providerId must be empty or 1-64 chars of [A-Za-z0-9._-]')
+  }
+  const speechLanguageRaw = speechRaw.language ?? DEFAULTS.biz.speech.language
+  if (typeof speechLanguageRaw !== 'string') {
+    throw new Error('dsh-biz-bridge: config biz.speech.language must be a string (empty follows the DSH speech setting)')
+  }
+  const speechLanguage = speechLanguageRaw.trim()
+  if (speechLanguage !== '' && !/^[A-Za-z0-9_-]{1,32}$/.test(speechLanguage)) {
+    throw new Error('dsh-biz-bridge: config biz.speech.language must be empty or 1-32 chars of [A-Za-z0-9_-]')
+  }
   const biz = {
     capabilitiesDir: capabilitiesDirRaw.trim() === ''
       ? resolveRuntimeLayout(runtime.path).capabilitiesDir
@@ -507,6 +570,14 @@ export function normalizeConfig(raw: RawConfig | undefined): ResolvedConfig {
       baseUrl: skillRepositoryBaseUrl,
       timeoutMs: skillRepositoryTimeoutRaw,
     } satisfies SkillRepositoryConfig,
+    speech: {
+      enabled: speechEnabled,
+      maxAudioBytes: speechMaxAudioBytes,
+      maxDurationSeconds: speechMaxDurationSeconds,
+      timeoutMs: speechTimeoutMs,
+      providerId: speechProviderId,
+      language: speechLanguage,
+    } satisfies SpeechConfig,
   }
   for (const key of ['artifactMaxBytes', 'authorizeTimeoutMs', 'sessionTtlMs'] as const) {
     if (!Number.isSafeInteger(biz[key]) || biz[key] < 1) {

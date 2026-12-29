@@ -26,6 +26,7 @@ import type { Authorizer } from '../biz/authorize.ts'
 import type { BridgeUploadStore } from '../core/upload-store.ts'
 import type { ContextStore } from '../biz/context-store.ts'
 import type { ContextProvider } from '../biz/context-provider.ts'
+import type { SpeechTranscriber } from '../core/speech.ts'
 
 /** 日志最小面（真实实现 ctx.logger）。 */
 export interface LoggerLike {
@@ -172,6 +173,8 @@ export interface BridgeRuntime {
   skillRepository?: SkillRepositoryClient
   /** 管理台覆盖的技能仓库配置（schema v11 biz_setting）；缺省时只用 profile/注入的客户端配置。 */
   skillRepositorySettings?: SkillRepositorySettingsStore
+  /** 语音转写内核（DSH 可选语音输入插件）；缺省时语音端点返回 503。 */
+  speech?: SpeechTranscriber
   /** 用量计数（P4 S3）。 */
   quotaMeter: QuotaMeter
   /** 审计日志（P4 S3）。 */

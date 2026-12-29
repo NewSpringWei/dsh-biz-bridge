@@ -393,6 +393,21 @@ DSH 自带 `@deepseek-ai/dsh-skill-office`（提供 `office-docx` / `office-pptx
 - **记录**：每次已启用来源的供给（`ok`/`empty`/`failed` 后的 `blocked`/`skipped`）写一条 `biz_context_snapshot`（`ok` 保存一份原文，其余 `context_text` 为 NULL）；运行日志只记元数据（requestId、client、能力 slug、bizId、sessionId、toolName、来源 origin、outcome、decision、errorKind、durationMs、contextBytes、httpStatus），不记原文、凭证或 URL 查询串。原文快照可按部署的数据保留策略管理。
 - **数据库升级**：业务 schema 从 v7 升到 v8（新增 `biz_capability_context_source` 与 `biz_context_snapshot` 表）。已有文件库首次升级前自动用 `VACUUM INTO` 在数据库同目录 `backups/pre-v8-from-v7-<时间戳>.db` 生成一致性备份，并校验 `PRAGMA integrity_check` 与 `user_version` 后写入 `.meta.json`（from/to/bytes/sha256）；备份或迁移失败则拒绝启动（`E_SCHEMA_MIGRATION`）。**回滚**：停服 → 装回旧版（如 0.2.1）→ 用备份文件恢复/替换数据库。升级前建议自行再拷贝一份数据目录。
 
+#### `biz.speech`（语音转文字，0.2.2 dev）
+
+对应 `POST /api/v1/speech/transcribe`（见 [`api.md`](api.md) §18）：先转文字，业务系统把文字放进输入框，用户确认后随文字、附件照常提交 `/stream` 或 `/callback`。识别由宿主 DSH 的官方可选插件「语音输入」（`@deepseek-ai/dsh-experimental-voice-input-bundle`）提供；**未启用语音输入插件时 bridge 照常启动，仅该端点返回 503 `E_SPEECH_UNAVAILABLE`**。识别 Provider（DeepSeek 云端 ASR 或本地 SenseVoice）的启用、模型下载/准备与当前选择，仍在 DSH 语音输入的设置/详情里管理。
+
+| 键 | 缺省 | 说明 |
+|----|------|------|
+| `enabled` | `true` | 是否允许语音转写端点（`false` → 503）；宿主未启用语音输入时同样 503 |
+| `maxAudioBytes` | `2097152`（2 MiB） | 解码后 WAV 字节上限（范围 `46`–`4194304`，即不超过 DSH 语音输入默认 4 MiB）；2 MiB 约 67 秒。超限 413 `PAYLOAD_TOO_LARGE` |
+| `maxDurationSeconds` | `60` | 录音时长上限（秒，范围 `1`–`120`，即不超过 DSH 默认 120 秒）；超限 400 `E_SPEECH_INVALID_AUDIO` |
+| `timeoutMs` | `120000` | 单次转写总超时（毫秒，范围 `1000`–`600000`）；超时 504 `E_SPEECH_TIMEOUT` |
+| `providerId` | `""` | 固定识别 Provider id（如 `sensevoice-local` / `deepseek-asr`，1–64 位 `[A-Za-z0-9._-]`）；空 = 沿用 DSH 语音输入的当前选择。无人值守部署建议显式指定 |
+| `language` | `""` | 语言提示（如 `auto` / `zh` / `en`，1–32 位 `[A-Za-z0-9_-]`）；空 = 沿用 DSH 语音输入的当前设置。语言不被任何已注册 Provider 接受时 503 |
+
+要点：请求 `audio` 必须是标准 base64 的 16 kHz 单声道 PCM16 WAV（浏览器 `MediaRecorder` 默认的 webm/opus 不行，需业务前端先转换）；该端点单独放宽请求体上限为 base64 长度 + 8 KiB（`maxAudioBytes` 2 MiB 时约 2.8 MiB，其它 POST 仍 1 MiB）。音频只在内存中识别，不落盘、不写会话/附件/日志；客户端断开即取消。`biz.speech` 目前只来自 profile 配置（不支持管理台覆盖），改动后按插件重载/重启桥接生效。
+
 **生成管理员密码哈希**（Node 一行，scrypt 缺省参数与校验一致）：
 
 ```bash

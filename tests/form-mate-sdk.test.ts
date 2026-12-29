@@ -10,6 +10,9 @@ import assert from 'node:assert/strict'
 
 import { createCapability } from '../capabilities/form-mate/sdk/src/capability/index.js'
 import { createView } from '../capabilities/form-mate/sdk/src/render/index.js'
+import { encodeWav16kMono, bytesToBase64 } from '../capabilities/form-mate/sdk/src/shared/audio.js'
+import { requestSpeech } from '../capabilities/form-mate/sdk/src/protocol/speech.js'
+import { SdkError } from '../capabilities/form-mate/sdk/src/shared/errors.js'
 
 /** 最小 DOM 桩：只实现 render 用到的那几个 API。 */
 class FakeNode {
@@ -441,3 +444,108 @@ test('legacy 兼容：没有 done.result 时按旧三段式解析', async () => 
   assert.equal(result.payload, '{"a":1}')
 })
 
+test('encodeWav16kMono：48 kHz 单声道重采样为 16 kHz 规范 PCM16 WAV', () => {
+  const inputRate = 48_000
+  const samples = new Float32Array(inputRate * 0.1)
+  for (let i = 0; i < samples.length; i += 1) samples[i] = Math.sin((2 * Math.PI * 440 * i) / inputRate) * 0.5
+  const wav = encodeWav16kMono([samples], inputRate)
+  assert.equal(wav.length, 44 + 1600 * 2)
+  const view = new DataView(wav.buffer)
+  assert.equal(Buffer.from(wav.subarray(0, 4)).toString('ascii'), 'RIFF')
+  assert.equal(Buffer.from(wav.subarray(8, 12)).toString('ascii'), 'WAVE')
+  assert.equal(view.getUint16(20, true), 1)
+  assert.equal(view.getUint16(22, true), 1)
+  assert.equal(view.getUint32(24, true), 16_000)
+  assert.equal(view.getUint32(28, true), 32_000)
+  assert.equal(view.getUint16(34, true), 16)
+  assert.equal(Buffer.from(wav.subarray(36, 40)).toString('ascii'), 'data')
+  assert.equal(view.getUint32(40, true), 3200)
+  const base64 = bytesToBase64(wav)
+  assert.deepEqual([...Buffer.from(base64, 'base64')], [...wav])
+})
+
+test('capability.transcribe：经能力域 transport 转写、返回文本；hide() 中止进行中的转写', async () => {
+  const calls = []
+  const view = {
+    ...makeView(),
+    onTranscribe(fn) {
+      this.transcribeHandler = fn
+    },
+  }
+  let rejectPending = null
+  const transport = {
+    chatUrl: 'https://example.test/bizbridge/cap/acme/form-mate/chat',
+    sendChat() { return Promise.resolve() },
+    uploadFile() { return Promise.resolve({ ok: true }) },
+    transcribe(request, context) {
+      calls.push({ request, signal: context?.signal })
+      if (calls.length === 1) return Promise.resolve({ text: '识别出的文字' })
+      return new Promise((_resolve, reject) => {
+        rejectPending = reject
+        context?.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+      })
+    },
+  }
+  const capability = createCapability({
+    transport,
+    viewFactory: () => view,
+    profile: PROFILE,
+    bizId: 'BIZ-1',
+    sessionId: 'SESSION-1',
+  })
+  assert.equal(typeof view.transcribeHandler, 'function')
+  const ok = await view.transcribeHandler('QUJD')
+  assert.deepEqual(ok, { ok: true, text: '识别出的文字' })
+  assert.deepEqual(calls[0].request, { sessionId: 'SESSION-1', bizId: 'BIZ-1', audioBase64: 'QUJD' })
+
+  const pending = view.transcribeHandler('REVG')
+  capability.hide()
+  const aborted = await pending
+  assert.equal(aborted.ok, false)
+  assert.equal(aborted.aborted, true)
+  assert.equal(calls[1].signal.aborted, true)
+  if (rejectPending) rejectPending(new Error('late'))
+})
+
+test('requestSpeech：桥接语音错误码映射为 SdkError（本地化文案）并保留成功结果', async () => {
+  const originalFetch = globalThis.fetch
+  try {
+    globalThis.fetch = async () => ({
+      ok: false, status: 503,
+      text: async () => JSON.stringify({ error: { code: 'E_SPEECH_UNAVAILABLE', message: 'speech service is not available' } }),
+    })
+    await assert.rejects(
+      requestSpeech({ url: 'https://example.test/speech', body: {} }),
+      (error) => error instanceof SdkError && error.code === 'E_SPEECH_UNAVAILABLE'
+        && error.message === '语音识别服务不可用，请稍后重试或联系管理员',
+    )
+
+    globalThis.fetch = async () => ({
+      ok: false, status: 403,
+      text: async () => JSON.stringify({ error: { code: 'E_AUTHORIZE_DENIED', message: 'denied' } }),
+    })
+    await assert.rejects(
+      requestSpeech({ url: 'https://example.test/speech', body: {} }),
+      (error) => error instanceof SdkError && error.code === 'E_AUTHORIZE_DENIED',
+    )
+
+    globalThis.fetch = async () => ({
+      ok: false, status: 413,
+      text: async () => JSON.stringify({ error: { code: 'PAYLOAD_TOO_LARGE' } }),
+    })
+    await assert.rejects(
+      requestSpeech({ url: 'https://example.test/speech', body: {} }),
+      (error) => error instanceof SdkError && error.code === 'E_SPEECH_TOO_LARGE',
+    )
+
+    globalThis.fetch = async () => ({
+      ok: true, status: 200,
+      text: async () => JSON.stringify({ text: '你好', audioSeconds: 1, inferenceSeconds: 0.2, provider: 'sensevoice-local' }),
+    })
+    const result = await requestSpeech({ url: 'https://example.test/speech', body: {} })
+    assert.equal(result.text, '你好')
+    assert.equal(result.provider, 'sensevoice-local')
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})

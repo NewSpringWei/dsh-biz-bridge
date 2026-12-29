@@ -27,6 +27,7 @@
  * @property {string} chatUrl
  * @property {(request: ChatRequest, context: WireContext) => Promise<void>} sendChat
  * @property {(file: File) => Promise<AttachmentResult>} uploadFile
+ * @property {(request: { sessionId: string, bizId: string, audioBase64: string }, context?: { signal?: AbortSignal }) => Promise<{ text: string, audioSeconds?: number, inferenceSeconds?: number, provider?: string }>} transcribe
  *
  * @typedef {Object} View  渲染适配器（能力层唯一的界面通道）
  * @property {(state: string) => void} setState
@@ -41,6 +42,8 @@
  * @property {(fn: (text: string) => void) => void} onSend
  * @property {(fn: (files: File[]) => void) => void} onPickFiles
  * @property {(fn: (id: string, item: object) => void) => void} onRemoveAttachment
+ * @property {(fn: (audioBase64: string) => Promise<{ ok: boolean, text?: string, aborted?: boolean }>) => void} onTranscribe
+ * @property {(text: string) => void} insertValue  把文字插入输入框光标处（语音识别回填用）
  * @property {(visible: boolean) => void} setVisible
  * @property {() => void} destroy
  *

@@ -7,6 +7,7 @@
 
 import { buildBody } from './body.js'
 import { requestChat } from './sse.js'
+import { requestSpeech } from './speech.js'
 import { createUploader } from './upload.js'
 import { currentScriptSrc, FINGERPRINT_PATTERN, parseScriptSrc } from './script-src.js'
 
@@ -19,6 +20,7 @@ export { currentScriptSrc, FINGERPRINT_PATTERN, parseScriptSrc }
 export function createTransport(options) {
   const { origin, client, slug, fingerprint, uploadUrl, uploadMode } = options
   const chatUrl = `${origin}/bizbridge/cap/${encodeURIComponent(client)}/${encodeURIComponent(slug)}/chat`
+  const speechUrl = `${origin}/bizbridge/cap/${encodeURIComponent(client)}/${encodeURIComponent(slug)}/speech`
   const uploader = createUploader({ origin, client, slug, fingerprint, uploadUrl, uploadMode })
 
   return {
@@ -30,6 +32,20 @@ export function createTransport(options) {
     },
     uploadFile(file) {
       return uploader.uploadFile(file)
+    },
+    /**
+     * 语音转文字（平台基础服务）：base64 规范 WAV → 文本；不进入对话状态。
+     * @param {{ sessionId: string, bizId: string, audioBase64: string }} request
+     * @param {{ signal?: AbortSignal }} [context]
+     */
+    transcribe(request, context = {}) {
+      const body = buildBody({
+        sessionId: request.sessionId,
+        bizId: request.bizId,
+        sdkFingerprint: fingerprint,
+      })
+      body.audio = request.audioBase64
+      return requestSpeech({ url: speechUrl, body, signal: context.signal })
     },
   }
 }

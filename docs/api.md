@@ -1105,13 +1105,14 @@ bridge 私有的运行期模板，支持 `{{bizId}}`、`{{sessionId}}`、`{{payl
 | `GET /bizbridge/cap/<slug>/sdk.js` | 下发当前已发布制品，并在下发时把制品指纹注入 SDK 内部（页面无需 `?fp=`）；旧页面带 `?fp=` 且与当前制品不符时返回 200 + `x-sdk-stale: 1` + 自愈重载脚本，SDK 据此重拉 |
 | `POST /bizbridge/cap/<slug>/chat` | BFF：client → 客户端分配（grant）→ 指纹 → 业务方 authorize 回调 → agent → SSE 回传 |
 | `POST /bizbridge/cap/<slug>/upload?name=<文件名>` | SDK 直传附件；暂存于桥接进程内，`chat` 用返回的 id 引用（业务后端不参与文件中转） |
+| `POST /bizbridge/cap/<slug>/speech` | 能力页面内语音转文字（平台基础服务）：校验能力/分配/指纹/业务 authorize 后，把 `audio`（base64 规范 WAV）交给 DSH 语音服务，返回 `{text,audioSeconds,inferenceSeconds,provider}`；不建任务、不写会话、不落盘；服务未启用/关闭返回 503 `E_SPEECH_UNAVAILABLE`（它与固定接口 `POST /api/v1/speech/transcribe` 共用 `biz.speech` 配置与转写内核） |
 
 > 旧形态 `/bizbridge/cap/<client>/<slug>/…` 仍兼容，路径里的 client 段作为请求的缺省 clientId。
 > 能力包结构、SDK 三层结构与发布流程见 [`capabilities/README.md`](../capabilities/README.md)。
 
 > 指纹是桥接内部机制、不对外暴露：SDK 由桥接下发时注入当前制品 sha256，`chat` / `upload` 由 SDK 内部携带并与已发布制品比对（均发生在触达业务系统与 agent 之前），不符返回 403 `E_SDK_FINGERPRINT_MISMATCH`；业务页面与业务后端都不需要设置或校验指纹。旧页面带 `?fp=` 仍兼容，格式非法时报 403 `E_SDK_FINGERPRINT_INVALID`，与制品不符走 200 + `x-sdk-stale: 1` 自愈。
 
-> BFF 请求体（`bff/req/1`）、`upload` 的请求/响应字段（`x-file-name`、`{ok,id,name,mime,bytes,sha256}`）、业务方 `authorize` 回调契约与能力错误码（`E_AUTH_MODE_MISMATCH` / `E_AUTHORIZE_DENIED` / `E_SDK_FINGERPRINT_MISMATCH` / `E_CAPABILITY_NOT_FOUND`）的字段级说明以 [`capabilities/README.md`](../capabilities/README.md) 为准（管理台「工具 → 接入说明」展示同一份内容），本文档不重复展开。
+> BFF 请求体（`bff/req/1`）、`upload` 的请求/响应字段（`x-file-name`、`{ok,id,name,mime,bytes,sha256}`）、`speech` 的请求字段（`bff/req/1` 外层 + `audio`）、业务方 `authorize` 回调契约与能力错误码（`E_AUTH_MODE_MISMATCH` / `E_AUTHORIZE_DENIED` / `E_SDK_FINGERPRINT_MISMATCH` / `E_CAPABILITY_NOT_FOUND`）的字段级说明以 [`capabilities/README.md`](../capabilities/README.md) 为准（管理台「工具 → 接入说明」展示同一份内容），本文档不重复展开。
 
 ### 上下文拓展接口（上下文注入，0.2.2 dev）
 

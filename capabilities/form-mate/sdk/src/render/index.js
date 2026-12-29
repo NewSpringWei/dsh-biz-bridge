@@ -7,6 +7,7 @@
  */
 
 import { formatBytes, STYLE } from './style.js'
+import { blobToWavBase64, canRecordAudio, createVoiceRecorder } from './voice.js'
 
 /** 中性兜底文案：装配点总会用能力 profile 覆盖。 */
 const DEFAULT_LABELS = {
@@ -18,6 +19,14 @@ const DEFAULT_LABELS = {
   hint: 'Enter 发送 · Shift+Enter 换行',
   attach: '添加附件',
   send: '发送',
+  voice: '语音输入',
+  voiceStop: '停止录音',
+  voiceRecording: '正在录音… 点击麦克风停止',
+  voiceTranscribing: '正在识别语音…',
+  voiceUnsupported: '当前浏览器不支持麦克风录音（需 HTTPS 或 localhost）',
+  voiceDenied: '无法使用麦克风：请检查浏览器权限',
+  voiceFailed: '录音失败，请检查麦克风后重试',
+  voiceEmpty: '没有识别到语音，请重试',
   waitingSending: '正在处理…',
   waitingStreaming: '模型处理中…',
 }
@@ -81,16 +90,19 @@ export function createView(options = {}) {
   attachBtn.className = 'btn ghost'
   attachBtn.type = 'button'
   attachBtn.textContent = labels.attach
-  // 语音输入入口：本轮只有图标与点击位，不接麦克风能力。
+  // 麦克风入口：录音 → 能力域转写（平台基础服务）→ 文字回填输入框；不自动发送。
+  const MIC_ICON =
+    '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg>'
+  const STOP_ICON =
+    '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>'
   const voiceBtn = document.createElement('button')
   voiceBtn.className = 'btn ghost icon'
   voiceBtn.type = 'button'
-  voiceBtn.title = '语音输入（暂未接入）'
-  voiceBtn.setAttribute('aria-label', '语音输入（暂未接入）')
-  voiceBtn.innerHTML =
-    '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg>'
+  voiceBtn.title = labels.voice
+  voiceBtn.setAttribute('aria-label', labels.voice)
+  voiceBtn.innerHTML = MIC_ICON
   voiceBtn.addEventListener('click', () => {
-    // 语音输入占位：点击不触发任何行为。
+    void onVoiceButtonClick()
   })
   const grow = document.createElement('span')
   grow.className = 'grow'
@@ -128,6 +140,13 @@ export function createView(options = {}) {
   let onSendHandler = null
   let onPickFilesHandler = null
   let onRemoveAttachmentHandler = null
+  let onTranscribeHandler = null
+  /** 语音状态：idle | starting（等待麦克风授权）| recording | transcribing */
+  let voiceState = 'idle'
+  /** 每次录音/取消递增；晚到的异步回调据此失效。 */
+  let voiceSession = 0
+  let voiceRecorder = null
+  let voiceNoteActive = false
 
   const scroll = () => {
     msgs.scrollTop = msgs.scrollHeight
@@ -135,6 +154,7 @@ export function createView(options = {}) {
   const atBottom = () => msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 40
 
   function setOpen(value) {
+    if (!value && voiceState !== 'idle') cancelVoice()
     drawer.classList.toggle('open', value)
     drawer.setAttribute('aria-hidden', String(!value))
     if (value) {
@@ -246,15 +266,162 @@ export function createView(options = {}) {
   function clearNote() {
     stat.classList.remove('show')
     stat.textContent = ''
+    voiceNoteActive = false
+  }
+
+  function showVoiceNote(text) {
+    stat.textContent = text
+    stat.classList.add('show')
+    voiceNoteActive = true
+  }
+
+  function updateVoiceUi() {
+    const active = voiceState !== 'idle'
+    const recording = voiceState === 'recording'
+    voiceBtn.disabled = busy || voiceState === 'starting' || voiceState === 'transcribing'
+    voiceBtn.dataset.recording = recording ? '1' : '0'
+    const label = recording ? labels.voiceStop : labels.voice
+    voiceBtn.title = label
+    voiceBtn.setAttribute('aria-label', label)
+    voiceBtn.innerHTML = recording ? STOP_ICON : MIC_ICON
+    sendBtn.disabled = busy || active
+    attachBtn.disabled = busy || active
+  }
+
+  /** 取消当前录音/识别（隐藏、销毁、发送对话前调用）。 */
+  function cancelVoice() {
+    voiceSession += 1
+    if (voiceRecorder !== null) {
+      try {
+        voiceRecorder.cancel()
+      } catch {
+        // 已结束的录音忽略
+      }
+      voiceRecorder = null
+    }
+    if (voiceState !== 'idle') {
+      voiceState = 'idle'
+      if (voiceNoteActive) clearNote()
+    }
+    updateVoiceUi()
+  }
+
+  async function startVoice() {
+    if (busy || !visible || voiceState !== 'idle') return
+    if (!canRecordAudio()) {
+      showUiError(labels.voiceUnsupported)
+      return
+    }
+    const session = ++voiceSession
+    voiceState = 'starting'
+    updateVoiceUi()
+    let recorder
+    try {
+      recorder = await createVoiceRecorder()
+    } catch (error) {
+      if (voiceSession !== session) return
+      voiceState = 'idle'
+      updateVoiceUi()
+      const denied = error?.name === 'NotAllowedError' || error?.name === 'SecurityError'
+      showUiError(denied ? labels.voiceDenied : labels.voiceFailed)
+      return
+    }
+    if (voiceSession !== session || !visible || busy) {
+      try {
+        recorder.cancel()
+      } catch {
+        // 忽略
+      }
+      return
+    }
+    voiceRecorder = recorder
+    voiceState = 'recording'
+    updateVoiceUi()
+    showVoiceNote(labels.voiceRecording)
+  }
+
+  async function stopVoice() {
+    if (voiceState !== 'recording' || voiceRecorder === null) return
+    const session = voiceSession
+    const recorder = voiceRecorder
+    voiceRecorder = null
+    voiceState = 'transcribing'
+    updateVoiceUi()
+    showVoiceNote(labels.voiceTranscribing)
+    try {
+      const blob = await recorder.stop()
+      if (voiceSession !== session) return
+      const audioBase64 = await blobToWavBase64(blob)
+      if (voiceSession !== session) return
+      const result = typeof onTranscribeHandler === 'function'
+        ? await onTranscribeHandler(audioBase64)
+        : { ok: false }
+      if (voiceSession !== session) return
+      voiceState = 'idle'
+      if (voiceNoteActive) clearNote()
+      updateVoiceUi()
+      if (result?.ok === true && typeof result.text === 'string') {
+        if (result.text.trim() === '') {
+          showNote(labels.voiceEmpty)
+        } else {
+          insertValue(result.text)
+        }
+        input.focus()
+      }
+    } catch (error) {
+      if (voiceSession !== session) return
+      voiceState = 'idle'
+      if (voiceNoteActive) clearNote()
+      updateVoiceUi()
+      showUiError(labels.voiceFailed)
+    }
+  }
+
+  function onVoiceButtonClick() {
+    if (busy || !visible) return
+    if (voiceState === 'idle') {
+      void startVoice()
+      return
+    }
+    if (voiceState === 'recording') void stopVoice()
+  }
+
+  function showUiError(message) {
+    removeWait()
+    stream = null
+    addBubble(String(message ?? '出错了'), 'error')
+    setOpen(true)
+    scroll()
+  }
+
+  /** 把识别文字插入输入框当前光标处；与已有内容相邻时补空格。 */
+  function insertValue(text) {
+    const value = String(text ?? '')
+    if (value === '') return
+    const current = input.value
+    const start = typeof input.selectionStart === 'number' ? input.selectionStart : current.length
+    const end = typeof input.selectionEnd === 'number' ? input.selectionEnd : start
+    const before = current.slice(0, start)
+    const after = current.slice(end)
+    const sepBefore = before !== '' && !/\s$/.test(before) ? ' ' : ''
+    const sepAfter = after !== '' && !/^\s/.test(after) ? ' ' : ''
+    input.value = before + sepBefore + value + sepAfter + after
+    const caret = (before + sepBefore + value).length
+    try {
+      input.setSelectionRange(caret, caret)
+    } catch {
+      // 某些输入控件不支持 selection 时忽略
+    }
+    input.dispatchEvent(new Event('input', { bubbles: true }))
   }
 
   function setBusy(value) {
     busy = value
-    sendBtn.disabled = value
-    attachBtn.disabled = value
+    if (value && voiceState !== 'idle') cancelVoice()
     input.disabled = value
     fab.dataset.busy = value ? '1' : '0'
     fab.disabled = value
+    updateVoiceUi()
     if (!value && visible) input.focus()
   }
 
@@ -266,9 +433,12 @@ export function createView(options = {}) {
     const next = value !== false
     if (next === visible) return
     visible = next
+    if (!next) {
+      cancelVoice()
+      setOpen(false)
+    }
     host.hidden = !next
     host.style.display = next ? '' : 'none'
-    if (!next) setOpen(false)
   }
 
   function renderAttachments() {
@@ -295,7 +465,7 @@ export function createView(options = {}) {
   }
 
   function submit() {
-    if (busy) return
+    if (busy || voiceState !== 'idle') return
     const text = input.value.trim()
     if (text === '' && attachmentList.length === 0) {
       input.focus()
@@ -326,6 +496,8 @@ export function createView(options = {}) {
     if (typeof onClick === 'function') onClick()
   })
 
+  updateVoiceUi()
+
   return {
     /** @param {'idle'|'sending'|'streaming'} state */
     setState(state) {
@@ -348,14 +520,11 @@ export function createView(options = {}) {
     appendThinking,
     appendReply,
     showError(message) {
-      removeWait()
-      stream = null
-      addBubble(String(message ?? '出错了'), 'error')
-      setOpen(true)
-      scroll()
+      showUiError(message)
     },
     /** 面板下方的浅色提示（如「已回填 4 个字段」）。 */
     showNote(text) {
+      voiceNoteActive = false
       stat.textContent = text
       stat.classList.add('show')
     },
@@ -390,6 +559,10 @@ export function createView(options = {}) {
     onRemoveAttachment(fn) {
       onRemoveAttachmentHandler = typeof fn === 'function' ? fn : null
     },
+    onTranscribe(fn) {
+      onTranscribeHandler = typeof fn === 'function' ? fn : null
+    },
+    insertValue,
     setValue(value) {
       input.value = String(value ?? '')
     },
@@ -400,6 +573,7 @@ export function createView(options = {}) {
       input.focus()
     },
     destroy() {
+      cancelVoice()
       host.remove()
     },
   }

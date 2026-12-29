@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.2-dev.20261229b（未发布开发版本）
+
+**能力 SDK 接入语音输入（2026-12-29，仅 dev）**
+
+- 新增能力域 BFF 转写入口 `POST /bizbridge/cap/<client>/<slug>/speech`（`bff/req/1` 外层 + `audio` = 标准 base64 的 16 kHz 单声道 PCM16 WAV）：与 `/chat` 同口径校验能力已发布启用、client 启用、grant、SDK 指纹，并经业务 `authorize`；复用固定接口的 `SpeechTranscriber` 与 `biz.speech` 配置，返回 `{ text, audioSeconds, inferenceSeconds, provider }`；不建任务、不写会话、不落盘音频；识别结果审计 `capability.speech`（只记元数据）。语音转文字不是独立能力/SDK。
+- form-mate SDK 麦克风按钮从占位变为可用：新增 `shared/audio.js`（混声道/重采样 16 kHz/规范 PCM16 WAV/base64）、`render/voice.js`（getUserMedia + MediaRecorder + decodeAudioData）与 `protocol/speech.js`（错误码映射）；capability 层新增转写编排（`hide()`/`destroy()` 取消）；识别文字插入输入框光标处、不自动发送；补充 `voice*` 文案（profile/default）。SDK 版本 `2.19.0`，form-mate 能力版本 `2.20.0`（prompt 仍 2.8.0）。
+- 文档：`docs/api.md` 能力 API 表、`capabilities/README.md` 语音转写章节、`capabilities/form-mate/README.md` 语音输入章节、`api-docs.ts` 接入说明。
+
 ## 0.2.2-dev.20261229a（未发布开发版本）
 
 **新增语音转文字端点（2026-12-29，仅 dev）**

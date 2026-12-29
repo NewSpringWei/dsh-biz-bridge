@@ -5,6 +5,8 @@
  *   POST /bizbridge/cap/<slug>/chat                    BFF：client → 分配 → 指纹 → authorize →
  *                                                     渲染 skill 提示词 → 直调 handleStreamSubmit
  *   POST /bizbridge/cap/<slug>/upload?name=<文件名>    SDK 直传附件：暂存桥接进程内，chat 用 id 引用
+ *   POST /bizbridge/cap/<slug>/speech                  基础服务：语音转文字（复用能力准入与
+ *                                                      authorize；不建任务、不写会话、不落盘音频）
  *
  * 旧形态 `/bizbridge/cap/<client>/<slug>/…` 仍兼容：路径里的 client 段作为请求的缺省 clientId。
  * 方案 A（用户拍板）：不转发 HTTP，直接进程内调 `handleStreamSubmit`，SSE 一路透传。
@@ -22,7 +24,9 @@ import {
   InvalidRequestError,
   PayloadTooLargeError,
   SdkFingerprintMismatchError,
+  SpeechUnavailableError,
 } from '../shared/errors.ts'
+import { maxSpeechBase64Length } from '../shared/speech.ts'
 import {
   BRIDGE_UPLOAD_URI_PREFIX,
   bridgeUploadIdFromUri,
@@ -50,7 +54,7 @@ export const BFF_REQUEST_VERSION = 'bff/req/1'
 
 export interface CapabilityTarget {
   slug: string
-  action: 'sdk.js' | 'chat' | 'upload'
+  action: 'sdk.js' | 'chat' | 'upload' | 'speech'
   /** 旧路由 `/cap/<client>/<slug>/` 的 client 段；新路由为 undefined。 */
   legacyClientId?: string
 }
@@ -65,12 +69,12 @@ export function parseCapabilityPath(pathname: string): CapabilityTarget | null {
   const parts = rest.split('/').filter((part) => part.length > 0)
   if (parts.length === 2) {
     const [slug = '', action = ''] = parts
-    if (action !== 'sdk.js' && action !== 'chat' && action !== 'upload') return null
+    if (action !== 'sdk.js' && action !== 'chat' && action !== 'upload' && action !== 'speech') return null
     return { slug, action }
   }
   if (parts.length === 3) {
     const [legacyClientId = '', slug = '', action = ''] = parts
-    if (action !== 'sdk.js' && action !== 'chat' && action !== 'upload') return null
+    if (action !== 'sdk.js' && action !== 'chat' && action !== 'upload' && action !== 'speech') return null
     return { slug, action, legacyClientId }
   }
   return null
@@ -229,7 +233,7 @@ export function handleCapabilitySdk(
  */
 function auditCapabilityCall(
   runtime: BridgeRuntime,
-  action: 'capability.chat' | 'capability.upload',
+  action: 'capability.chat' | 'capability.upload' | 'capability.speech',
   clientId: string,
   capability: { slug: string },
   detail: Record<string, unknown>,
@@ -309,6 +313,84 @@ export async function handleCapabilityUpload(
     bytes: blob.bytes,
     sha256: blob.sha256,
   })
+}
+
+/**
+ * POST speech：能力页面内语音转文字（平台基础服务，不属于某个独立能力）。
+ *
+ * 复用能力 BFF 的准入：已发布且启用的能力、启用且已分配的 client、SDK 指纹、业务 authorize；
+ * 之后调用与固定 API 相同的 SpeechTranscriber（biz.speech 开关/上限/Provider 选择完全共用）。
+ * 不建任务、不写会话日志、不落盘音频、不触发模型；返回 { text, audioSeconds, inferenceSeconds, provider }。
+ */
+export async function handleCapabilitySpeech(
+  runtime: BridgeRuntime,
+  req: IncomingMessage,
+  res: ServerResponse,
+  target: CapabilityTarget,
+): Promise<void> {
+  const limit = maxSpeechBase64Length(runtime.config.biz.speech.maxAudioBytes) + 8192
+  const rawBody = await readBody(req, limit)
+  const body = parseJsonBody(rawBody)
+  const request = parseBffBody(body)
+  const { capability, artifact } = requirePublishedArtifact(runtime, target)
+  const clientId = resolveClientId(target, request, req.headers)
+
+  const client = runtime.clientRegistry.get(clientId)
+  if (client === null || client.status !== 'active') {
+    throw new ForbiddenError(`client "${clientId}" does not exist or is disabled`)
+  }
+  if (runtime.capabilityGrantStore.active(capability.id, clientId) === null) {
+    throw new ForbiddenError(`capability "${capability.slug}" is not granted to client "${clientId}"`)
+  }
+  assertFingerprintMatches(artifact, request.sdkFingerprint)
+  const sdkVersion = noteSdkVersion(runtime, target, artifact, req)
+
+  const audio = body.audio
+  if (typeof audio !== 'string' || audio === '') {
+    throw new InvalidRequestError('audio must be a non-empty standard base64 string')
+  }
+
+  await runtime.authorizer.authorize({
+    clientId,
+    capability,
+    sessionId: request.sessionId,
+    bizId: request.bizId,
+    credentials: credentialHeaders(req.headers),
+  })
+
+  if (runtime.speech === undefined) {
+    throw new SpeechUnavailableError('speech transcription is not configured')
+  }
+  const controller = new AbortController()
+  const onClose = (): void => {
+    if (!res.writableEnded) controller.abort()
+  }
+  res.on('close', onClose)
+  try {
+    const result = await runtime.speech.transcribe(audio, controller.signal)
+    runtime.fileLogger.info('speech', `transcribed by ${clientId}/${target.slug}`, {
+      provider: result.provider,
+      audioSeconds: result.audioSeconds,
+      inferenceSeconds: result.inferenceSeconds,
+      chars: result.text.length,
+    })
+    auditCapabilityCall(runtime, 'capability.speech', clientId, capability, {
+      bizId: request.bizId,
+      sessionId: request.sessionId,
+      version: artifact.version,
+      sdkVersion,
+      provider: result.provider,
+      audioSeconds: result.audioSeconds,
+      inferenceSeconds: result.inferenceSeconds,
+      chars: result.text.length,
+    })
+    writeJson(res, 200, result)
+  } catch (error) {
+    if (controller.signal.aborted) return
+    throw error
+  } finally {
+    res.off('close', onClose)
+  }
 }
 
 /** 用户输入的文字上限（字符数）；防止把整页内容塞进提示词。 */

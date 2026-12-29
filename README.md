@@ -13,7 +13,7 @@ agent 产出的文件也会被发现、登记并以签名下载接口回传。
 
 **业务能力平台（P4）**：把「能力」作为可发布单元接入——能力包（`capabilities/`）里的元数据、`SKILL.md`（通用 Skill 协议）+ 运行期用户模板、浏览器端 SDK 源码，经发布脚本落到 SQLite 与 `<runtime>/capabilities/` 制品目录；业务方经 `/bizbridge/cap/<client>/<slug>/chat|upload` 调用（浏览器 SDK 直传附件，不经业务后端）。提示词模板采用通用 Skill 协议（`SKILL.md`：YAML frontmatter + Markdown 正文，运行时以正文作为系统指令、不做变量渲染；运行期 `user_template` 独立渲染 `{{变量}}`），分**草稿 / 已发布 / 生效**三态：已发布内容冻结、修改须另存新草稿，生效指针只能指向已发布版本；SDK 制品独立版本轴，由桥接在下发 sdk.js 时按 sha256 指纹锁定（业务页面无感）。提示词模板编辑器参考技能仓库的编辑页：主档元数据表单 + 引导/原文双模式编辑 + 状态/来源侧栏；配置 `biz.skillRepository.baseUrl` 后可「从技能仓库导入」当前已发布 Skill 为内部草稿（记录来源、沿用 user_template、不自动发布/生效）。管理台 `/bizbridge/admin` 管理能力、模板、制品与客户端分配，另有审计与 token 用量。细节见 [`capabilities/README.md`](capabilities/README.md)。
 
-**语音输入（0.2.2 dev）**：`POST /bizbridge/api/v1/speech/transcribe` 把一段规范 WAV 交给 DSH「语音输入」插件的识别服务并返回文字。与 DSH 官方语义一致：先转文字、业务把文字放进输入框，用户确认后随文字、附件照常走现有 `/stream` 或 `/callback`；转写本身不建任务、不写会话、不落盘音频、不触发模型。需宿主启用官方可选语音输入插件（未启用时该端点返回 503，bridge 其它功能不受影响）；`biz.speech.*` 可设置开关、音频上限、超时与固定识别 Provider/语言。
+**语音输入（0.2.2 dev）**：`POST /bizbridge/api/v1/speech/transcribe` 把一段规范 WAV 交给 DSH「语音输入」插件的识别服务并返回文字。与 DSH 官方语义一致：先转文字、业务把文字放进输入框，用户确认后随文字、附件照常走现有 `/stream` 或 `/callback`；转写本身不建任务、不写会话、不落盘音频、不触发模型。需宿主启用官方可选语音输入插件（未启用时该端点返回 503，bridge 其它功能不受影响）；`biz.speech.*` 可设置开关、音频上限、超时与固定识别 Provider/语言。**能力页面内的 SDK（如 form-mate 填表助手）** 用麦克风按钮调用能力域入口 `POST /bizbridge/cap/<client>/<slug>/speech`（复用能力发布/分配、SDK 指纹与业务 authorize），识别文字插回输入框后再按原流程发送；语音转文字本身不是独立能力，也不单独发布 SDK。
 
 - **当前版本**：`0.2.2`（未发布开发版本；源码；`release/` 下的同名 tgz 即在库发布包，源码改动后需重建，见「产物一览」）
 - **一个包两种角色**：主入口 `.` 是 GUI 里的轻量面板（`lib/panel.mjs`，不建目录、不开库、不起进程）；`./runtime` 是业务桥接服务本体（`lib/index.mjs`，在 `bizbridge` profile 里跑）。随包 `cordis.patch.yml` 只声明面板行，runtime 行由目标 profile 的用户层补丁写入。

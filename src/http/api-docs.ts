@@ -73,6 +73,7 @@ export function describeApiSurface(): ApiDocGroup[] {
         { method: 'GET', path: `${CAP_PREFIX}/{client}/{capability}/sdk.js`, auth: '免签', note: '下发当前已发布制品（application/javascript），桥接在下发时把制品指纹注入 SDK 内部，页面不需要也知道指纹；旧页面仍带 ?fp= 且与当前制品不符时返回 200 + x-sdk-stale:1 与自愈脚本（SDK 自动刷新页面重取）' },
         { method: 'POST', path: `${CAP_PREFIX}/{client}/{capability}/chat`, auth: '指纹 + 业务确认', note: 'BFF 入口：校验指纹 → 调业务系统 authorize → 渲染模板 → 直调流式链路；仅 authorize 模式能力可用，rsa 模式能力返回 403 E_AUTH_MODE_MISMATCH' },
         { method: 'POST', path: `${CAP_PREFIX}/{client}/{capability}/upload?name=...`, auth: '指纹', note: '浏览器直传附件（bridge 模式）：校验 client / 能力 / 授权 / 指纹后暂存在桥接进程内，返回 {ok,id,name,mime,bytes,sha256}；受 attachments.enabled 开关控制，单文件 ≤ attachments.maxFileBytes（默认 32 MiB），暂存 30 分钟、进程重启失效；chat 的 attachments 用 {id,name,mime}（直传）或 {uri,name,mime}（业务侧上传回拉）引用，type 由服务端按 mime 判定' },
+        { method: 'POST', path: `${CAP_PREFIX}/{client}/{capability}/speech`, auth: '指纹 + 业务确认', note: '能力页面内语音转文字（平台基础服务，不是独立能力）：请求 bff/req/1 外层 + audio（标准 base64 的 16 kHz 单声道 PCM16 WAV）；校验能力/分配/指纹/authorize 后调用 DSH 语音服务，返回 {text,audioSeconds,inferenceSeconds,provider}；不建任务、不写会话、不落盘音频；服务未启用返回 503 E_SPEECH_UNAVAILABLE' },
       ],
       samples: [
         {

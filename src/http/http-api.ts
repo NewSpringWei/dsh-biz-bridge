@@ -66,6 +66,7 @@ import { maxSpeechBase64Length } from '../shared/speech.ts'
 import {
   handleCapabilityChat,
   handleCapabilitySdk,
+  handleCapabilitySpeech,
   handleCapabilityUpload,
   parseCapabilityPath,
   rejectCapabilityMethod,
@@ -224,6 +225,11 @@ export function createBridgeHandler(runtime: BridgeRuntime) {
         // SDK 直传附件（方案 A）：字节存进程内，chat 只带 id 引用，不经业务系统后端。
         if (req.method === 'POST' && capabilityTarget.action === 'upload') {
           await handleCapabilityUpload(runtime, req, res, capabilityTarget)
+          return
+        }
+        // 能力页面内语音转文字（平台基础服务）：与固定 /api/v1/speech/transcribe 共用转写内核。
+        if (req.method === 'POST' && capabilityTarget.action === 'speech') {
+          await handleCapabilitySpeech(runtime, req, res, capabilityTarget)
           return
         }
         rejectCapabilityMethod(runtime, res, pathname, req.method)

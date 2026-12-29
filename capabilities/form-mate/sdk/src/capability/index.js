@@ -57,6 +57,8 @@ export function createCapability(config) {
   let attachments = []
   let state = 'idle'
   let controller = null
+  /** 语音转写的取消句柄（与对话请求独立）。 */
+  let voiceController = null
   let destroyed = false
   /** 是否允许界面可见；hide()/show()/setEnabled() 切换，destroy() 才是终结态。 */
   let enabled = true
@@ -175,6 +177,66 @@ export function createCapability(config) {
     attachments = []
     refreshAttachments()
     void send({ text, attachments: outgoing, bizId: roundBizId })
+  }
+
+  /** 语音转写所需的业务/会话标识（与 submit 同口径；失败只报错不发请求）。 */
+  function resolveSpeechIds() {
+    let roundBizId = bizId
+    if (typeof page.getBizId === 'function') {
+      try {
+        const next = page.getBizId()
+        if (typeof next === 'string' && next.trim() !== '') roundBizId = next.trim()
+      } catch (error) {
+        return { ok: false, error: new SdkError('E_HOOK_FAILED', { detail: String(error?.message ?? error) }) }
+      }
+    }
+    if (typeof roundBizId !== 'string' || roundBizId.trim() === '') {
+      return { ok: false, error: new SdkError('E_NO_BIZ_ID') }
+    }
+    const normalizedSession = normalizeSessionId(sessionId)
+    if (normalizedSession === '') {
+      return { ok: false, error: new SdkError('E_NO_SESSION_ID') }
+    }
+    return { ok: true, bizId: roundBizId.trim(), sessionId: normalizedSession }
+  }
+
+  /**
+   * 语音转文字（平台基础服务）：调用能力域 BFF 转写入口，返回识别文本。
+   * 不改变对话 state、不写对话历史；渲染层负责把 text 插入输入框，由用户确认后再提交。
+   */
+  async function transcribeAudio(audioBase64) {
+    if (destroyed) return { ok: false, error: new SdkError('E_DESTROYED').toJSON() }
+    if (state !== 'idle') {
+      return { ok: false, error: new SdkError('E_BUSY', { message: '上一次请求还在进行' }).toJSON() }
+    }
+    const ids = resolveSpeechIds()
+    if (!ids.ok) {
+      view?.showError(ids.error.message)
+      emit('error', ids.error.toJSON())
+      return { ok: false, error: ids.error.toJSON() }
+    }
+    const voiceRequest = new AbortController()
+    voiceController = voiceRequest
+    try {
+      const result = await transport.transcribe({
+        sessionId: ids.sessionId,
+        bizId: ids.bizId,
+        audioBase64,
+      }, { signal: voiceRequest.signal })
+      return { ok: true, text: typeof result?.text === 'string' ? result.text : '' }
+    } catch (error) {
+      if (voiceRequest.signal.aborted) {
+        return { ok: false, aborted: true, error: new SdkError('E_SPEECH_ABORTED').toJSON() }
+      }
+      const normalized = error instanceof SdkError
+        ? error
+        : new SdkError('E_SPEECH_FAILED', { detail: String(error?.message ?? error) })
+      view?.showError(normalized.message)
+      emit('error', normalized.toJSON())
+      return { ok: false, error: normalized.toJSON() }
+    } finally {
+      if (voiceController === voiceRequest) voiceController = null
+    }
   }
 
   async function send(input = {}) {
@@ -383,6 +445,7 @@ export function createCapability(config) {
       void addFiles(files)
     })
     view.onRemoveAttachment((id) => removeAttachment(id))
+    view.onTranscribe?.((audioBase64) => transcribeAudio(audioBase64))
     refreshAttachments()
     // 挂载是显式动作：实例若此前被 hide()，mount() 会恢复显示
     if (!enabled) show()
@@ -399,6 +462,10 @@ export function createCapability(config) {
     if (controller) {
       silentlyAborted = controller
       controller.abort()
+    }
+    if (voiceController) {
+      voiceController.abort()
+      voiceController = null
     }
     // 立即归位，调用方紧接着读 state 不会看到 streaming
     state = 'idle'
@@ -431,6 +498,10 @@ export function createCapability(config) {
       // 销毁同样静默中止：页面已不需要这条回答，不再抛 error 事件
       silentlyAborted = controller
       controller.abort()
+    }
+    if (voiceController) {
+      voiceController.abort()
+      voiceController = null
     }
     view?.destroy()
     view = null

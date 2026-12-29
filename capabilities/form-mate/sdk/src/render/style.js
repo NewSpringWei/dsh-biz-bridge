@@ -102,6 +102,7 @@ export const STYLE = `
 .btn.ghost { background: #fff; color: #2b7fd8; }
 .btn.ghost:hover { background: #eef4fb; }
 .btn.icon { padding: 4px 8px; display: inline-flex; align-items: center; justify-content: center; }
+.btn.ghost[data-recording="1"] { background: #fdecec; color: #c0392b; }
 .hint { color: #98a4b3; font-size: 11.5px; }
 .stat {
   display: none; padding: 8px 12px; border-top: 1px solid #dbe5ef; background: #fff;

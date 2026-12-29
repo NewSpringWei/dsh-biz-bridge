@@ -78,6 +78,17 @@ await one.send({ payload: { formId: 'leave', values: { days: '3' } } })
 
 业务后端因此无需实现上传接口，页面只要给用户一个选文件的入口（SDK 内置输入框）。
 
+## 语音输入（麦克风按钮）
+
+SDK 输入区的麦克风按钮已接入语音转文字（平台基础服务，不是独立能力）：
+
+- 点击麦克风开始录音，再点一次停止；浏览器 `getUserMedia` 需要 **HTTPS 或 localhost**，首次使用需允许麦克风权限。
+- 录音在浏览器内转成规范 WAV（16 kHz、单声道、PCM16），SDK 内部调用 `POST /bizbridge/cap/<client>/<slug>/speech`（`bff/req/1` 外层 + `audio`；带指纹并经业务 `authorize`，与 `/chat` 同口径）。
+- 识别出的文字**插入输入框当前光标处**，与手打文字一起保留；**不会自动发送**。用户可修改后再按 Enter/发送，附件照旧一起走 `/chat`。
+- 不落盘音频、不产生任务、不写会话；识别状态显示在面板底部提示行；`hide()` / `destroy()` / 收起面板会取消录音或终止进行中的识别。
+- 权限被拒、浏览器不支持、识别服务未启用、录音过长等错误在对话面板显示；文案由 `labels` 注入，可用 `labels.voice*` 覆盖。
+- 语音识别服务由桥接的 `biz.speech` 配置与宿主 DSH「语音输入」插件决定（见 [`../../docs/config.md`](../../docs/config.md)）；服务未启用时返回 503 `E_SPEECH_UNAVAILABLE`。
+
 ## 回填：两个钩子（B1）
 
 页面只写两个函数，其余交给 SDK（触发、组包、SSE、异常兜底）：

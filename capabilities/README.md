@@ -105,6 +105,21 @@ node scripts/publish-capability.mjs --slug form-mate
 
 细节见 [`../docs/security.md`](../docs/security.md)。
 
+## 语音转文字（基础服务，在能力 SDK 内使用）
+
+语音转文字是 bridge 的平台基础服务，**不是能力、不单独发布 SDK/制品、也不出现在能力列表里**。它由 DSH「语音输入」插件提供识别服务（本地 SenseVoice 或云端 DeepSeek ASR），由 `biz.speech` 配置开关、音频上限、超时与可选 Provider/语言；固定 API `POST /bizbridge/api/v1/speech/transcribe`（RSA 签名）供业务系统后端在调用 `/stream` / `/callback` 前使用（见 [`../docs/api.md`](../docs/api.md) §18）。
+
+需要页内语音输入的能力 SDK（如 `form-mate`）使用能力域的 BFF 入口：
+
+`POST /bizbridge/cap/<client>/<slug>/speech`
+
+- 鉴权与 `/chat` 同口径：能力已发布且启用、client 启用、能力已分配（grant）、SDK 指纹匹配，并经业务 `authorize` 确认；`authorize` 不通过返回 403 `E_AUTHORIZE_DENIED`。
+- 请求 JSON：`bff/req/1` 外层（`version` / `sessionId` / `bizId` / `sdkFingerprint`，可选 `clientId`）+ `audio`（标准 base64 的 16 kHz 单声道 PCM16 WAV）；不需要 `prompt`/`text`/`attachments`。
+- 响应 200：`{ text, audioSeconds, inferenceSeconds, provider }`；不建任务、不写会话、不落盘音频、不触发模型。错误码沿用固定转写接口的 `E_SPEECH_*`（400/429/502/503/504），鉴权错误沿用能力通道错误码。
+- 该入口与固定接口共用同一个 `SpeechTranscriber` 与 `biz.speech` 配置；不要在 SDK 中调用固定 API（浏览器不应持有 RSA 私钥）。
+- SDK 的麦克风按钮负责录音（`getUserMedia`，要求 HTTPS 或 localhost）、把采样转成规范 WAV（16 kHz、单声道、PCM16）并调用该入口；识别文字插回输入框供用户编辑，用户确认后再照常走 `/chat`（文字 + 附件）。音频不落盘、不进入对话历史。
+- 每个能力 SDK 源码是复制式独立的（见下方「三条原则」），因此需要语音的能力在自己的 SDK 中实现麦克风按钮与调用（可从 `form-mate` SDK 复制示例）；语音转写本身不为每个能力单独定义。
+
 ## 三条原则
 
 1. **SDK 可有可无**。能力可以只提供 RSA 接口（服务端调 `/bizbridge/api/v1/callback`），不需要浏览器端代码。

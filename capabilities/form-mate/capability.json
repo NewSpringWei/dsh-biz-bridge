@@ -4,8 +4,8 @@
   "description": "读取业务页面表单快照，结合提示词补全应填未填字段；思考、自然语言与结构化数据通过 JSON 协议返回。",
   "authMode": "authorize",
   "versions": {
-    "capability": "2.19.0",
-    "artifact": "2.18.1",
+    "capability": "2.20.0",
+    "artifact": "2.19.0",
     "prompt": "2.8.0"
   },
   "artifact": {

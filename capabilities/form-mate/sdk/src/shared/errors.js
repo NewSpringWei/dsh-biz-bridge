@@ -25,6 +25,12 @@ const MESSAGES = Object.freeze({
   E_STREAM_INCOMPLETE: '流式响应未正常结束',
   E_HOOK_FAILED: '业务页面的 getContext 抛错，本次未发送',
   E_DESTROYED: '实例已销毁',
+  E_SPEECH_UNAVAILABLE: '语音识别服务不可用，请稍后重试或联系管理员',
+  E_SPEECH_INVALID_AUDIO: '录音无效，请重新录音',
+  E_SPEECH_TOO_LARGE: '录音过长，请缩短后重试',
+  E_SPEECH_RATE_LIMITED: '语音识别太频繁或额度不足，请稍后再试',
+  E_SPEECH_FAILED: '语音识别失败，请稍后重试',
+  E_SPEECH_ABORTED: '语音识别已取消',
 })
 
 /** 后端 4xx 业务码 → 前端错误码；未列出的回退到 E_HTTP。 */

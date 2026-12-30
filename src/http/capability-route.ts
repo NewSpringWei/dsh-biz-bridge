@@ -34,7 +34,7 @@ import {
   safeAttachmentFileName,
 } from '../core/attachments.ts'
 import { assertFingerprintFormat, assertFingerprintMatches } from '../biz/fingerprint.ts'
-import { credentialHeaders, contextCredentialHeaders } from '../biz/outbound-credentials.ts'
+import { outboundCredentialHeaders } from '../biz/outbound-credentials.ts'
 import {
   CONTEXT_TOOL_NAME,
   contextHttpStatusFor,
@@ -355,7 +355,7 @@ export async function handleCapabilitySpeech(
     capability,
     sessionId: request.sessionId,
     bizId: request.bizId,
-    credentials: credentialHeaders(req.headers),
+    credentials: outboundCredentialHeaders(req.headers),
   })
 
   if (runtime.speech === undefined) {
@@ -701,7 +701,7 @@ async function resolveChatContext(
       clientId,
       sessionId: request.sessionId,
       bizId: request.bizId,
-      credentials: contextCredentialHeaders(requestHeaders),
+      credentials: outboundCredentialHeaders(requestHeaders),
       authorizeUrl: runtime.clientRegistry.get(clientId)?.authorize_url ?? null,
       requestId,
     })
@@ -779,7 +779,7 @@ export async function handleCapabilityChat(
     capability,
     sessionId: request.sessionId,
     bizId: request.bizId,
-    credentials: credentialHeaders(req.headers),
+    credentials: outboundCredentialHeaders(req.headers),
   })
 
   // 4. 渲染 skill 提示词：手动选择的 active_prompt_version 优先，其次能力当前版本的

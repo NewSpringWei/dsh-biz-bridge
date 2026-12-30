@@ -25,6 +25,7 @@ import {
 import { toAttachmentEntry } from '../core/attachments.ts'
 import { validateSubmitInput, type ValidatedSubmit } from '../core/submission.ts'
 import { buildRepairMessage, evaluateOutputGate } from '../core/output-gate.ts'
+import { observeCompletedOutput } from '../core/output-content-guard.ts'
 import { mergeUsage } from '../core/usage.ts'
 import { internalSessionId } from '../shared/session-id.ts'
 import { recordUsageTokens } from '../biz/quota.ts'
@@ -289,6 +290,10 @@ async function runStreamTask(
     // 7. 按结局落库（终态由 SQL WHERE status 守卫，不覆盖并发取消）+ SSE 终帧
     const endTime = nowIso()
     if (outcome.kind === 'completed') {
+      // 窄规则观察（默认只记日志、不改回复）：本系统路径 / 安装目录段 / PEM 私钥块。
+      observeCompletedOutput(runtime, {
+        taskId, clientId: input.clientId, capabilityId, channel: 'stream',
+      }, outcome.result)
       // 7a. 出站产物登记（§6.4.5）：快照差异 → 账本 → done 帧清单；登记失败不影响任务完成
       let artifacts: AttachmentEntry[] = []
       try {

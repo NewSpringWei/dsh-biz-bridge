@@ -11,11 +11,16 @@
  */
 
 import { createHash, randomUUID } from 'node:crypto'
+import { PayloadTooLargeError } from '../shared/errors.ts'
 
 /** 暂存条目的存活时间（毫秒）。 */
 const DEFAULT_TTL_MS = 30 * 60 * 1000
 /** 暂存条目数上限；超出先清过期，仍超出丢最旧的。 */
 const DEFAULT_MAX_ENTRIES = 200
+/** 单 client 的暂存字节上限：超过则拒绝新的上传（不挤占其他 client）。 */
+export const UPLOAD_STORE_MAX_BYTES_PER_CLIENT = 64 * 1024 * 1024
+/** 全部 client 合计的暂存字节上限。 */
+export const UPLOAD_STORE_MAX_TOTAL_BYTES = 256 * 1024 * 1024
 
 /** 一份已上传待消费的附件。 */
 export interface UploadedBlob {
@@ -36,6 +41,8 @@ export interface UploadedBlob {
 export interface UploadStoreOptions {
   ttlMs?: number
   maxEntries?: number
+  maxBytesPerClient?: number
+  maxTotalBytes?: number
   /** 测试可注入时钟。 */
   now?: () => number
 }
@@ -45,23 +52,46 @@ export class BridgeUploadStore {
   private readonly entries = new Map<string, UploadedBlob>()
   private readonly ttlMs: number
   private readonly maxEntries: number
+  private readonly maxBytesPerClient: number
+  private readonly maxTotalBytes: number
   private readonly now: () => number
 
   constructor(options: UploadStoreOptions = {}) {
     this.ttlMs = options.ttlMs ?? DEFAULT_TTL_MS
     this.maxEntries = options.maxEntries ?? DEFAULT_MAX_ENTRIES
+    this.maxBytesPerClient = options.maxBytesPerClient ?? UPLOAD_STORE_MAX_BYTES_PER_CLIENT
+    this.maxTotalBytes = options.maxTotalBytes ?? UPLOAD_STORE_MAX_TOTAL_BYTES
+    if (!Number.isSafeInteger(this.maxBytesPerClient) || this.maxBytesPerClient <= 0) {
+      throw new TypeError('maxBytesPerClient must be a positive safe integer')
+    }
+    if (!Number.isSafeInteger(this.maxTotalBytes) || this.maxTotalBytes <= 0) {
+      throw new TypeError('maxTotalBytes must be a positive safe integer')
+    }
     this.now = options.now ?? Date.now
   }
 
   /** 存入一份字节，返回不可猜测的 id 与摘要。 */
   create(input: { clientId: string; name: string; mime: string | null; data: Uint8Array }): UploadedBlob {
     this.sweep()
+    const incoming = input.data.byteLength
+    let totalBytes = 0
+    let clientBytes = 0
+    for (const entry of this.entries.values()) {
+      totalBytes += entry.bytes
+      if (entry.clientId === input.clientId) clientBytes += entry.bytes
+    }
+    if (incoming > this.maxBytesPerClient || clientBytes + incoming > this.maxBytesPerClient) {
+      throw new PayloadTooLargeError('upload staging exceeds the per-client byte limit')
+    }
+    if (totalBytes + incoming > this.maxTotalBytes) {
+      throw new PayloadTooLargeError('upload staging is full (total byte limit reached)')
+    }
     const blob: UploadedBlob = {
       id: randomUUID().replace(/-/g, ''),
       clientId: input.clientId,
       name: input.name,
       mime: input.mime,
-      bytes: input.data.byteLength,
+      bytes: incoming,
       sha256: createHash('sha256').update(input.data).digest('hex'),
       data: input.data,
       createdAt: this.now(),

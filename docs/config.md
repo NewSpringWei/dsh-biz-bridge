@@ -284,6 +284,8 @@ DSH 自带 `@deepseek-ai/dsh-skill-office`（提供 `office-docx` / `office-pptx
 | `outbound.exclude` | `["attachments","node_modules",".git",".ssh",".aws",".kube",".gnupg",".docker"]` | 快照时跳过的目录/文件名（按路径段精确匹配） |
 | `outbound.sensitivePatterns` | `[".env*","*.pem","*.key","*.p12","*.pfx","*.jks","*.keystore","*.shadow"]` | 敏感文件 glob 模式（按文件名匹配排除，防数据泄露） |
 
+> 能力 SDK 直传附件的进程内暂存（`/upload`）不属于 `attachments` 配置：固定上限为单 client 64 MiB、全局 256 MiB、最多 200 条、TTL 30 分钟；超限 413。
+
 **要点与取舍**
 
 - **入站必须能连到业务方的 URI**：预签名地址也要插件所在主机可达（含 DNS、代理、防火墙）。

@@ -38,6 +38,9 @@
 | 内容不可信声明 | 写入 agent 系统提示词（稳定指令层），不逐条追加到用户消息 | `security.policySection` |
 | 工具限制 | 在桥接会话作用域内移除指定工具能力 | `security.denyTools` |
 | 沙箱模式 | `read-only` 时 DSH 拒绝该会话的一切写入与删除；依赖宿主提供 `sandboxPolicy` 服务，缺失时只告警、不生效 | `security.sandboxMode` |
+| 出站凭证最小化 | authorize / speech / MCP 上下文共用同一剥离规则：去掉 `bizbridge_admin` 管理台 Cookie、内部协议头与 `x-bridge-request-id`；authorize 不跟随重定向（3xx 按拒绝） | 内置 |
+| 上传暂存配额 | 能力上传进程内暂存：单 client ≤64 MiB、全局 ≤256 MiB、≤200 条、TTL 30 分钟；超限 413，不额外要求业务 authorize | 内置 |
+| 输出窄规则观察 | 最终 JSON 命中本系统 runtime/安装路径或 PEM 私钥标题时，记 `output-guard` 日志（仅规则名与计数，`mode=observe`），不修改、不拦截回复 | 内置 |
 
 > **范围**：上表的「请求签名」只覆盖平台 API（`/bizbridge/api/v1/*`）。能力平台 `/bizbridge/cap/...` 路由不做 RSA 验签——`clientId` 取自请求自报（`body.clientId` / 路径段 / `x-client-id`），授权只靠 client 有效 + 客户端分配（grant）+ 制品指纹匹配。
 

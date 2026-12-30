@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.2-dev.20261230c（未发布开发版本）
+
+**按最小清单落地（2026-12-30，仅 dev）**
+
+- 出站凭证统一：能力 chat/speech 的 authorize 与 MCP 上下文共用 `outboundCredentialHeaders`，剥离 `bizbridge_admin` 管理台 Cookie、内部协议头与 `x-bridge-request-id`；`Authorizer` 不跟随重定向（3xx 按拒绝）。不新增网关/服务/业务接口。
+- 上下文 `on_failure` DDL 默认对齐 `skip`（新装库；与最初 D7、ContextStore/管理台与文档一致）；存量库列默认保留历史 `block`，应用层始终显式写入，显式 `block` 语义不变。
+- 能力上传暂存增加字节上限：单 client 64 MiB、全局 256 MiB（条目 200 / TTL 30 分钟已有）；超限 413；不改上传接口、不新增业务 authorize。
+- 最终输出窄规则观察：检测本系统 runtime/安装路径（含 `dsh-biz-bridge`/`dsh-home` 目录段）与 PEM 私钥标题；仅写 `output-guard` 日志（规则名与计数，`mode=observe`），不修改/不拦截回复，不记录原文。
+- 文档同步：`docs/security.md`、`docs/api.md`、`docs/config.md`、`capabilities/README.md`；新增 DSH 侧《会话级读取边界需求》文档（待 DSH 评估/实现，未改 DSH 仓库）。
+- 测试 584/584 通过（新增 9 项：出站凭证/重定向、上传暂存配额、输出窄规则观察）。
+
 ## 0.2.2-dev.20261230b（未发布开发版本）
 
 **按会话隔离工作区与入站附件（2026-12-30，仅 dev）**

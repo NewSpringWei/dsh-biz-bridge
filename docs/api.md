@@ -1111,7 +1111,7 @@ bridge 私有的运行期模板，支持 `{{bizId}}`、`{{sessionId}}`、`{{payl
 |------------|------|
 | `GET /bizbridge/cap/<slug>/sdk.js` | 下发当前已发布制品，并在下发时把制品指纹注入 SDK 内部（页面无需 `?fp=`）；旧页面带 `?fp=` 且与当前制品不符时返回 200 + `x-sdk-stale: 1` + 自愈重载脚本，SDK 据此重拉 |
 | `POST /bizbridge/cap/<slug>/chat` | BFF：client → 客户端分配（grant）→ 指纹 → 业务方 authorize 回调 → agent → SSE 回传 |
-| `POST /bizbridge/cap/<slug>/upload?name=<文件名>` | SDK 直传附件；暂存于桥接进程内，`chat` 用返回的 id 引用（业务后端不参与文件中转） |
+| `POST /bizbridge/cap/<slug>/upload?name=<文件名>` | SDK 直传附件；暂存于桥接进程内，`chat` 用返回的 id 引用（业务后端不参与文件中转）。只暂存、不做 authorize；进程内暂存上限：单 client 64 MiB / 全局 256 MiB / 200 条 / TTL 30 分钟，超限 413 |
 | `POST /bizbridge/cap/<slug>/speech` | 能力页面内语音转文字（平台基础服务）：校验能力/分配/指纹/业务 authorize 后，把 `audio`（base64 规范 WAV）交给 DSH 语音服务，返回 `{text,audioSeconds,inferenceSeconds,provider}`；不建任务、不写会话、不落盘；服务未启用/关闭返回 503 `E_SPEECH_UNAVAILABLE`（它与固定接口 `POST /api/v1/speech/transcribe` 共用 `biz.speech` 配置与转写内核） |
 
 > 旧形态 `/bizbridge/cap/<client>/<slug>/…` 仍兼容，路径里的 client 段作为请求的缺省 clientId。

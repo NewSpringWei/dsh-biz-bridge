@@ -103,13 +103,13 @@ test('新库直达 v11、不触发备份、无 backups 目录；重复打开幂�
         'idx_biz_context_snapshot_created',
         'idx_biz_context_snapshot_session',
       ])
-      // 新表默认值/约束：enabled 默认 0、on_failure 默认 block；CHECK 拒绝非法值。
+      // 新表默认值/约束：enabled 默认 0、on_failure 默认 skip（与 ContextStore/管理台一致）；CHECK 拒绝非法值。
       db.exec(`INSERT INTO biz_capability_context_source (capability_id, client_id, server_url, created_by, created_at, updated_by, updated_at)
                VALUES (1, 'acme', 'https://a.test/mcp', 'admin', '2026-01-01T00:00:00.000Z', 'admin', '2026-01-01T00:00:00.000Z')`)
       const row = db.prepare('SELECT * FROM biz_capability_context_source WHERE capability_id = 1').get()
       assert.equal(Number(row?.enabled), 0)
       assert.equal(String(row?.tool_name), 'get_context')
-      assert.equal(String(row?.on_failure), 'block')
+      assert.equal(String(row?.on_failure), 'skip')
       assert.throws(() => db.exec(`INSERT INTO biz_capability_context_source (capability_id, client_id, server_url, created_at, updated_at) VALUES (1, 'acme', 'https://b.test/mcp', 'x', 'x')`), /UNIQUE/)
       assert.throws(() => db.exec(`INSERT INTO biz_capability_context_source (capability_id, client_id, server_url, enabled, on_failure, created_at, updated_at) VALUES (2, 'acme', 'https://c.test/mcp', 2, 'block', 'x', 'x')`), /CHECK/)
     } finally {

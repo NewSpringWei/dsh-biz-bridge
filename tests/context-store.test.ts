@@ -9,7 +9,7 @@ import assert from 'node:assert/strict'
 import { BridgeDb } from '../src/core/db.ts'
 import { AuditLog } from '../src/biz/audit.ts'
 import { ContextStore } from '../src/biz/context-store.ts'
-import { contextCredentialHeaders, credentialHeaders, INTERNAL_HEADERS } from '../src/biz/outbound-credentials.ts'
+import { outboundCredentialHeaders, INTERNAL_HEADERS } from '../src/biz/outbound-credentials.ts'
 import { CONTEXT_CONFIG_DEFAULTS } from '../src/biz/context-contract.ts'
 import { InvalidRequestError } from '../src/shared/errors.ts'
 
@@ -251,7 +251,7 @@ test('清理：过期→行数上限→容量上限依次生效，只删最旧�
   }
 })
 
-test('出站凭证：历史规则不变；上下文规则剥离 bizbridge_admin Cookie 与 x-bridge-request-id', () => {
+test('出站凭证：统一剥离 bizbridge_admin Cookie、x-bridge-request-id 与内部头', () => {
   assert.ok(INTERNAL_HEADERS.has('x-signature'))
   const headers: Record<string, string | string[] | undefined> = {
     cookie: 'sid=abc; bizbridge_admin=top-secret; theme=dark',
@@ -266,29 +266,21 @@ test('出站凭证：历史规则不变；上下文规则剥离 bizbridge_admin 
     'x-multi': ['a', 'b'],
     'x-empty': undefined,
   }
-  const legacy = credentialHeaders(headers)
-  assert.deepEqual(legacy, {
-    cookie: 'sid=abc; bizbridge_admin=top-secret; theme=dark',
-    authorization: 'Bearer x',
-    'x-tenant': 't1',
-    'x-bridge-request-id': 'forged',
-    'x-multi': 'a, b',
-  })
-  const ctxCreds = contextCredentialHeaders(headers)
-  assert.deepEqual(ctxCreds, {
+  const creds = outboundCredentialHeaders(headers)
+  assert.deepEqual(creds, {
     cookie: 'sid=abc; theme=dark',
     authorization: 'Bearer x',
     'x-tenant': 't1',
     'x-multi': 'a, b',
   })
   // 仅管理台 Cookie → cookie 键被整体删除；值为空/带空格也能剥；不修改入参对象。
-  assert.deepEqual(contextCredentialHeaders({ cookie: 'bizbridge_admin=zzz', authorization: 'Bearer y' }), { authorization: 'Bearer y' })
-  assert.deepEqual(contextCredentialHeaders({ cookie: 'a=1;bizbridge_admin=zzz;b=2' }).cookie, 'a=1; b=2')
-  assert.deepEqual(contextCredentialHeaders({ cookie: 'bizbridge_admin=zzz; biz=1' }).cookie, 'biz=1')
+  assert.deepEqual(outboundCredentialHeaders({ cookie: 'bizbridge_admin=zzz', authorization: 'Bearer y' }), { authorization: 'Bearer y' })
+  assert.deepEqual(outboundCredentialHeaders({ cookie: 'a=1;bizbridge_admin=zzz;b=2' }).cookie, 'a=1; b=2')
+  assert.deepEqual(outboundCredentialHeaders({ cookie: 'bizbridge_admin=zzz; biz=1' }).cookie, 'biz=1')
   assert.equal(headers.cookie, 'sid=abc; bizbridge_admin=top-secret; theme=dark')
   // authorization/cookie 数组按历史规则 join；没有凭证时返回空对象。
-  assert.deepEqual(contextCredentialHeaders({ authorization: ['Bearer a', 'Bearer b'], cookie: ['x=1', 'y=2'] }), { authorization: 'Bearer a; Bearer b', cookie: 'x=1; y=2' })
-  assert.deepEqual(contextCredentialHeaders({ host: 'x', 'content-type': 'text/plain' }), {})
+  assert.deepEqual(outboundCredentialHeaders({ authorization: ['Bearer a', 'Bearer b'], cookie: ['x=1', 'y=2'] }), { authorization: 'Bearer a; Bearer b', cookie: 'x=1; y=2' })
+  assert.deepEqual(outboundCredentialHeaders({ host: 'x', 'content-type': 'text/plain' }), {})
   // 默认上下文配置与契约常量一致（防漂移哨兵）。
   assert.equal(CONTEXT_CONFIG_DEFAULTS.timeoutMs, 3000)
   assert.equal(CONTEXT_CONFIG_DEFAULTS.maxBytes, 32768)

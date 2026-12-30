@@ -20,6 +20,7 @@ import { CwdMismatchError, SessionBusyError } from '../shared/errors.ts'
 import { externalSessionId } from '../shared/session-id.ts'
 import { nowIso } from './db.ts'
 import { buildRepairMessage, evaluateOutputGate } from './output-gate.ts'
+import { observeCompletedOutput } from './output-content-guard.ts'
 import { mergeUsage } from './usage.ts'
 import { recordUsageTokens } from '../biz/quota.ts'
 import type { BridgeRuntime } from '../shared/runtime.ts'
@@ -236,6 +237,10 @@ export class CallbackScheduler {
     }
     // 出站产物登记：必须在回调投递前完成，回调体据此携带清单（§6.4.5）。
     if (outcome.kind === 'completed') {
+      // 窄规则观察（默认只记日志、不改回复）：本系统路径 / 安装目录段 / PEM 私钥块。
+      observeCompletedOutput(this.runtime, {
+        taskId: row.id, clientId: row.client_id, channel: 'callback',
+      }, outcome.result)
       try {
         await registerArtifacts(this.runtime, {
           taskId: row.id,

@@ -2,7 +2,8 @@
  * 业务后端阻断性确认（`exec-capability-core.md` §3.6 / D2-e）。
  *
  * 只要业务后端没有明确回 `{ ok: true }`，就一律拒绝（403）并留审计；
- * 透传的凭证必须原样送到业务后端，但绝不落日志/审计；业务数据不随确认请求下发。
+ * 业务凭证原样送到业务后端（但剥离桥接自有管理会话与内部头），不落日志/审计；
+ * 业务数据不随确认请求下发；不跟随重定向。
  */
 
 import { test } from 'node:test'
@@ -118,6 +119,57 @@ test('未配置 authorize_url：拒绝且不发起请求', async () => {
     })
     await assert.rejects(authorizer.authorize(INPUT), (error: unknown) => error instanceof AuthorizeDeniedError)
     assert.equal(called, 0)
+  } finally {
+    db.close()
+  }
+})
+
+test('出站凭证剥离：不把 bizbridge_admin 与 x-bridge-request-id 发给业务后端，且不跟随重定向', async () => {
+  const { db, audit } = makeAudit()
+  try {
+    let seenInit: RequestInit | undefined
+    let seenBody: Record<string, unknown> | undefined
+    const authorizer = new Authorizer({
+      clients: { get: () => ({ authorize_url: 'https://biz.test/authorize' }) },
+      audit,
+      fetchImpl: async (_url, init) => {
+        seenInit = init
+        seenBody = JSON.parse(String(init?.body)) as Record<string, unknown>
+        return new Response(JSON.stringify({ ok: true }), { status: 200 })
+      },
+    })
+    await authorizer.authorize({
+      ...INPUT,
+      credentials: {
+        cookie: 'sid=secret; bizbridge_admin=admin-token; theme=dark',
+        authorization: 'Bearer token-xyz',
+        'x-tenant': 't1',
+        'x-bridge-request-id': 'forged',
+      },
+    })
+    assert.equal(seenInit?.redirect, 'manual', '不得跟随重定向')
+    assert.deepEqual(seenBody?.credentials, {
+      cookie: 'sid=secret; theme=dark',
+      authorization: 'Bearer token-xyz',
+      'x-tenant': 't1',
+    })
+  } finally {
+    db.close()
+  }
+})
+
+test('authorize 后端返回 3xx：不跟随重定向，按拒绝处理且不消耗响应体', async () => {
+  const { db, audit } = makeAudit()
+  try {
+    const authorizer = new Authorizer({
+      clients: { get: () => ({ authorize_url: 'https://biz.test/authorize' }) },
+      audit,
+      fetchImpl: async () => new Response(null, { status: 302, headers: { location: 'https://evil.test/' } }),
+    })
+    await assert.rejects(
+      authorizer.authorize(INPUT),
+      (error: unknown) => error instanceof AuthorizeDeniedError && /redirect/i.test(error.message),
+    )
   } finally {
     db.close()
   }

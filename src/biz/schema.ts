@@ -241,8 +241,10 @@ UPDATE biz_prompt
 `,
   // v8（0.2.2）：上下文拓展接口（MCP 上下文供给，设计 v0.3 §4）。
   // 来源声明：(能力, client) 至多一条；默认关闭（enabled=0）。
-  // 注意：v8 建表时 on_failure 的列默认值是历史值 'block'；应用层 INSERT 始终显式带该列，
-  // 缺省策略由 ContextStore 决定（最初设计 D7：缺省 'skip' 可选降级并保留缺失标记）。
+  // 注意：v8 原建表时 on_failure 的列默认值是历史值 'block'；2026-12-30 起 DDL 默认改为
+  // 'skip'，与最初 D7（缺省可选降级并保留缺失标记）及 ContextStore/管理台默认一致。
+  // 存量库的列默认无法在既有迁移规则（只增不减）下改写，但应用层 INSERT 始终显式带该列，
+  // 因此存量库的实际行为同样是 skip；显式 'block' 仍按必需来源处理。
   // 快照：一次调用（或一次跳过）一条，request_id 唯一；只存一份原文（context_text），不存信封/注入段副本。
   8: `
 CREATE TABLE IF NOT EXISTS biz_capability_context_source (
@@ -252,7 +254,7 @@ CREATE TABLE IF NOT EXISTS biz_capability_context_source (
   server_url    TEXT NOT NULL,
   tool_name     TEXT NOT NULL DEFAULT 'get_context',
   enabled       INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
-  on_failure    TEXT NOT NULL DEFAULT 'block' CHECK (on_failure IN ('block', 'skip')),
+  on_failure    TEXT NOT NULL DEFAULT 'skip' CHECK (on_failure IN ('block', 'skip')),
   created_by    TEXT,
   created_at    TEXT NOT NULL,
   updated_by    TEXT,

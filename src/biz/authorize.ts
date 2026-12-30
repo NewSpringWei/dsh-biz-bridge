@@ -6,12 +6,14 @@
  * 网络错误、超时、非 2xx、`ok !== true` 一律 fail closed（403 + 审计）。
  *
  * 业务数据（BFF 外层 `payload`）不随确认请求下发：确认只依赖定位信息，业务系统
- * 若要核对数据可凭 bizId / sessionId 自行取用。凭证只用于发给业务后端，
- * 不落日志、不落审计、不落库。
+ * 若要核对数据可凭 bizId / sessionId 自行取用。凭证只用于发给业务后端（统一剥离
+ * 桥接自有管理会话 Cookie、内部头与 x-bridge-request-id），不落日志、不落审计、不落库；
+ * 不跟随重定向（凭证在 JSON 请求体内）。
  */
 
 import type { AuditLog } from './audit.ts'
 import type { CapabilityRow } from './capability-store.ts'
+import { outboundCredentialHeaders } from './outbound-credentials.ts'
 import { AuthModeMismatchError, AuthorizeDeniedError } from '../shared/errors.ts'
 
 /**
@@ -102,14 +104,20 @@ export class Authorizer {
           capability: { slug: input.capability.slug, name: input.capability.name },
           sessionId: input.sessionId,
           bizId: input.bizId,
-          credentials: input.credentials,
+          // 永不外发桥接自有凭证（管理台会话 Cookie 等）；调用方已剥离时此操作保持幂等。
+          credentials: outboundCredentialHeaders(input.credentials),
         }),
+        // 不跟随重定向：凭证在 JSON 请求体内，3xx 交给下面的显式拒绝处理。
+        redirect: 'manual',
         signal: AbortSignal.timeout(this.timeoutMs),
       })
     } catch (error: unknown) {
       return this.deny(input, `authorize request failed: ${(error as Error).message}`)
     }
 
+    if (response.status >= 300 && response.status < 400) {
+      return this.deny(input, `authorize backend redirected (${response.status}); redirects are not followed`)
+    }
     if (!response.ok) {
       return this.deny(input, `authorize backend responded ${response.status}`)
     }

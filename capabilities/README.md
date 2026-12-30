@@ -93,15 +93,17 @@ node scripts/publish-capability.mjs --slug form-mate
 
 能力可配置两种接入鉴权模式（`authMode`）：`authorize`（缺省）与 `rsa`。
 
-- `authorize`：SDK 调用 `/chat`、`/upload` 前，桥接先向 client 的 `authorize_url` 发起**阻断式确认**，通过才继续。
+- `authorize`：SDK 调用 `/chat`、`/speech` 前，桥接先向 client 的 `authorize_url` 发起**阻断式确认**，通过才继续。`/upload` 只暂存附件字节，不做 authorize；附件在随后的 `/chat` 中被模型消费前经 authorize。
 - `rsa`：跳过浏览器确认，沿用 RSA 签名链路（服务端调用）。
 
-确认请求为 `POST`（JSON），体含 `clientId`、`capability`（`slug` / `name`）、`sessionId`、`bizId` 与 `credentials`；`credentials` 只透传 `cookie`、`authorization` 及非内部 `x-*` 头（`x-client-id`、`x-timestamp`、`x-nonce`、`x-signature`、`x-file-name`、`x-sdk-fingerprint`、`x-sdk-version` 属桥接内部头，不转发），不落日志 / 审计 / 数据库。响应只认 `{"ok": true}`；`reason` 仅用于日志与审计。
+确认请求为 `POST`（JSON），体含 `clientId`、`capability`（`slug` / `name`）、`sessionId`、`bizId` 与 `credentials`；`credentials` 只透传 `cookie`、`authorization` 及非内部 `x-*` 头（`x-client-id`、`x-timestamp`、`x-nonce`、`x-signature`、`x-file-name`、`x-sdk-fingerprint`、`x-sdk-version` 属桥接内部头，不转发；`cookie` 中的 `bizbridge_admin` 管理台会话与 `x-bridge-request-id` 亦剥离），不落日志 / 审计 / 数据库。响应只认 `{"ok": true}`；`reason` 仅用于日志与审计。确认请求**不跟随 HTTP 重定向**（3xx 按拒绝处理）。
 
 - `client.authorize_url` 为空 → 一律拒绝。
 - 超时由 `biz.authorizeTimeoutMs` 控制，缺省 `5000` ms。
 - 网络错误 / 超时 / 非 2xx / JSON 非法 / `ok !== true` → 一律 `403 E_AUTHORIZE_DENIED`，并记审计 `authorize.deny`（放行记 `authorize.ok`）。
 - 当前**不做** `authorize_url` 的出站 host 校验（内网地址同样会请求），需在网络层限制可达范围。
+
+能力通道直传附件（`/upload`）只做进程内暂存：单 client 最多 64 MiB、全局最多 256 MiB、最多 200 条、TTL 30 分钟；超限由桥接直接拒绝（413），不额外要求业务 authorize。
 
 细节见 [`../docs/security.md`](../docs/security.md)。
 

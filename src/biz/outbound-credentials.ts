@@ -1,15 +1,14 @@
 /**
- * 出站凭证头提取（authorize 与 MCP 上下文供给共用规则）。
+ * 出站凭证头提取（authorize、能力域 speech、MCP 上下文供给共用同一规则）。
  *
  * 放在 biz 层以遵守模块边界（tests/biz-module-boundary.test.ts）：不依赖 HTTP/第三方模块。
- * - `credentialHeaders`：历史行为，cookie / authorization / 自定义 x-*（内部协议头除外）。
- * - `contextCredentialHeaders`：在历史集合上额外剥离桥接管理台会话 cookie（bizbridge_admin）
- *   与客户端可能伪造的 x-bridge-request-id；业务系统拿到的仍是与 authorize 同构的凭证。
+ * 所有发给业务后端的凭证都只保留 cookie（剥离桥接管理台会话）、authorization 与自定义 x-*；
+ * 内部协议头与客户端可能伪造的 x-bridge-request-id 一律不外发。
  */
 
 import { ADMIN_COOKIE_NAME } from './admin-auth.ts'
 
-/** 透传给业务后端的凭证头：cookie / authorization / 自定义 x-*（内部头除外）。 */
+/** 不透传给业务后端的桥接内部协议头。 */
 export const INTERNAL_HEADERS: ReadonlySet<string> = new Set([
   'x-client-id',
   'x-timestamp',
@@ -25,8 +24,8 @@ export const INTERNAL_HEADERS: ReadonlySet<string> = new Set([
 /** 请求头形状（与 node:http IncomingHttpHeaders 结构兼容，但不 import node:http）。 */
 export type CredentialSourceHeaders = Record<string, string | string[] | undefined>
 
-/** 历史透传规则（authorize 继续使用，行为不变）。 */
-export function credentialHeaders(headers: CredentialSourceHeaders): Record<string, string> {
+/** 基础提取：cookie / authorization / 自定义 x-*（内部头除外）。 */
+function baseCredentialHeaders(headers: CredentialSourceHeaders): Record<string, string> {
   const credentials: Record<string, string> = {}
   for (const [name, value] of Object.entries(headers)) {
     if (value === undefined) continue
@@ -43,12 +42,13 @@ export function credentialHeaders(headers: CredentialSourceHeaders): Record<stri
 }
 
 /**
- * 上下文供给出站凭证：`credentialHeaders` 的结果再剥离
- * 1. cookie 中的管理台会话（bizbridge_admin），其余业务 cookie 原样保留；剥离后 cookie 为空则删除该键。
- * 2. 客户端可能自带的 `x-bridge-request-id`（requestId 只由桥接生成，不接受外部注入）。
+ * 出站凭证（authorize / speech / MCP 上下文统一使用）：
+ * - 在白名单基础上剥离 cookie 中的管理台会话（bizbridge_admin），其余业务 cookie 保留；
+ *   剥离后 cookie 为空则删除该键；
+ * - 剥离客户端可能自带的 `x-bridge-request-id`（requestId 只由桥接生成）。
  */
-export function contextCredentialHeaders(headers: CredentialSourceHeaders): Record<string, string> {
-  const credentials = credentialHeaders(headers)
+export function outboundCredentialHeaders(headers: CredentialSourceHeaders): Record<string, string> {
+  const credentials = baseCredentialHeaders(headers)
   for (const key of Object.keys(credentials)) {
     if (key.toLowerCase() === 'x-bridge-request-id') delete credentials[key]
   }
@@ -71,3 +71,6 @@ export function contextCredentialHeaders(headers: CredentialSourceHeaders): Reco
   }
   return credentials
 }
+
+/** @deprecated 使用 `outboundCredentialHeaders`；保留别名兼容既有导入。 */
+export const contextCredentialHeaders = outboundCredentialHeaders

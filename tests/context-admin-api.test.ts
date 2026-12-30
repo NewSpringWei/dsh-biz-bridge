@@ -240,7 +240,7 @@ test('set 默认值、显式更新、省略字段沿用旧值；get 回读；cle
     assert.equal(created.server_url, firstUrl)
     assert.equal(created.tool_name, 'get_context')
     assert.equal(created.enabled, false)
-    assert.equal(created.on_failure, 'block')
+    assert.equal(created.on_failure, 'skip')
     assert.equal(created.created_by, 'admin')
     assert.equal(created.updated_by, 'admin')
     assert.ok(created.id > 0)

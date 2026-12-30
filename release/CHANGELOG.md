@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.2-dev.20261230a（未发布开发版本）
+
+**上下文注入恢复最初设计 D7：默认可选降级 + 缺失标记（2026-12-30，仅 dev）**
+
+- 上下文来源未显式指定 `onFailure` 时默认 `skip`（可选来源）：取数失败不再阻断能力对话，继续提交并在上下文段落保留固定缺失标记 `{"sources":[{"status":"unavailable","error":"<errorKind>"}]}`（只含桥接错误分类，不含上游状态/网络细节/原文）；仅显式 `onFailure=block` 的必需来源失败才拦截（`E_CONTEXT_UNAVAILABLE` 502/504）。
+- 管理台能力详情「上下文来源」：新建默认「可选（skip）」；文案改为「来源要求」并区分「可选降级 / 必需拦截」；回读缺省按 `skip` 处理。
+- 文档：`docs/api.md`、`docs/config.md` 同步默认语义。
+- 未改动数据库结构（schema 仍 v11）；存量来源行保持原 `on_failure` 值，应用层新缺省为 `skip`（POC 的 hc-approval / hc-travel 两条来源已改为 `skip`）。
+
 ## 0.2.2-dev.20261229b（未发布开发版本）
 
 **能力 SDK 接入语音输入（2026-12-29，仅 dev）**

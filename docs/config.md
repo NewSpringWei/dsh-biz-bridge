@@ -372,7 +372,7 @@ DSH 自带 `@deepseek-ai/dsh-skill-office`（提供 `office-docx` / `office-pptx
 把返回的文本原文作为参考数据注入提示词。来源地址、工具名、启用开关与失败策略存 SQLite，
 通过管理台「能力详情 →「上下文来源」」或管理 API 维护（见 [`api.md`](api.md)），**不放在配置文件里**；
 新建/保存来源时 `enabled` 缺省为 `false`（需显式开启），`toolName` 缺省 `get_context`，
-`onFailure` 缺省 `block`。未配置或未启用时零请求、零记录、提示词与旧行为逐字符一致。
+`onFailure` 缺省 `skip`（可选来源：失败时降级继续并在上下文段落保留缺失标记）；显式 `block` 表示必需来源，失败拦截。未配置或未启用时零请求、零记录、提示词与旧行为逐字符一致。
 
 | 键 | 缺省 | 说明 |
 |----|------|------|
@@ -389,7 +389,7 @@ DSH 自带 `@deepseek-ai/dsh-skill-office`（提供 `office-docx` / `office-pptx
 - **参数与凭证**：桥接以 MCP 工具 `get_context` 携带 `clientId`、`capability{slug,name}`、`sessionId`、`bizId`、`credentials` 五字段；
   `sessionId`/`bizId` 是业务原始值（不是内部改写后的 `cap-…` 会话 id）；`credentials` 只含透传的 `authorization`、`cookie`（已剥离桥接管理台会话 Cookie `bizbridge_admin` 及内部头）与非内部 `x-*` 请求头。
 - **出站安全**：仅 `http(s)`；不跟随重定向（3xx 记 `redirect`）；不使用环境代理；每次请求重新解析并固定 DNS 结果，校对全部解析地址；`Accept-Encoding: identity`、不自动解压；不发送管理台 Cookie 或内部头。
-- **失败语义**：错误类型为 `timeout` / `network_error` / `redirect` / `protocol_error` / `invalid_response` / `tool_error` / `tool_not_found` / `discovery_failed` / `too_large` / `canceled` 之一（上游 HTTP 状态码、网络细节、工具错误原文均不对外暴露）。`onFailure=block`（默认）拦截整次调用并返回 `E_CONTEXT_UNAVAILABLE`（超时 504，其余 502），不进入模型；`onFailure=skip` 降级为本次不注入并继续，写 `context.degraded` 审计（`result=ok`）。
+- **失败语义**：错误类型为 `timeout` / `network_error` / `redirect` / `protocol_error` / `invalid_response` / `tool_error` / `tool_not_found` / `discovery_failed` / `too_large` / `canceled` 之一（上游 HTTP 状态码、网络细节、工具错误原文均不对外暴露）。默认 `onFailure=skip`（可选来源）：降级为本次继续，并在上下文段落保留缺失标记 `{"sources":[{"status":"unavailable","error":"<errorKind>"}]}`，写 `context.degraded` 审计（`result=ok`）；显式 `onFailure=block`（必需来源）拦截整次调用并返回 `E_CONTEXT_UNAVAILABLE`（超时 504，其余 502），不进入模型。
 - **记录**：每次已启用来源的供给（`ok`/`empty`/`failed` 后的 `blocked`/`skipped`）写一条 `biz_context_snapshot`（`ok` 保存一份原文，其余 `context_text` 为 NULL）；运行日志只记元数据（requestId、client、能力 slug、bizId、sessionId、toolName、来源 origin、outcome、decision、errorKind、durationMs、contextBytes、httpStatus），不记原文、凭证或 URL 查询串。原文快照可按部署的数据保留策略管理。
 - **数据库升级**：业务 schema 从 v7 升到 v8（新增 `biz_capability_context_source` 与 `biz_context_snapshot` 表）。已有文件库首次升级前自动用 `VACUUM INTO` 在数据库同目录 `backups/pre-v8-from-v7-<时间戳>.db` 生成一致性备份，并校验 `PRAGMA integrity_check` 与 `user_version` 后写入 `.meta.json`（from/to/bytes/sha256）；备份或迁移失败则拒绝启动（`E_SCHEMA_MIGRATION`）。**回滚**：停服 → 装回旧版（如 0.2.1）→ 用备份文件恢复/替换数据库。升级前建议自行再拷贝一份数据目录。
 

@@ -564,7 +564,7 @@ test('T-06/T-07 block：全部 errorKind 映射 502/504，固定错误、不提�
   }
 })
 
-test('T-06 skip：失败降级继续提交且不注入，快照 skipped、审计 context.degraded/ok，不触发 block', async () => {
+test('T-06 skip：失败降级继续提交并保留缺失标记，快照 skipped、审计 context.degraded/ok，不触发 block', async () => {
   const h = makeHarness({ source: { enabled: true, onFailure: 'skip' } })
   const provider = setProvider(h, (request) => ({
     status: 'failed',
@@ -576,7 +576,11 @@ test('T-06 skip：失败降级继续提交且不注入，快照 skipped、审计
     await sendChat(h)
     assert.equal(provider.calls.length, 1)
     assert.equal(h.submitted.length, 1)
-    assert.equal(h.submitted[0]!.prompt, BASELINE_PROMPT)
+    const prompt = String(h.submitted[0]!.prompt)
+    assert.notEqual(prompt, BASELINE_PROMPT)
+    assert.ok(prompt.includes('## 业务系统上下文数据'))
+    assert.ok(prompt.includes('"status":"unavailable"'))
+    assert.ok(prompt.includes('"error":"tool_error"'))
     const request = provider.calls[0]!
     const snapshot = h.contextStore.getSnapshot(request.requestId!)
     assert.ok(snapshot !== null)
@@ -688,7 +692,11 @@ test('上下文审计写失败为 best-effort：blocked 仍返 ContextUnavailabl
     }
     await sendChat(degraded)
     assert.equal(degraded.submitted.length, 1)
-    assert.equal(degraded.submitted[0]!.prompt, BASELINE_PROMPT)
+    const degradedPrompt = String(degraded.submitted[0]!.prompt)
+    assert.notEqual(degradedPrompt, BASELINE_PROMPT)
+    assert.ok(degradedPrompt.includes('## 业务系统上下文数据'))
+    assert.ok(degradedPrompt.includes('"status":"unavailable"'))
+    assert.ok(degradedPrompt.includes('"error":"network_error"'))
     assert.equal(degraded.contextStore.countSnapshots(), 1)
     assert.equal(degraded.contextStore.listSnapshots()[0]!.outcome, 'skipped')
     assert.equal(runtimeAudit(degraded, 'context.degraded').length, 0)

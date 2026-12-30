@@ -129,7 +129,7 @@ function mapSource(row: Record<string, unknown>): ContextSourceRow {
     server_url: String(row.server_url),
     tool_name: String(row.tool_name),
     enabled: Number(row.enabled) === 1,
-    on_failure: String(row.on_failure) === 'skip' ? 'skip' : 'block',
+    on_failure: String(row.on_failure) === 'block' ? 'block' : 'skip',
     created_by: row.created_by === null || row.created_by === undefined ? null : String(row.created_by),
     created_at: String(row.created_at),
     updated_by: row.updated_by === null || row.updated_by === undefined ? null : String(row.updated_by),
@@ -187,7 +187,8 @@ export class ContextStore {
 
   /**
    * 保存/更新来源声明（按 (capabilityId, clientId) upsert；单事务）。
-   * 新建缺省：tool_name='get_context'、enabled=false、on_failure='block'；更新时省略字段沿用旧值。
+   * 新建缺省：tool_name='get_context'、enabled=false、on_failure='skip'
+   * （最初设计 D7：默认可选降级 + 缺失标记；block 只用于显式声明的必需来源）；更新时省略字段沿用旧值。
    * 校验失败抛 InvalidRequestError；写审计 `context.source.saved`（只含摘要，不含 URL 全串/凭证）。
    */
   saveSource(input: ContextSourceSaveInput): ContextSourceRow {
@@ -208,7 +209,7 @@ export class ContextStore {
     }
     const enabled = input.enabled ?? existing?.enabled ?? false
     if (typeof enabled !== 'boolean') throw new InvalidRequestError('enabled must be a boolean')
-    const onFailure = input.onFailure ?? existing?.on_failure ?? 'block'
+    const onFailure = input.onFailure ?? existing?.on_failure ?? 'skip'
     if (!isContextOnFailure(onFailure)) {
       throw new InvalidRequestError("on_failure must be 'block' or 'skip'")
     }

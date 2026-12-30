@@ -20,14 +20,14 @@ const CONTEXT_SOURCE_DEFAULTS = {
   serverUrl: '',
   toolName: 'get_context',
   enabled: false,
-  onFailure: 'block',
+  onFailure: 'skip',
 }
 
 const CONTEXT_TOOL_NAME_RE = /^[A-Za-z0-9_.-]{1,64}$/
 
 const CONTEXT_FAILURE_OPTIONS = [
-  { value: 'block', label: '拦截（block）— 获取失败时阻断本次请求' },
-  { value: 'skip', label: '跳过（skip）— 记录失败并继续执行' },
+  { value: 'skip', label: '可选（skip，默认）— 失败时降级继续，并标记上下文缺失' },
+  { value: 'block', label: '必需（block）— 失败时阻断本次请求' },
 ]
 
 function formatBytes(bytes) {
@@ -264,7 +264,7 @@ export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
           serverUrl: source.server_url ?? '',
           toolName: source.tool_name ?? CONTEXT_SOURCE_DEFAULTS.toolName,
           enabled: source.enabled === true,
-          onFailure: source.on_failure === 'skip' ? 'skip' : 'block',
+          onFailure: source.on_failure === 'block' ? 'block' : 'skip',
         })
   }
 
@@ -810,7 +810,7 @@ export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
                         {contextSource.enabled ? <Tag color="green">启用</Tag> : <Tag>停用</Tag>}
                       </span>
                       <span>工具名：<span className="biz-mono">{contextSource.tool_name}</span></span>
-                      <span>失败策略：{contextSource.on_failure === 'skip' ? '跳过（skip）' : '拦截（block）'}</span>
+                      <span>来源要求：{contextSource.on_failure === 'block' ? '必需（block）' : '可选降级（skip）'}</span>
                     </div>
                     <div>
                       创建：{formatLocalTime(contextSource.created_at)}（{contextSource.created_by || '—'}）
@@ -880,9 +880,9 @@ export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
               </div>
               <Form.Item
                 name="onFailure"
-                label="获取失败时的策略"
-                rules={[{ required: true, message: '请选择失败策略' }]}
-                extra="拦截：本次请求直接失败；跳过：记录失败并继续执行，不注入上下文。"
+                label="来源要求"
+                rules={[{ required: true, message: '请选择来源要求' }]}
+                extra="可选（默认）：获取失败时降级继续，并在上下文段落保留缺失标记；必需：获取失败时直接失败本次请求。"
                 style={{ marginBottom: 0 }}
               >
                 <Select options={CONTEXT_FAILURE_OPTIONS} />

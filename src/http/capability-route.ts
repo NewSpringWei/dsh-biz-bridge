@@ -43,7 +43,7 @@ import {
   type ContextOutcome,
   type ContextResult,
 } from '../biz/context-contract.ts'
-import { buildContextSection } from '../biz/context-inject.ts'
+import { buildContextSection, buildMissingContextSection } from '../biz/context-inject.ts'
 import { handleStreamSubmit } from './stream.ts'
 import { parseJsonBody, readBody, writeJson } from './http-util.ts'
 
@@ -681,14 +681,19 @@ async function resolveChatContext(
   if (provider === undefined || runtime.contextStore === undefined) {
     return { outcome: 'none', requestId, errorKind: null, durationMs: 0, contextBytes: 0, contextText: null }
   }
-  const failed = (errorKind: ContextErrorKind, durationMs: number, id: string): ContextSupply => ({
-    outcome: source?.on_failure === 'skip' ? 'skipped' : 'blocked',
-    requestId: id,
-    errorKind,
-    durationMs,
-    contextBytes: 0,
-    contextText: null,
-  })
+  const failed = (errorKind: ContextErrorKind, durationMs: number, id: string): ContextSupply => {
+    // 最初设计 D7：默认（可选来源）降级继续并保留缺失标记；只有显式 block 的必需来源才拦截。
+    const blocked = source?.on_failure === 'block'
+    return {
+      outcome: blocked ? 'blocked' : 'skipped',
+      requestId: id,
+      errorKind,
+      durationMs,
+      contextBytes: 0,
+      contextText: null,
+      ...(blocked ? {} : { injectionSection: buildMissingContextSection(errorKind) }),
+    }
+  }
   let result: ContextResult
   try {
     result = await provider.resolve({
@@ -805,7 +810,7 @@ export async function handleCapabilityChat(
         source = {
           server_url: row.server_url,
           tool_name: row.tool_name,
-          on_failure: row.on_failure === 'skip' ? 'skip' : 'block',
+          on_failure: row.on_failure === 'block' ? 'block' : 'skip',
         }
       }
     } catch {

@@ -6,6 +6,7 @@
  */
 
 import { randomBytes } from 'node:crypto'
+import type { ContextErrorKind } from './context-contract.ts'
 
 /** 单次 nonce 的随机字节数（128 bit）；hex 编码后为 32 个大写字符。 */
 const NONCE_BYTES = 16
@@ -64,4 +65,23 @@ export function buildContextSection(text: string, options: ContextSectionOptions
     return `${HEADING}\n\n${NOTICE}\n\n${start}\n${text}\n${end}`
   }
   throw new ContextBoundaryCollisionError(maxAttempts)
+}
+
+/** 缺失标记的错误分类只允许固定枚举字符（防止任何上游原文进入提示词）。 */
+function safeMissingErrorKind(errorKind: string): string {
+  return /^[a-z][a-z0-9_]{0,63}$/.test(errorKind) ? errorKind : 'unavailable'
+}
+
+/**
+ * 生成「来源缺失」标记段（最初设计 D7：可选来源失败 → 降级继续 + 保留缺失标记）。
+ *
+ * 与正常上下文段使用相同的固定标题、说明与随机边界，只包含桥接生成的固定
+ * `{"sources":[{"status":"unavailable","error":"<errorKind>"}]}`，绝不包含上游响应、
+ * 异常堆栈或原文；让 agent 能看出本轮业务上下文缺失，而不是误以为没有数据。
+ */
+export function buildMissingContextSection(errorKind: ContextErrorKind): string {
+  const marker = JSON.stringify({
+    sources: [{ status: 'unavailable', error: safeMissingErrorKind(errorKind) }],
+  })
+  return buildContextSection(marker)
 }

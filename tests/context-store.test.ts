@@ -20,7 +20,7 @@ function fresh(): { db: BridgeDb; audit: AuditLog; store: ContextStore } {
   return { db, audit, store }
 }
 
-test('来源声明：新建默认关闭 + block + get_context；更新保留未提供字段；清除写审计', () => {
+test('来源声明：新建默认关闭 + skip（可选降级）+ get_context；更新保留未提供字段；清除写审计', () => {
   const { db, audit, store } = fresh()
   try {
     assert.equal(store.getSource(7, 'acme'), null)
@@ -34,7 +34,7 @@ test('来源声明：新建默认关闭 + block + get_context；更新保留未�
     })
     assert.equal(created.enabled, false)
     assert.equal(created.tool_name, 'get_context')
-    assert.equal(created.on_failure, 'block')
+    assert.equal(created.on_failure, 'skip')
     assert.equal(created.created_by, 'admin')
     assert.equal(created.created_at, '2026-12-16T00:00:00.000Z')
     assert.equal(created.updated_by, 'admin')
@@ -57,14 +57,14 @@ test('来源声明：新建默认关闭 + block + get_context；更新保留未�
       serverUrl: created.server_url,
       enabled: true,
       toolName: 'ctx.v2-read',
-      onFailure: 'skip',
+      onFailure: 'block',
       actor: 'ops',
       now: '2026-12-16T01:00:00.000Z',
     })
     assert.equal(updated.id, created.id)
     assert.equal(updated.enabled, true)
     assert.equal(updated.tool_name, 'ctx.v2-read')
-    assert.equal(updated.on_failure, 'skip')
+    assert.equal(updated.on_failure, 'block')
     assert.equal(updated.created_by, 'admin')
     assert.equal(updated.created_at, '2026-12-16T00:00:00.000Z')
     assert.equal(updated.updated_by, 'ops')
@@ -77,7 +77,7 @@ test('来源声明：新建默认关闭 + block + get_context；更新保留未�
     })
     assert.equal(updated2.enabled, false)
     assert.equal(updated2.tool_name, 'ctx.v2-read')
-    assert.equal(updated2.on_failure, 'skip')
+    assert.equal(updated2.on_failure, 'block')
 
     // 同一能力可挂多个 client；listSourcesByCapability 按 client 排序。
     store.saveSource({ capabilityId: 7, clientId: 'beta', serverUrl: 'https://biz.example.test/mcp', actor: 'admin' })

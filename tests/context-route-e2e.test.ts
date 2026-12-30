@@ -518,7 +518,7 @@ test('E2E 失败拦截 tool_error：抛 ContextUnavailableError(502)，不提交
   }
 })
 
-test('E2E 失败降级 on_failure=skip：不注入、不抛错，继续提交，快照 skipped 与 context.degraded 审计', async () => {
+test('E2E 失败降级 on_failure=skip：注入缺失标记继续提交，快照 skipped 与 context.degraded 审计', async () => {
   const h = makeHarness(server.origin, { onFailure: 'skip' })
   try {
     const bizId = 'tool_error-e2e-skip'
@@ -526,8 +526,11 @@ test('E2E 失败降级 on_failure=skip：不注入、不抛错，继续提交，
     assert.equal(error, null)
     assert.equal(h.submitted.length, 1)
     const prompt = String(h.submitted[0]!.prompt)
-    assert.equal(prompt, baselinePrompt(bizId, '帮我分析'))
-    assert.equal(prompt.includes(CONTEXT_HEADING), false)
+    assert.notEqual(prompt, baselinePrompt(bizId, '帮我分析'))
+    assert.ok(prompt.includes(CONTEXT_HEADING))
+    assert.ok(prompt.includes('"status":"unavailable"'))
+    assert.ok(prompt.includes('"error":"tool_error"'))
+    assert.equal(prompt.includes(TENANT_SECRET), false)
     const snap = snapshotFor(h, bizId)
     assert.equal(snap.outcome, 'skipped')
     assert.equal(snap.error_kind, 'tool_error')

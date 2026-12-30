@@ -52,6 +52,7 @@ import { applyOutputProtocolPolicy } from './core/output-protocol.ts'
 import { OutputValidationRegistry } from './core/output-registry.ts'
 import { OUTPUT_TOOL_DEFINITION, createOutputToolHandler } from './core/output-tool.ts'
 import { createHttpAttachmentFetcher } from './core/attachments.ts'
+import { migrateLegacyInboundAttachments } from './core/attachment-flow.ts'
 import { BridgeUploadStore } from './core/upload-store.ts'
 import { createBridgeHandler } from './http/http-api.ts'
 import { rescueProcessing } from './core/rescue.ts'
@@ -264,11 +265,29 @@ export function apply(ctx: Context, rawConfig: Config): void {
   const layout = resolveRuntimeLayout(config.runtime.path)
   mkdirSync(layout.logsDir, { recursive: true })
   mkdirSync(layout.workspaceDir, { recursive: true })
+  mkdirSync(layout.attachmentsDir, { recursive: true })
   mkdirSync(layout.clientsDir, { recursive: true })
   // 文件日志在**首次使用之前**创建：清理分支与 agent 安全策略都写它（此前声明在使用点
   // 之后，仅因清理计数为 0 才未触发 TDZ 错误）。
   const fileLogger = new FileLogger(layout.logsDir)
   fileLogger.info('startup', 'plugin activating', { config: skipSecrets(config) as Record<string, unknown> })
+  // 一次性数据迁移：历史入站附件原本落在 client 工作区根下，统一移到私有附件区，
+  // 避免同业务下其他会话从工作区看到这些附件。重复执行无副作用。
+  try {
+    const migrated = migrateLegacyInboundAttachments({
+      workspaceDir: layout.workspaceDir,
+      attachmentsRoot: layout.attachmentsDir,
+    })
+    if (migrated.moved > 0 || migrated.failed > 0) {
+      fileLogger.info('attachments', 'legacy inbound attachments migrated out of workspaces', migrated)
+      if (migrated.failed > 0) {
+        logger.warn(`legacy inbound attachment migration: ${migrated.failed} task dir(s) failed (see logs)`)
+      }
+    }
+  } catch (error: unknown) {
+    const detail = error instanceof Error ? error.message : String(error)
+    fileLogger.warn('attachments', `legacy inbound attachment migration failed: ${detail}`)
+  }
   const db = openBridgeDb({
     path: layout.dbFile,
     journalMode: config.database.journalMode,
@@ -453,7 +472,9 @@ export function apply(ctx: Context, rawConfig: Config): void {
     // 方案 A：SDK 直传的附件按 client 归属暂存在进程内，chat 只带引用 id。
     uploadStore: new BridgeUploadStore(),
     readWorkspaceFile: async (absolutePath: string) => new Uint8Array(await readFile(absolutePath)),
-    workspaceOf: (clientId: string) => clientWorkspaceDir(layout.workspaceDir, clientId),
+    clientWorkspaceOf: (clientId: string) => clientWorkspaceDir(layout.workspaceDir, clientId),
+    sessionWorkspaceOf: (sessionId: string) => gateway.resolvedWorkspaceOf(sessionId),
+    attachmentsRoot: layout.attachmentsDir,
     newAttachmentId: () => randomUUID(),
     verifier,
     nonceSeen,

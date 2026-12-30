@@ -7,7 +7,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { resolve, join, isAbsolute } from 'node:path'
-import { DEFAULTS, normalizeConfig, resolveRuntimeLayout, clientWorkspaceDir } from '../src/config/config.ts'
+import { DEFAULTS, normalizeConfig, resolveRuntimeLayout, clientWorkspaceDir, sessionWorkspaceDir } from '../src/config/config.ts'
 import { Config } from '../src/index.ts'
 
 const ORIGINAL_CWD = process.cwd()
@@ -176,8 +176,15 @@ test('runtime layout derivation: relative base under cwd, fixed children', () =>
   assert.equal(layout.dataDir, join(layout.root, 'data'))
   assert.equal(layout.logsDir, join(layout.root, 'logs'))
   assert.equal(layout.workspaceDir, join(layout.root, 'workspace'))
+  assert.equal(layout.attachmentsDir, join(layout.root, 'attachments'))
   assert.equal(layout.dbFile, join(layout.dataDir, 'dsh-biz-bridge.db'))
   assert.equal(clientWorkspaceDir(layout.workspaceDir, 'biz-a'), join(layout.workspaceDir, 'biz-a'))
+  const first = sessionWorkspaceDir(layout.workspaceDir, 'biz-a', 'biz-a:stream:s-1')
+  const second = sessionWorkspaceDir(layout.workspaceDir, 'biz-a', 'biz-a:stream:s-2')
+  assert.match(first, /[\\/]biz-a[\\/]sessions[\\/][0-9a-f]{16}$/)
+  assert.notEqual(first, second)
+  assert.equal(first, sessionWorkspaceDir(layout.workspaceDir, 'biz-a', 'biz-a:stream:s-1'))
+  assert.equal(first.includes('biz-a:stream'), false)
 })
 
 test('runtime layout derivation: absolute root passthrough', () => {

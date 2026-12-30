@@ -153,7 +153,7 @@ async function runStreamTask(
   let content
   let artifactBaseline
   try {
-    artifactBaseline = await snapshotBeforeRun(runtime, input.clientId)
+    artifactBaseline = await snapshotBeforeRun(runtime, sid)
     content = await composeUserContent(runtime, {
       taskId,
       clientId: input.clientId,
@@ -295,6 +295,7 @@ async function runStreamTask(
         artifacts = await registerArtifacts(runtime, {
           taskId,
           clientId: input.clientId,
+          sessionId: sid,
           before: artifactBaseline,
         })
       } catch (error: unknown) {

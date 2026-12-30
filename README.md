@@ -42,7 +42,9 @@ agent 产出的文件也会被发现、登记并以签名下载接口回传。
 ├─ data/dsh-biz-bridge.db          # SQLite：任务 / 能力 / 模板 / 制品元数据 / 审计 / 用量 / 上下文快照
 ├─ data/backups/                   # 已有文件库 biz schema 升级前自动生成的一致性备份（VACUUM INTO + 校验）
 ├─ logs/                           # dsh_biz_bridge_<yyyymmdd>.log
-└─ workspace/<clientId>/           # 该 client 的 agent 工作目录与附件
+├─ attachments/inbound/<task_id>/  # 入站附件私有区（不在 agent 工作目录内）
+└─ workspace/<clientId>/           # client 工作区根（面板归组 / 历史会话 cwd）
+   └─ sessions/<sessionKey>/        # 新会话独立 cwd（per-session 隔离）
 ```
 
 ## 快速开始（clone 之后）

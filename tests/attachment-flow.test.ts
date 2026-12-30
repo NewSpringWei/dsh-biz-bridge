@@ -5,15 +5,16 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { BridgeDb, nowIso } from '../src/core/db.ts'
 import { requireAttachmentOwned } from '../src/core/ops.ts'
 import { ForbiddenError, NotFoundError } from '../src/shared/errors.ts'
 import {
-  composeUserContent, downloadInbound, listAttachmentEntries, readAttachmentBytes, recordInbound,
-  registerArtifacts, snapshotBeforeRun,
+  composeUserContent, downloadInbound, listAttachmentEntries, migrateLegacyInboundAttachments,
+  readAttachmentBytes, recordInbound, registerArtifacts, snapshotBeforeRun,
 } from '../src/core/attachment-flow.ts'
 import type { BridgeRuntime } from '../src/shared/runtime.ts'
 import type { AttachmentFetcher } from '../src/core/attachments.ts'
@@ -48,12 +49,15 @@ function insertTask(db: BridgeDb, id = 'task-1'): void {
 function makeRuntime(db: BridgeDb, workspaceDir: string, overrides: {
   outbound?: Partial<{ enabled: boolean; maxFiles: number; maxFileBytes: number; exclude: string[] }>
   fetch?: AttachmentFetcher
+  sessionWorkspaceOf?: (sessionId: string) => Promise<string>
 } = {}): BridgeRuntime {
   let seq = 0
   const defaults = { enabled: true, maxFiles: 10, maxFileBytes: 4096, exclude: ['attachments'] }
   return {
     db,
-    workspaceOf: () => workspaceDir,
+    clientWorkspaceOf: () => workspaceDir,
+    sessionWorkspaceOf: overrides.sessionWorkspaceOf ?? (async () => workspaceDir),
+    attachmentsRoot: resolve(workspaceDir, '..', 'attachments'),
     newAttachmentId: () => `att-${++seq}`,
     readWorkspaceFile: async (absolutePath: string) => new Uint8Array(await readFile(absolutePath)),
     attachmentFetcher: overrides.fetch ?? (async () => { throw new Error('fetcher not expected in this test') }),
@@ -73,11 +77,13 @@ function makeRuntime(db: BridgeDb, workspaceDir: string, overrides: {
 }
 
 async function withTempDir(run: (dir: string) => Promise<void>): Promise<void> {
-  const dir = await mkdtemp(join(tmpdir(), 'bizbridge-flow-'))
+  const root = await mkdtemp(join(tmpdir(), 'bizbridge-flow-'))
+  const dir = join(root, 'workspace')
   try {
+    await mkdir(dir, { recursive: true })
     await run(dir)
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(root, { recursive: true, force: true })
   }
 }
 
@@ -153,6 +159,10 @@ test('attachment flow: 入站下载落盘并登记账本（保持声明顺序）
     assert.deepEqual(rows.map(row => row.name), ['a.png', 'spec.pdf'])
     assert.deepEqual(listAttachmentEntries(runtime, 'task-1').map(entry => entry.name), ['a.png', 'spec.pdf'])
     assert.equal(new TextDecoder().decode(await readAttachmentBytes(runtime, rows[0]!)), 'png')
+    // 入站附件落在私有附件区，不在会话工作目录内。
+    assert.match(rows[0]!.rel_path, /^inbound\/task-1\/[0-9a-f-]{36}\.png$/)
+    assert.equal(existsSync(join(runtime.attachmentsRoot, 'inbound', 'task-1')), true)
+    assert.equal(existsSync(join(dir, 'attachments')), false)
   })
 })
 
@@ -172,9 +182,9 @@ test('attachment flow: 内容块组装读账本入站行（文本 + 图片 + 文
     const db = openDb()
     insertTask(db, 'task-1')
     const runtime = makeRuntime(db, dir)
-    await mkdir(join(dir, 'attachments/inbound/task-1'), { recursive: true })
-    await writeFile(join(dir, 'attachments/inbound/task-1/a.png'), 'png')
-    await writeFile(join(dir, 'attachments/inbound/task-1/b.bin'), 'bin')
+    await mkdir(join(runtime.attachmentsRoot, 'inbound/task-1'), { recursive: true })
+    await writeFile(join(runtime.attachmentsRoot, 'inbound/task-1/a.png'), 'png')
+    await writeFile(join(runtime.attachmentsRoot, 'inbound/task-1/b.bin'), 'bin')
     const now = nowIso()
     db.addTaskAttachment({
       id: 'in-1', taskId: 'task-1', clientId: 'biz-a', direction: 'inbound', name: 'a.png',
@@ -214,17 +224,20 @@ test('attachment flow: 出站产物登记（MIME 推断、清单、路径不暴�
     insertTask(db, 'task-1')
     const runtime = makeRuntime(db, dir)
     await mkdir(join(dir, 'out'), { recursive: true })
-    const before = await snapshotBeforeRun(runtime, 'biz-a')
+    const before = await snapshotBeforeRun(runtime, 'biz-a:stream:s-1')
     await writeFile(join(dir, 'out/report.md'), '# 报告')
     await writeFile(join(dir, 'out/data.csv'), 'a,b')
-    const entries = await registerArtifacts(runtime, { taskId: 'task-1', clientId: 'biz-a', before })
+    const entries = await registerArtifacts(runtime, { taskId: 'task-1', clientId: 'biz-a', sessionId: 'biz-a:stream:s-1', before })
     assert.deepEqual(entries.map(entry => entry.name), ['data.csv', 'report.md'])
     assert.deepEqual(entries.map(entry => entry.mime), ['text/csv', 'text/markdown'])
     assert.deepEqual(entries.map(entry => entry.direction), ['outbound', 'outbound'])
     assert.equal('rel_path' in entries[0]!, false)
     assert.deepEqual(listAttachmentEntries(runtime, 'task-1').map(entry => entry.name), ['data.csv', 'report.md'])
     // 再次登记（无变化）应为空
-    const again = await registerArtifacts(runtime, { taskId: 'task-1', clientId: 'biz-a', before: await snapshotBeforeRun(runtime, 'biz-a') })
+    const again = await registerArtifacts(runtime, {
+      taskId: 'task-1', clientId: 'biz-a', sessionId: 'biz-a:stream:s-1',
+      before: await snapshotBeforeRun(runtime, 'biz-a:stream:s-1'),
+    })
     assert.deepEqual(again, [])
   })
 })
@@ -235,7 +248,9 @@ test('attachment flow: 出站关闭时不登记任何产物', async () => {
     insertTask(db, 'task-1')
     const runtime = makeRuntime(db, dir, { outbound: { enabled: false } })
     await writeFile(join(dir, 'anything.txt'), 'x')
-    const entries = await registerArtifacts(runtime, { taskId: 'task-1', clientId: 'biz-a', before: new Map() })
+    const entries = await registerArtifacts(runtime, {
+      taskId: 'task-1', clientId: 'biz-a', sessionId: 'biz-a:stream:s-1', before: new Map(),
+    })
     assert.deepEqual(entries, [])
     assert.deepEqual(listAttachmentEntries(runtime, 'task-1'), [])
   })
@@ -246,11 +261,11 @@ test('attachment flow: 入站落盘区不会被视为出站产物', async () => 
     const db = openDb()
     insertTask(db, 'task-1')
     const runtime = makeRuntime(db, dir)
-    const before = await snapshotBeforeRun(runtime, 'biz-a')
+    const before = await snapshotBeforeRun(runtime, 'biz-a:stream:s-1')
     await mkdir(join(dir, 'attachments/inbound/task-1'), { recursive: true })
     await writeFile(join(dir, 'attachments/inbound/task-1/in.png'), 'png')
     await writeFile(join(dir, 'out.txt'), 'out')
-    const entries = await registerArtifacts(runtime, { taskId: 'task-1', clientId: 'biz-a', before })
+    const entries = await registerArtifacts(runtime, { taskId: 'task-1', clientId: 'biz-a', sessionId: 'biz-a:stream:s-1', before })
     assert.deepEqual(entries.map(entry => entry.name), ['out.txt'])
   })
 })
@@ -279,4 +294,58 @@ test('attachment flow: 下载鉴权（不存在 404 / 跨 client 403 / admin 放
   assert.throws(() => requireAttachmentOwned(db, 'a1', OTHER), ForbiddenError)
   assert.equal(requireAttachmentOwned(db, 'a1', ADMIN).id, 'a1')
   assert.throws(() => requireAttachmentOwned(db, 'missing', OWNER), NotFoundError)
+})
+
+test('attachment flow: 历史入站附件从工作区迁入私有附件区，旧账本路径仍可读', async () => {
+  await withTempDir(async (dir) => {
+    const db = openDb()
+    insertTask(db, 'task-1')
+    const runtime = makeRuntime(db, dir)
+    const now = nowIso()
+    const legacyPath = join(dir, 'biz-a', 'attachments/inbound/task-1/old.txt')
+    await mkdir(join(dir, 'biz-a', 'attachments/inbound/task-1'), { recursive: true })
+    await writeFile(legacyPath, 'legacy')
+    const row = db.addTaskAttachment({
+      id: 'legacy-1', taskId: 'task-1', clientId: 'biz-a', direction: 'inbound', name: 'old.txt',
+      mime: 'text/plain', bytes: 6, relPath: 'attachments/inbound/task-1/old.txt',
+      sourceUri: 'https://biz/old.txt', now,
+    })
+
+    const result = migrateLegacyInboundAttachments({ workspaceDir: dir, attachmentsRoot: runtime.attachmentsRoot })
+    assert.equal(result.moved, 1)
+    assert.equal(result.failed, 0)
+    assert.equal(existsSync(legacyPath), false)
+    assert.equal(existsSync(join(runtime.attachmentsRoot, 'inbound/task-1/old.txt')), true)
+    assert.equal(new TextDecoder().decode(await readAttachmentBytes(runtime, row)), 'legacy')
+    // 重复执行无副作用。
+    assert.deepEqual(
+      migrateLegacyInboundAttachments({ workspaceDir: dir, attachmentsRoot: runtime.attachmentsRoot }),
+      { moved: 0, failed: 0 },
+    )
+  })
+})
+
+test('attachment flow: 出站基线按会话 cwd 隔离（其他会话的文件不进入本会话产物）', async () => {
+  await withTempDir(async (dir) => {
+    const db = openDb()
+    insertTask(db, 'task-1')
+    insertTask(db, 'task-2')
+    const workspaceA = join(dir, 'sessions', 'a')
+    const workspaceB = join(dir, 'sessions', 'b')
+    await mkdir(workspaceA, { recursive: true })
+    await mkdir(workspaceB, { recursive: true })
+    const runtime = makeRuntime(db, dir, {
+      sessionWorkspaceOf: async (sessionId) => sessionId.endsWith(':s-1') ? workspaceA : workspaceB,
+    })
+    await writeFile(join(workspaceA, 'other-session.txt'), 'A')
+
+    const beforeB = await snapshotBeforeRun(runtime, 'biz-a:stream:s-2')
+    await writeFile(join(workspaceB, 'mine.txt'), 'B')
+    const entries = await registerArtifacts(runtime, {
+      taskId: 'task-2', clientId: 'biz-a', sessionId: 'biz-a:stream:s-2', before: beforeB,
+    })
+    assert.deepEqual(entries.map(entry => entry.name), ['mine.txt'])
+    // 会话 A 的文件不会出现在会话 B 的产物快照里。
+    assert.equal(beforeB.has('other-session.txt'), false)
+  })
 })

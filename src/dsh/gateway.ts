@@ -26,10 +26,10 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import type { UserMessage } from '@deepseek-ai/dsh-session'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { clientWorkspaceDir } from '../config/config.ts'
+import { clientWorkspaceDir, sessionWorkspaceDir } from '../config/config.ts'
 import { NotImplementedError } from '../shared/errors.ts'
 import { modelSelectionInstallLog, modelSwitchLog, sameModelSelection, type SessionModelSelection } from '../core/model-selection.ts'
-import type { BridgeAgent, SessionGateway } from '../core/session-bridge.ts'
+import { sameDirectory, type BridgeAgent, type SessionGateway } from '../core/session-bridge.ts'
 import type { AttachmentAdmissionPort } from '../core/attachments.ts'
 import type {
   AgentParamOverrides, FileAttachmentRefLike, ImageAttachmentRefLike, UserContentBlock, UserMessageFactory, UserMessageLike,
@@ -123,7 +123,7 @@ export function createSessionGateway(
 ): SessionGateway {
   /** 某 session 的期望工作目录：runtime/workspace/<clientId>（业务隔离边界）。 */
   const workspaceOf = (sessionId: string): string =>
-    clientWorkspaceDir(workspaceDir, clientOfSession(sessionId))
+    sessionWorkspaceDir(workspaceDir, clientOfSession(sessionId), sessionId)
 
   /**
    * sessionId → 会话级模型选择（跨请求保持）。
@@ -256,9 +256,23 @@ export function createSessionGateway(
       return snapshot === undefined ? undefined : { header: snapshot.header }
     },
     workspaceOf,
+    async resolvedWorkspaceOf(sessionId: string): Promise<string> {
+      // 历史会话（本次隔离改造前创建）的持久化 cwd 是 client 工作区根：
+      // 继续沿用原目录，避免续聊因 cwd 校验失败；新建会话一律使用独立目录。
+      const snapshot = await ctx.sessionPersistence.stat(SessionId(sessionId))
+      const persisted = snapshot?.header?.cwd
+      if (typeof persisted === 'string' && persisted !== '') {
+        const expected = workspaceOf(sessionId)
+        const legacy = clientWorkspaceDir(workspaceDir, clientOfSession(sessionId))
+        if (await sameDirectory(persisted, expected) || await sameDirectory(persisted, legacy)) {
+          return persisted
+        }
+      }
+      return workspaceOf(sessionId)
+    },
     async createAgent(sessionId: string, agentOptions?: AgentParamOverrides): Promise<BridgeAgent> {
       const cwd = workspaceOf(sessionId)
-      // 惰性确保该 client 的工作区目录存在（stream 立即开 agent / 调度器回调执行均经此路径）
+      // 惰性确保该会话的工作目录存在（stream 立即开 agent / 调度器回调执行均经此路径）
       mkdirSync(cwd, { recursive: true })
       const handle = await ctx.agents.create({
         sessionId: SessionId(sessionId),

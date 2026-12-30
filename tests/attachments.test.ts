@@ -151,7 +151,7 @@ test('attachments: 配置对象可直接作为拉取上限（字段名对齐，�
     const prepared = await prepareInboundAttachments({
       requests: [{ type: 'file', uri: 'https://biz/a.pdf' }],
       limits,
-      workspaceDir: dir,
+      attachmentsRoot: dir,
       taskId: 'task-cfg',
       fetch: async (_uri, options) => {
         seen = options
@@ -179,14 +179,14 @@ test('attachments: 入站拉取落盘（顺序、相对路径、字节一致）'
         { type: 'file', uri: 'https://biz/b.pdf', name: 'spec.pdf' },
       ],
       limits: LIMITS,
-      workspaceDir: dir,
+      attachmentsRoot: dir,
       taskId: 'task-1',
       fetch,
     })
     assert.deepEqual(prepared.map(item => item.name), ['a.png', 'spec.pdf'])
     const relPaths = prepared.map(item => item.relPath)
-    assert.match(relPaths[0]!, /^attachments\/inbound\/task-1\/[0-9a-f-]{36}\.png$/)
-    assert.match(relPaths[1]!, /^attachments\/inbound\/task-1\/[0-9a-f-]{36}\.pdf$/)
+    assert.match(relPaths[0]!, /^inbound\/task-1\/[0-9a-f-]{36}\.png$/)
+    assert.match(relPaths[1]!, /^inbound\/task-1\/[0-9a-f-]{36}\.pdf$/)
     assert.notEqual(relPaths[0], relPaths[1])
     assert.deepEqual(prepared.map(item => item.mime), ['image/png', 'application/pdf'])
     assert.deepEqual(prepared.map(item => item.bytes), [png.byteLength, pdf.byteLength])
@@ -207,7 +207,7 @@ test('attachments: 同名附件落盘互不覆盖（展示名可相同）', asyn
         { type: 'file', uri: 'https://biz/2/report.pdf' },
       ],
       limits: LIMITS,
-      workspaceDir: dir,
+      attachmentsRoot: dir,
       taskId: 'task-2',
       fetch,
     })
@@ -226,13 +226,13 @@ test('attachments: 图片媒体类型无法判定 / 不受支持时拒绝', asyn
     })
     await assert.rejects(
       () => prepareInboundAttachments({
-        requests: [{ type: 'image', uri: 'https://biz/x.bin' }], limits: LIMITS, workspaceDir: dir, taskId: 't', fetch,
+        requests: [{ type: 'image', uri: 'https://biz/x.bin' }], limits: LIMITS, attachmentsRoot: dir, taskId: 't', fetch,
       }),
       InvalidRequestError,
     )
     await assert.rejects(
       () => prepareInboundAttachments({
-        requests: [{ type: 'image', uri: 'https://biz/y.bmp' }], limits: LIMITS, workspaceDir: dir, taskId: 't', fetch,
+        requests: [{ type: 'image', uri: 'https://biz/y.bmp' }], limits: LIMITS, attachmentsRoot: dir, taskId: 't', fetch,
       }),
       InvalidRequestError,
     )
@@ -245,7 +245,7 @@ test('attachments: 声明 mime 可修正响应头缺失（image/jpeg）', async 
     const prepared = await prepareInboundAttachments({
       requests: [{ type: 'image', uri: 'https://biz/p', mime: 'image/jpeg', name: 'photo' }],
       limits: LIMITS,
-      workspaceDir: dir,
+      attachmentsRoot: dir,
       taskId: 't',
       fetch,
     })
@@ -260,7 +260,7 @@ test('attachments: 单文件与总字节上限', async () => {
     const fetch = fetcherOf({ 'https://biz/big': big })
     await assert.rejects(
       () => prepareInboundAttachments({
-        requests: [{ type: 'file', uri: 'https://biz/big' }], limits: LIMITS, workspaceDir: dir, taskId: 't', fetch,
+        requests: [{ type: 'file', uri: 'https://biz/big' }], limits: LIMITS, attachmentsRoot: dir, taskId: 't', fetch,
       }),
       InvalidRequestError,
     )
@@ -274,7 +274,7 @@ test('attachments: 单文件与总字节上限', async () => {
           { type: 'file', uri: 'https://biz/c' },
         ],
         limits: { ...LIMITS, maxFileBytes: 1024, maxTotalBytes: 2000 },
-        workspaceDir: dir,
+        attachmentsRoot: dir,
         taskId: 't',
         fetch: fetch2,
       }),
@@ -304,17 +304,17 @@ function row(overrides: Partial<TaskAttachmentRow>): TaskAttachmentRow {
 
 test('attachments: 内容块 = 文本在前 + 附件按账本顺序（图片走图片准入）', async () => {
   await withTempDir(async (dir) => {
-    await mkdir(join(dir, 'attachments/inbound/task-1'), { recursive: true })
-    await writeFile(join(dir, 'attachments/inbound/task-1/a.png'), bytesOf('png'))
-    await writeFile(join(dir, 'attachments/inbound/task-1/spec.pdf'), bytesOf('pdf'))
+    await mkdir(join(dir, 'inbound/task-1'), { recursive: true })
+    await writeFile(join(dir, 'inbound/task-1/a.png'), bytesOf('png'))
+    await writeFile(join(dir, 'inbound/task-1/spec.pdf'), bytesOf('pdf'))
     const admitted: string[] = []
     const content = await buildUserContent({
       text: '看看这个',
       rows: [
         row({}),
-        row({ id: 'att-2', name: 'spec.pdf', mime: 'application/pdf', rel_path: 'attachments/inbound/task-1/spec.pdf' }),
+        row({ id: 'att-2', name: 'spec.pdf', mime: 'application/pdf', rel_path: 'inbound/task-1/spec.pdf' }),
       ],
-      workspaceDir: dir,
+      attachmentsRoot: dir,
       admission: {
         async admitImage(input) {
           admitted.push(`image:${input.name}:${input.mediaType}`)
@@ -354,7 +354,7 @@ test('attachments: 声明为 file 时不做图片校验（内容任意）', asyn
     const prepared = await prepareInboundAttachments({
       requests: [{ type: 'file', uri: 'https://biz/data' }],
       limits: LIMITS,
-      workspaceDir: dir,
+      attachmentsRoot: dir,
       taskId: 't',
       fetch,
     })

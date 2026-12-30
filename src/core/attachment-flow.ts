@@ -5,14 +5,22 @@
  * DSH 附件准入、文件读取）串起来，供流式执行器、调度器与下载接口共用——
  * 三处若各写一遍，账本口径会漂移。
  *
+ * 入站附件存放在桥接私有附件区 `<runtime>/attachments/inbound/<taskId>/`，
+ * 不在 agent 的工作目录内；消息通过 DSH 附件内容块交付，agent 不需要（也不应）
+ * 从工作区文件系统读取其他会话的入站附件。
+ *
  * 时序（入站）：提交/入队时 downloadInbound → recordInbound 写账本；
- * 执行期 composeUserContent 读本地文件重新准入 DSH 附件库。
- * 时序（出站）：执行前 snapshotBeforeRun，执行后 registerArtifacts 比对登记。
+ * 执行期 composeUserContent 读附件区文件重新准入 DSH 附件库。
+ * 时序（出站）：执行前 snapshotBeforeRun，执行后 registerArtifacts 比对登记
+ * （快照范围 = 该会话自己的 cwd）。
  */
 
+import { cpSync, mkdirSync, readdirSync, renameSync, rmSync, rmdirSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
 import {
-  buildUserContent, inboundDirFor, mimeFromName, prepareInboundAttachments, toAttachmentEntry, type PreparedInbound,
+  buildUserContent, inboundDirFor, mimeFromName, normalizeInboundRelPath, prepareInboundAttachments,
+  toAttachmentEntry, type PreparedInbound,
 } from './attachments.ts'
 import { diffWorkspace, snapshotWorkspace, type WorkspaceSnapshot } from './artifacts.ts'
 import { resolveWorkspacePath } from './attachments.ts'
@@ -34,7 +42,7 @@ export async function discardInbound(
   input: { clientId: string; taskId: string },
 ): Promise<void> {
   try {
-    const dir = resolveWorkspacePath(runtime.workspaceOf(input.clientId), inboundDirFor(input.taskId))
+    const dir = resolveWorkspacePath(runtime.attachmentsRoot, inboundDirFor(input.taskId))
     await rm(dir, { recursive: true, force: true })
   } catch {
     // 回收是尽力而为：失败不影响主流程（调用方已处于错误路径）
@@ -50,7 +58,7 @@ export async function downloadInbound(
   return await prepareInboundAttachments({
     requests: input.requests,
     limits: runtime.config.attachments,
-    workspaceDir: runtime.workspaceOf(input.clientId),
+    attachmentsRoot: runtime.attachmentsRoot,
     taskId: input.taskId,
     fetch: runtime.attachmentFetcher,
     // 方案 A：bridge-upload 引用从桥接上传暂存直接读字节，不走 HTTP 回拉，也没有 SSRF 面。
@@ -81,11 +89,11 @@ export function recordInbound(
 /** 任务执行前的工作区快照（出站发现基线；失败不阻断任务）。 */
 export async function snapshotBeforeRun(
   runtime: BridgeRuntime,
-  clientId: string,
+  sessionId: string,
 ): Promise<WorkspaceSnapshot> {
   const outbound = runtime.config.attachments.outbound
   if (!outbound.enabled) return new Map()
-  return await snapshotWorkspace(runtime.workspaceOf(clientId), outbound.exclude, outbound.sensitivePatterns)
+  return await snapshotWorkspace(await runtime.sessionWorkspaceOf(sessionId), outbound.exclude, outbound.sensitivePatterns)
 }
 
 /**
@@ -119,7 +127,7 @@ export async function composeUserContent(
   return await buildUserContent({
     text: prompt,
     rows,
-    workspaceDir: runtime.workspaceOf(input.clientId),
+    attachmentsRoot: runtime.attachmentsRoot,
     admission: runtime.attachmentAdmission,
     readFile: runtime.readWorkspaceFile,
   })
@@ -132,11 +140,11 @@ export async function composeUserContent(
  */
 export async function registerArtifacts(
   runtime: BridgeRuntime,
-  input: { taskId: string; clientId: string; before: WorkspaceSnapshot },
+  input: { taskId: string; clientId: string; sessionId: string; before: WorkspaceSnapshot },
 ): Promise<AttachmentEntry[]> {
   const outbound = runtime.config.attachments.outbound
   if (!outbound.enabled) return []
-  const workspaceDir = runtime.workspaceOf(input.clientId)
+  const workspaceDir = await runtime.sessionWorkspaceOf(input.sessionId)
   const after = await snapshotWorkspace(workspaceDir, outbound.exclude, outbound.sensitivePatterns)
   const diff = diffWorkspace(input.before, after, outbound)
   if (diff.skipped > 0) {
@@ -178,10 +186,86 @@ export function listAttachmentEntries(runtime: BridgeRuntime, taskId: string): A
   return runtime.db.listTaskAttachments(taskId).map(toAttachmentEntry)
 }
 
-/** 读取附件字节（下载接口专用；调用方已完成归属校验）。 */
+/** 入站附件绝对路径：账本 rel_path（兼容新旧两种前缀）相对私有附件区根。 */
+function resolveInboundAttachmentPath(runtime: BridgeRuntime, relPath: string): string {
+  return resolveWorkspacePath(runtime.attachmentsRoot, normalizeInboundRelPath(relPath))
+}
+
+/**
+ * 读取附件字节（下载接口专用；调用方已完成归属校验）。
+ *
+ * 入站附件在私有附件区；出站产物在该任务所属会话的 cwd（历史任务沿用旧 client 根）。
+ */
 export async function readAttachmentBytes(
   runtime: BridgeRuntime,
   row: TaskAttachmentRow,
 ): Promise<Uint8Array> {
-  return await runtime.readWorkspaceFile(resolveWorkspacePath(runtime.workspaceOf(row.client_id), row.rel_path))
+  if (row.direction === 'inbound') {
+    return await runtime.readWorkspaceFile(resolveInboundAttachmentPath(runtime, row.rel_path))
+  }
+  const task = runtime.db.getTask(row.task_id)
+  const workspace = task !== undefined
+    ? await runtime.sessionWorkspaceOf(task.session_id)
+    : runtime.clientWorkspaceOf(row.client_id)
+  return await runtime.readWorkspaceFile(resolveWorkspacePath(workspace, row.rel_path))
+}
+
+export interface LegacyInboundMigrationResult {
+  moved: number
+  failed: number
+}
+
+/**
+ * 一次性迁移历史入站附件：`<workspace>/<clientId>/attachments/inbound/<taskId>/...`
+ * → `<attachmentsRoot>/inbound/<taskId>/...`。
+ *
+ * 旧版本把入站附件放在每个 client 共享的工作区根下，同 client 的其他会话可直接
+ * 从工作区读到。迁移后工作区内不再保留附件文件；账本 rel_path 保持历史格式，
+ * 由 `normalizeInboundRelPath` 统一映射到附件区。重复执行无副作用。
+ */
+export function migrateLegacyInboundAttachments(input: {
+  workspaceDir: string
+  attachmentsRoot: string
+}): LegacyInboundMigrationResult {
+  const result: LegacyInboundMigrationResult = { moved: 0, failed: 0 }
+  let clients
+  try {
+    clients = readdirSync(input.workspaceDir, { withFileTypes: true })
+  } catch {
+    return result
+  }
+  const destinationRoot = join(resolve(input.attachmentsRoot), 'inbound')
+  for (const client of clients) {
+    if (!client.isDirectory()) continue
+    const clientDir = join(input.workspaceDir, client.name)
+    const legacyInbound = join(clientDir, 'attachments', 'inbound')
+    let taskDirs
+    try {
+      taskDirs = readdirSync(legacyInbound, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const taskDir of taskDirs) {
+      if (!taskDir.isDirectory()) continue
+      const source = join(legacyInbound, taskDir.name)
+      const destination = join(destinationRoot, taskDir.name)
+      try {
+        mkdirSync(destinationRoot, { recursive: true })
+        try {
+          renameSync(source, destination)
+        } catch {
+          // 目标已存在或跨设备：合并复制（已存在文件不覆盖）后移除源目录，避免源留在工作区。
+          cpSync(source, destination, { recursive: true, force: false, errorOnExist: false })
+          rmSync(source, { recursive: true, force: true })
+        }
+        result.moved += 1
+      } catch {
+        result.failed += 1
+      }
+    }
+    // 仅移除空目录，不触碰 agent 可能写在工作区 attachments 下的其他内容。
+    try { rmdirSync(legacyInbound) } catch { /* not empty / absent */ }
+    try { rmdirSync(join(clientDir, 'attachments')) } catch { /* not empty / absent */ }
+  }
+  return result
 }

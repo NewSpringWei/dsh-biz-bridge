@@ -14,6 +14,19 @@ import { CwdMismatchError } from '../src/shared/errors.ts'
 const WS = 'E:/ws'
 const SESSION = 'biz-a:stream:sess-1'
 
+function clientOfSession(sessionId: string): string {
+  return sessionId.split(':')[0] ?? ''
+}
+
+/** fake 的 per-session 工作目录（真实实现用 sessionId 的 SHA-256 前 16 位）。 */
+function sessionWorkspace(sessionId: string): string {
+  return `${WS}/${clientOfSession(sessionId)}/sessions/${sessionId.replace(/[^A-Za-z0-9_-]/g, '_')}`
+}
+
+function legacyClientWorkspace(sessionId: string): string {
+  return `${WS}/${clientOfSession(sessionId)}`
+}
+
 function fakeAgent(id: string): BridgeAgent {
   return {
     id,
@@ -57,9 +70,15 @@ function makeGateway(overrides: Partial<{
       return overrides.persisted
     },
     workspaceOf(sessionId: string): string {
+      return sessionWorkspace(sessionId)
+    },
+    async resolvedWorkspaceOf(sessionId: string): Promise<string> {
       calls.push(`ws:${sessionId}`)
-      // per-client：biz-a → E:/ws/biz-a
-      return `${WS}/${sessionId.split(':')[0]}`
+      const persisted = overrides.persisted?.header?.cwd
+      const expected = sessionWorkspace(sessionId)
+      const legacy = legacyClientWorkspace(sessionId)
+      if (typeof persisted === 'string' && (persisted === expected || persisted === legacy)) return persisted
+      return expected
     },
     async createAgent(sessionId: string, agentOptions?: AgentParamOverrides): Promise<BridgeAgent> {
       calls.push(`create:${sessionId}`)
@@ -84,8 +103,15 @@ test('live agent exists → reuse directly (no stat/resume/cwd check)', async ()
   assert.deepEqual(gateway.calls, [`live:${SESSION}`])
 })
 
-test('no live agent, persisted cwd matches the client workspace → resume', async () => {
+test('历史会话：persisted cwd 为旧 client 工作区根 → 兼容 resume', async () => {
   const gateway = makeGateway({ persisted: { header: { cwd: `${WS}/biz-a` } } })
+  const pool = new AgentPool(gateway)
+  await pool.openAgent(SESSION)
+  assert.deepEqual(gateway.calls, [`live:${SESSION}`, `stat:${SESSION}`, `ws:${SESSION}`, `resume:${SESSION}`])
+})
+
+test('新会话：persisted cwd 为 per-session 工作目录 → resume', async () => {
+  const gateway = makeGateway({ persisted: { header: { cwd: sessionWorkspace(SESSION) } } })
   const pool = new AgentPool(gateway)
   await pool.openAgent(SESSION)
   assert.deepEqual(gateway.calls, [`live:${SESSION}`, `stat:${SESSION}`, `ws:${SESSION}`, `resume:${SESSION}`])
@@ -133,10 +159,12 @@ test('non already-exists create errors propagate', async () => {
   await assert.rejects(() => pool.openAgent(SESSION), /boom/)
 })
 
-test('per-client workspace: different clients resolve different cwds', async () => {
+test('per-session workspace: 同 client 不同会话、不同 client 都解析到不同 cwd', async () => {
   const gateway = makeGateway()
-  assert.equal(gateway.workspaceOf('biz-a:stream:s-1'), `${WS}/biz-a`)
-  assert.equal(gateway.workspaceOf('biz-b:cb:s-2'), `${WS}/biz-b`)
+  assert.equal(gateway.workspaceOf('biz-a:stream:s-1'), sessionWorkspace('biz-a:stream:s-1'))
+  assert.notEqual(gateway.workspaceOf('biz-a:stream:s-1'), gateway.workspaceOf('biz-a:stream:s-2'))
+  assert.notEqual(gateway.workspaceOf('biz-a:stream:s-1'), gateway.workspaceOf('biz-b:cb:s-1'))
+  assert.match(gateway.workspaceOf('biz-a:stream:s-1'), /^E:\/ws\/biz-a\/sessions\//)
 })
 
 test('session busy guard tracks activities', async () => {

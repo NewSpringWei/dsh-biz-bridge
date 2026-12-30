@@ -5,10 +5,12 @@
  * 因此本模块可脱离 DSH 环境做纯单测（tests/attachments.test.ts）。
  *
  * 磁盘约定（§4.2.4）：
- *   入站附件落在 `<client workspace>/attachments/inbound/<taskId>/<uuid><ext>`：
- *   落盘名由程序生成，真实文件名只作展示名（账本 name），不参与路径；
- *   出站产物即 agent 在 workspace 内的原始文件（不复制），由 core/artifacts.ts 登记。
- *   两者的相对路径都写进 task_attachments.rel_path，下载与再次准入都以它为唯一依据。
+ *   入站附件落在桥接私有附件区 `<runtime>/attachments/inbound/<taskId>/<uuid><ext>`，
+ *   不在任何 agent 会话工作目录内；落盘名由程序生成，真实文件名只作展示名（账本 name），
+ *   不参与路径。出站产物即 agent 在自身会话工作目录内的原始文件（不复制），由
+ *   core/artifacts.ts 登记。两者的相对路径写进 task_attachments.rel_path：
+ *   入站相对附件区根（`inbound/...`，兼容历史值 `attachments/inbound/...`），
+ *   出站相对所属会话工作目录；下载与再次准入以它为唯一依据。
  *
  * 时序：提交/入队时即完成拉取与落盘（业务方给的预签名 URI 有有效期，不能拖到执行期），
  * 执行期只做"读本地文件 → DSH 附件准入 → 组装内容块"。
@@ -419,9 +421,18 @@ export function toWorkspaceRelative(workspaceDir: string, absolutePath: string):
   return target.slice(prefix.length).split(sep).join('/')
 }
 
-/** 入站附件的落盘目录（相对 workspace）。 */
+/** 入站附件的落盘目录（相对附件区根 `<runtime>/attachments`）。 */
 export function inboundDirFor(taskId: string): string {
-  return `attachments/inbound/${taskId}`
+  return `inbound/${taskId}`
+}
+
+/**
+ * 兼容历史账本中的入站 rel_path：旧值 `attachments/inbound/<taskId>/<file>`
+ * 与附件区根 `<runtime>/attachments` 拼在一起会多一层 `attachments/`，这里去掉它。
+ * 新值 `inbound/<taskId>/<file>` 原样返回。
+ */
+export function normalizeInboundRelPath(relPath: string): string {
+  return relPath.startsWith('attachments/') ? relPath.slice('attachments/'.length) : relPath
 }
 
 /**
@@ -440,25 +451,25 @@ export function storedAttachmentName(displayName: string): string {
 }
 
 /**
- * 拉取全部入站附件并落盘到该 client 的工作目录（§6.4.4）。
+ * 拉取全部入站附件并落盘到桥接私有附件区（§6.4.4）。
  *
  * 逐个串行处理：任一附件失败即整体失败（不写账本、不回滚已落盘文件——它们落在
  * 任务专属目录下，随任务清理策略回收）。总字节上限在执行前预检，避免无谓下载。
- * @param input 附件声明、上限、工作目录与任务 ID
+ * @param input 附件声明、上限、附件区根与任务 ID
  * @returns 已落盘的入站附件（顺序与声明一致）
  */
 export async function prepareInboundAttachments(input: {
   requests: readonly AttachmentRequest[]
   limits: AttachmentLimits
-  workspaceDir: string
+  attachmentsRoot: string
   taskId: string
   fetch: AttachmentFetcher
   /** 桥接直传附件的读取端口：按 bridge-upload 的 id 返回字节；未配置视为不可用。 */
   readUpload?: (id: string) => { data: Uint8Array; mime: string | null } | null
 }): Promise<PreparedInbound[]> {
-  const { requests, limits, workspaceDir, taskId } = input
+  const { requests, limits, attachmentsRoot, taskId } = input
   if (requests.length === 0) return []
-  const dir = join(resolve(workspaceDir), inboundDirFor(taskId))
+  const dir = join(resolve(attachmentsRoot), inboundDirFor(taskId))
   await mkdir(dir, { recursive: true })
   const prepared: PreparedInbound[] = []
   let total = 0
@@ -555,19 +566,19 @@ async function writeFileAtomically(path: string, data: Uint8Array): Promise<void
 /**
  * 组装本轮用户消息的内容块：文本在前，入站附件按账本顺序随后。
  * 每个附件都重新做一次 DSH 附件准入（内容寻址，重复准入幂等）。
- * @param input 文本、入站附件行、工作目录与准入端口
+ * @param input 文本、入站附件行、附件区根与准入端口
  * @returns DSH 可直接消费的内容块数组
  */
 export async function buildUserContent(input: {
   text: string
   rows: readonly TaskAttachmentRow[]
-  workspaceDir: string
+  attachmentsRoot: string
   admission: AttachmentAdmissionPort
   readFile: (absolutePath: string) => Promise<Uint8Array>
 }): Promise<UserContentBlock[]> {
   const content: UserContentBlock[] = [{ type: 'text', text: input.text }]
   for (const row of input.rows) {
-    const absolute = resolveWorkspacePath(input.workspaceDir, row.rel_path)
+    const absolute = resolveWorkspacePath(input.attachmentsRoot, normalizeInboundRelPath(row.rel_path))
     const data = await input.readFile(absolute)
     if (row.mime !== null && isImageMediaType(row.mime)) {
       const ref = await input.admission.admitImage({ data, mediaType: row.mime, name: row.name })

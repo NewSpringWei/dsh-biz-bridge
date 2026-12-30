@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.2-dev.20261230b（未发布开发版本）
+
+**按会话隔离工作区与入站附件（2026-12-30，仅 dev）**
+
+- 新会话 `cwd` 改为 per-session 目录 `<runtime>/workspace/<clientId>/sessions/<sessionKey>/`（`sessionKey` = 内部 sessionId 的 SHA-256 前 16 位）；同一 client 下不同会话的工作区、出站产物、附件位置互不可见。历史会话（持久化 cwd 为旧 `<runtime>/workspace/<clientId>/`）继续沿用原目录，保证续聊兼容。
+- 入站附件从会话工作区移入桥接私有附件区 `<runtime>/attachments/inbound/<taskId>/`，不再落在任何 agent 工作目录内；消息仍通过 DSH 附件内容块交付。历史入站附件在启动时由 `migrateLegacyInboundAttachments` 迁入私有区，旧账本 `rel_path` 继续可读。
+- 出站产物基线/登记/下载改按任务所属会话的实际工作目录解析（`sessionWorkspaceOf`）；历史会话回退到 client 工作区根。
+- 界面/接口不变；新增会话目录与附件区布局见 `docs/config.md`、`docs/api.md`。测试 575/575 通过。
+
 ## 0.2.2-dev.20261230a（未发布开发版本）
 
 **上下文注入恢复最初设计 D7：默认可选降级 + 缺失标记（2026-12-30，仅 dev）**

@@ -684,11 +684,15 @@
 - `replay` 会**继承**原回调任务的入站附件账本（字节仍在原落盘目录，不复制）。
 - **能力 chat 的内部形式**：能力 SDK 直传的附件在能力 `chat` 内会被编码成 `bridge-upload:<id>`，由桥接进程内暂存直接读取；该形式仅内部使用，本节公共 `/stream`、`/callback` 的 `uri` 仍必须是 `http(s)` 绝对 URL。
 
-**落盘位置**（相对 client 工作目录）：
+**落盘位置**（桥接私有附件区，不在任何 agent 工作目录内）：
 
 ```
-<runtime>/workspace/<clientId>/attachments/inbound/<task_id>/<文件名>
+<runtime>/attachments/inbound/<task_id>/<文件名>
 ```
+
+入站附件由桥接经 DSH 附件内容块交付给模型；同业务其他会话的 agent 在自身会话工作目录中
+看不到这些文件。旧版本落在 `<runtime>/workspace/<clientId>/attachments/inbound/` 的历史附件，
+会在插件启动时由迁移逻辑移入私有附件区，旧账本 `rel_path` 仍可读取。
 
 **限制**（`attachments` 配置节，见 `config.md`）：单请求条数、单文件字节、单请求总字节、
 拉取超时、host 白名单；默认 `≤10 个`、`≤32 MiB/文件`、`≤64 MiB/请求`、`30s`、不限制 host。
@@ -804,8 +808,11 @@ DSH 不提供"本会话产物清单"，插件用**任务执行前后的工作目
    `*.jks`、`*.keystore`、`*.shadow`）**不登记为产物**；遍历条目上限 5000。
    排除目录与敏感文件模式可分别由 `attachments.outbound.exclude` / `attachments.outbound.sensitivePatterns` 配置覆盖。
 
-**边界**：只覆盖 agent 在**自身工作目录**（`<runtime>/workspace/<clientId>/`）内的写入；
-写到工作目录之外的文件不会被发现，也不会被回传。产物**不做复制**，下载接口按原路径读取。
+**边界**：只覆盖 agent 在**自身会话工作目录**
+（`<runtime>/workspace/<clientId>/sessions/<sessionKey>/`）内的写入；写到工作目录之外的文件
+不会被发现，也不会被回传。每个新会话有独立的会话工作目录（`sessionKey` 为完整内部 sessionId
+的 SHA-256 前 16 位），不同会话之间互相看不到对方的产物与工作区文件；历史会话沿用旧
+client 工作区根（`<runtime>/workspace/<clientId>/`）以兼容续聊。产物**不做复制**，下载接口按原路径读取。
 
 配置见 `attachments.outbound`（默认开启，`≤20 个/任务`、`≤32 MiB/文件`）。
 

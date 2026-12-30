@@ -5,7 +5,9 @@
  *   配置只声明 `runtime.path`（单个磁盘根），插件在其下派生固定子目录：
  *     <runtime>/data/      → SQLite（dsh-biz-bridge.db）
  *     <runtime>/logs/      → 运行日志（FileLogger 按天轮转）
- *     <runtime>/workspace/<clientId>/ → 每个业务 client 的会话工作目录
+ *     <runtime>/workspace/<clientId>/ → 每个业务 client 的工作区根（项目归组 / 历史会话 cwd）
+ *     <runtime>/workspace/<clientId>/sessions/<sessionKey>/ → 新会话的独立 cwd
+ *     <runtime>/attachments/inbound/<taskId>/ → 入站附件私有落盘区（不在任何 agent 工作目录内）
  *   runtime.path 支持绝对路径或相对 DSH 进程 cwd（由 resolveRuntimeLayout 归一化）。
  *
  * 设计文档 §8.1 以 schemastery z<Config> 声明配置；本文件是“纯 JS”侧的
@@ -15,6 +17,7 @@
  * 常量保持一致（两侧均有注释互指，防漂移）。
  */
 
+import { createHash } from 'node:crypto'
 import { isAbsolute, join, resolve } from 'node:path'
 import type { AuthScope } from '../shared/types.ts'
 import type { ContextConfig } from '../biz/context-contract.ts'
@@ -278,6 +281,13 @@ export interface RuntimeLayout {
   dataDir: string
   logsDir: string
   workspaceDir: string
+  /**
+   * 入站附件私有落盘区：`<runtime>/attachments`。
+   *
+   * 附件数据由消息的附件内容块交付，不属于 agent 工作区文件；放在这里后，
+   * 同一业务下其他会话的文件工具扫描不到本会话的附件。
+   */
+  attachmentsDir: string
   /** client 公钥表目录：clients.json + <clientId>.pem，运行期热重载（见 core/clients-store.ts）。 */
   clientsDir: string
   /** SDK 制品落盘根（P4）：<runtime>/capabilities/<capability>/<version>/sdk.js。 */
@@ -295,16 +305,30 @@ export function resolveRuntimeLayout(path: string): RuntimeLayout {
   const dataDir = join(root, 'data')
   const logsDir = join(root, 'logs')
   const workspaceDir = join(root, 'workspace')
+  const attachmentsDir = join(root, 'attachments')
   const clientsDir = join(root, 'clients')
   const capabilitiesDir = join(root, 'capabilities')
   return {
-    root, dataDir, logsDir, workspaceDir, clientsDir, capabilitiesDir, dbFile: join(dataDir, 'dsh-biz-bridge.db'),
+    root, dataDir, logsDir, workspaceDir, attachmentsDir, clientsDir, capabilitiesDir,
+    dbFile: join(dataDir, 'dsh-biz-bridge.db'),
   }
 }
 
-/** 某业务 client 的会话工作目录（= 其所有 agent 会话的 cwd，业务隔离边界）。 */
+/** 某业务 client 的工作区根（面板项目归组与历史会话 cwd；新会话不再直接用此目录）。 */
 export function clientWorkspaceDir(workspaceDir: string, clientId: string): string {
   return join(workspaceDir, clientId)
+}
+
+/**
+ * 新会话的独立工作目录：`<client workspace>/sessions/<sessionKey>`。
+ *
+ * `sessionKey` 取完整内部 sessionId 的 SHA-256 前 16 位 hex（只含 [0-9a-f]，
+ * 不带入业务 sessionId 中可能出现的冒号、斜杠或超长片段）。不同会话的 cwd
+ * 互不包含；同一会话的多轮任务继续共用该目录。
+ */
+export function sessionWorkspaceDir(workspaceDir: string, clientId: string, sessionId: string): string {
+  const sessionKey = createHash('sha256').update(sessionId, 'utf8').digest('hex').slice(0, 16)
+  return join(clientWorkspaceDir(workspaceDir, clientId), 'sessions', sessionKey)
 }
 
 function isPositiveInt(value: unknown, name: string): asserts value is number {

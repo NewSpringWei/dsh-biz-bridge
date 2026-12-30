@@ -300,13 +300,15 @@ test('F8: 迁移幂等（重复打开不报错）', async () => {
 test('F9: discardInbound 删除该任务的入站落盘目录', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'bizbridge-discard-'))
   try {
-    const taskDir = join(dir, 'attachments', 'inbound', 'task-1')
+    const taskDir = join(dir, 'inbound', 'task-1')
     await mkdir(taskDir, { recursive: true })
     await writeFile(join(taskDir, 'a.txt'), 'x')
     assert.ok(existsSync(taskDir))
 
     const runtime = {
-      workspaceOf: () => dir,
+      attachmentsRoot: dir,
+      clientWorkspaceOf: () => dir,
+      sessionWorkspaceOf: async () => dir,
       fileLogger: { info: () => undefined, warn: () => undefined, error: () => undefined },
     } as unknown as BridgeRuntime
 
@@ -326,7 +328,9 @@ test('F9: discardInbound 删除该任务的入站落盘目录', async () => {
 function makeRuntime(db: BridgeDb, workspaceDir: string): BridgeRuntime {
   return {
     db,
-    workspaceOf: () => workspaceDir,
+    attachmentsRoot: workspaceDir,
+    clientWorkspaceOf: () => workspaceDir,
+    sessionWorkspaceOf: async () => workspaceDir,
     newAttachmentId: () => 'att-x',
     readWorkspaceFile: async (p: string) => new Uint8Array(await readFile(p)),
     attachmentFetcher: (async () => { throw new Error('unused') }) as AttachmentFetcher,
@@ -376,8 +380,8 @@ test('F10: 有入站附件时提示带上附件数量子句', async () => {
   try {
     insertTask(db, 'task-2')
     const now = nowIso()
-    const relPath = 'attachments/inbound/task-2/a.txt'
-    await mkdir(join(dir, 'attachments', 'inbound', 'task-2'), { recursive: true })
+    const relPath = 'inbound/task-2/a.txt'
+    await mkdir(join(dir, 'inbound', 'task-2'), { recursive: true })
     await writeFile(join(dir, relPath), 'x')
     db.addTaskAttachment({
       id: 'att-1', taskId: 'task-2', clientId: 'biz-a', direction: 'inbound',

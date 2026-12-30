@@ -159,7 +159,7 @@ export class CallbackScheduler {
     let content
     let artifactBaseline
     try {
-      artifactBaseline = await snapshotBeforeRun(this.runtime, row.client_id)
+      artifactBaseline = await snapshotBeforeRun(this.runtime, row.session_id)
       content = await composeUserContent(this.runtime, {
         taskId: row.id,
         clientId: row.client_id,
@@ -240,6 +240,7 @@ export class CallbackScheduler {
         await registerArtifacts(this.runtime, {
           taskId: row.id,
           clientId: row.client_id,
+          sessionId: row.session_id,
           before: artifactBaseline,
         })
       } catch (error: unknown) {

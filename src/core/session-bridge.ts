@@ -44,10 +44,17 @@ export interface SessionGateway {
   /** b. 持久化 session log 探测（ctx.sessionPersistence.stat）。 */
   persistedStat(sessionId: string): Promise<PersistedSessionProbe | undefined>
   /**
-   * 某 session 的期望工作目录（per-client workspace，runtime/workspace/<clientId>）。
-   * create 时作为 meta.cwd；resume 前与持久化 header.cwd 做一致性校验。
+   * 新会话的期望工作目录（per-session workspace：
+   * runtime/workspace/<clientId>/sessions/<sessionKey>）。
+   * create 时作为 meta.cwd。
    */
   workspaceOf(sessionId: string): string
+  /**
+   * 会话实际应使用的工作目录：
+   * 新建/新格式持久化会话返回 workspaceOf；历史会话（持久化 cwd 为旧 client
+   * 工作区根）沿用原目录，其他不一致路径仍返回 workspaceOf 交由 cwd 校验拦截。
+   */
+  resolvedWorkspaceOf(sessionId: string): Promise<string>
   /** c. create 新会话；meta.cwd = workspaceOf(sessionId)（实现方负责确保目录存在）。 */
   createAgent(sessionId: string, agentOptions?: AgentParamOverrides): Promise<BridgeAgent>
   /** b. resume 已持久化会话（仅无 live agent 时调用）。 */
@@ -102,7 +109,7 @@ export class AgentPool {
   /**
    * openAgent 决策流：live → resume → create。
    * 每次都走 gateway，由 DSH 内部决定 agent 复用。
-   * @throws CwdMismatchError 持久化 cwd 与该 session 的期望工作目录（per-client workspace）不一致
+   * @throws CwdMismatchError 持久化 cwd 与该 session 的期望工作目录（per-session workspace 或历史 client 根）不一致
    */
   async openAgent(sessionId: string, agentOptions?: AgentParamOverrides): Promise<BridgeAgent> {
     this.assertOpen()
@@ -123,12 +130,12 @@ export class AgentPool {
     //    会话持有的持久写句柄冲突：already owned by an active write handle）。
     const live = this.gateway.liveAgent(sessionId)
     if (live !== undefined) return applied(live)
-    // b. 有持久化 log → resume；cwd 校验（期望 = 该 session 所属 client 的 workspace）。
+    // b. 有持久化 log → resume；cwd 校验（新会话为独立会话目录，历史会话兼容 client 根）。
     const persisted = await this.gateway.persistedStat(sessionId)
     if (persisted !== undefined) {
       const persistedCwd = persisted.header?.cwd
       if (persistedCwd !== undefined && persistedCwd !== '') {
-        const expected = this.gateway.workspaceOf(sessionId)
+        const expected = await this.gateway.resolvedWorkspaceOf(sessionId)
         if (!await sameDirectory(persistedCwd, expected)) {
           throw new CwdMismatchError(sessionId, persistedCwd, expected)
         }

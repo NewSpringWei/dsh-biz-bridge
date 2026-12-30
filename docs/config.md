@@ -77,14 +77,16 @@ dsh --profile bizbridge
 
 | 键 | 缺省 | 说明 |
 |----|------|------|
-| `path` | `"./runtime"` | 单一磁盘根；相对路径按 DSH 进程 cwd 解析；**建议用绝对路径**。其下固定派生：`data/`（SQLite）、`logs/`（运行日志）、`workspace/<clientId>/`（各业务 client 的会话工作目录）、`clients/`（client 公钥表）、`capabilities/`（SDK 制品） |
+| `path` | `"./runtime"` | 单一磁盘根；相对路径按 DSH 进程 cwd 解析；**建议用绝对路径**。其下固定派生：`data/`（SQLite）、`logs/`（运行日志）、`workspace/<clientId>/`（client 工作区根；新会话在其 `sessions/<sessionKey>/` 独立目录）、`attachments/inbound/<task_id>/`（入站附件私有区，不在 agent 工作目录内）、`clients/`（client 公钥表）、`capabilities/`（SDK 制品） |
 
 > 目录结构（激活/首次创建会话时自动 mkdir，无需预建）：
 > ```text
 > <runtime>/
 > ├─ data/dsh-biz-bridge.db      # SQLite（WAL/-shm 同目录）
 > ├─ logs/                        # 按天轮转 dsh_biz_bridge_{yyyymmdd}.log
-> └─ workspace/<clientId>/        # 该 client 全部 agent 会话的 cwd（业务隔离 + DSH workspace-write 范围）
+> ├─ attachments/inbound/<task_id>/ # 入站附件私有落盘区（不在任何 agent 工作目录内）
+> └─ workspace/<clientId>/        # 该 client 的工作区根（面板项目归组 / 历史会话 cwd）
+>    └─ sessions/<sessionKey>/     # 新会话的独立 cwd（per-session 隔离；sessionKey=内部 sessionId 的 SHA-256 前 16 位）
 > ```
 
 ### database
@@ -257,8 +259,12 @@ DSH 自带 `@deepseek-ai/dsh-skill-office`（提供 `office-docx` / `office-pptx
 ### attachments（附件转接）
 
 > 入站：业务系统在 `stream` / `callback` 请求里用 URI 声明附件，插件拉取后落到
-> `<runtime>/workspace/<clientId>/attachments/inbound/<task_id>/`，再转成 DSH 附件交给 agent。
-> 出站：任务结束后用工作目录快照差异发现 agent 产物，登记清单并开放下载接口。
+> `<runtime>/attachments/inbound/<task_id>/`（桥接私有附件区，不在 agent 工作目录内），
+> 再转成 DSH 附件内容块交给 agent。旧版工作区内的历史入站附件会在启动时自动迁入私有区。
+> 出站：任务结束后用**该会话自身工作目录**（新会话为
+> `<runtime>/workspace/<clientId>/sessions/<sessionKey>/`，历史会话沿用
+> `<runtime>/workspace/<clientId>/`）的快照差异发现 agent 产物，登记清单并开放下载接口。
+> 同一业务下不同会话的工作区互相隔离，不能读取其他会话的附件或产物。
 > 接口语义见 [`api.md`](api.md) §14。
 
 | 键 | 缺省 | 说明 |

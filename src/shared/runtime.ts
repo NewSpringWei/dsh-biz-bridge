@@ -128,10 +128,17 @@ export interface BridgeRuntime {
   attachmentAdmission: AttachmentAdmissionPort
   /** 业务方 URI 拉取端口（入站附件下载）。 */
   attachmentFetcher: AttachmentFetcher
-  /** 读取 client 工作目录内的文件（执行期附件准入与下载接口共用）。 */
+  /** 读取工作区 / 附件区内的文件（执行期附件准入与下载接口共用）。 */
   readWorkspaceFile: (absolutePath: string) => Promise<Uint8Array>
-  /** 某 client 的会话工作目录（<runtime>/workspace/<clientId>，业务隔离边界）。 */
-  workspaceOf: (clientId: string) => string
+  /** 某 client 的工作区根（<runtime>/workspace/<clientId>，面板项目归组 / 历史会话 cwd）。 */
+  clientWorkspaceOf: (clientId: string) => string
+  /**
+   * 某会话的实际工作目录（新会话 per-session；历史会话沿用旧 client 根）。
+   * 供出站产物快照与产物下载定位本会话的 workspace。
+   */
+  sessionWorkspaceOf: (sessionId: string) => Promise<string>
+  /** 入站附件私有落盘区（<runtime>/attachments，不在任何 agent 工作目录内）。 */
+  attachmentsRoot: string
   /** 生成附件 ID（默认 UUID；测试可注入确定性实现）。 */
   newAttachmentId: () => string
   verifier: SignatureVerifier

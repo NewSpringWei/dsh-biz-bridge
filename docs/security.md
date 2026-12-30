@@ -35,7 +35,7 @@
 | 出站防泄露 | 默认排除密钥类文件（目录 + glob） | `attachments.outbound.exclude`、`sensitivePatterns` |
 | 出站完整性 | 登记时记 SHA256，下载时校验，内容变更即拒绝 | 内置 |
 | 错误脱敏 | 对外错误不含内部会话 ID | 内置 |
-| 内容不可信声明 | 写入 agent 系统提示词（稳定指令层），不逐条追加到用户消息 | `security.policySection` |
+| 内容不可信声明 | 写入 agent 系统提示词（稳定指令层），不逐条追加到用户消息；明确会话级读取软约束：只读写本会话工作区与本会话给出的附件句柄，禁止浏览其他会话/其他 client/桥接 runtime/共享附件库（文本层，非硬边界） | `security.policySection` |
 | 工具限制 | 在桥接会话作用域内移除指定工具能力 | `security.denyTools` |
 | 沙箱模式 | `read-only` 时 DSH 拒绝该会话的一切写入与删除；依赖宿主提供 `sandboxPolicy` 服务，缺失时只告警、不生效 | `security.sandboxMode` |
 | 出站凭证最小化 | authorize / speech / MCP 上下文共用同一剥离规则：去掉 `bizbridge_admin` 管理台 Cookie、内部协议头与 `x-bridge-request-id`；authorize 不跟随重定向（3xx 按拒绝） | 内置 |

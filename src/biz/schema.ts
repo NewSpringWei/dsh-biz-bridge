@@ -4,8 +4,9 @@
  * - 版本号存 SQLite 头部的 `PRAGMA user_version`，与 tasks 层共用同一个库文件、
  *   但不共用版本语义：tasks 层没有版本号（`CREATE TABLE IF NOT EXISTS` 兜底），
  *   biz 层从 0 独立演进到 `BIZ_SCHEMA_VERSION`。
- * - 每一步迁移只允许 CREATE TABLE / CREATE INDEX / ALTER TABLE ADD COLUMN；
- *   禁止 DROP / RENAME / 改列类型 / 改已有表约束（老库只增不减）。
+ * - 迁移总体只增不减：不 RENAME / 不改列类型 / 不改已有表约束；唯一例外是为**整块撤回的
+ *   功能**新增一条迁移 DROP 其专用表（v12 删除已撤回的 4.5 上下文供给两张表）。历史迁移
+ *   文本不改，新库按 1..v 依次执行，老库升级同样经过该迁移。
  * - 迁移在 `BridgeDb` 构造末尾执行，先于任何路由注册；失败抛
  *   `BizError('E_SCHEMA_MIGRATION')`，让服务起不来，避免半迁移状态运行。
  */
@@ -13,7 +14,7 @@
 import { BizError } from '../shared/errors.ts'
 
 /** 当前 biz 层 schema 版本。新增一组表/列时 +1，并补一条 `BIZ_MIGRATIONS`。 */
-export const BIZ_SCHEMA_VERSION = 11
+export const BIZ_SCHEMA_VERSION = 12
 
 /**
  * 迁移只需要的最小连接面（`BridgeDb` 内部的 `DbConnection` 结构兼容）：
@@ -313,6 +314,12 @@ CREATE TABLE IF NOT EXISTS biz_setting (
   value      TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+`,
+  12: `
+-- v12：整块撤回 4.5「上下文供给」探索，删除该功能专用的来源声明表与快照表。
+-- 迁移 8 作为历史保持原样：老库升级时先建后删，新库同样按 1..12 依次执行。
+DROP TABLE IF EXISTS biz_context_snapshot;
+DROP TABLE IF EXISTS biz_capability_context_source;
 `,
 }
 

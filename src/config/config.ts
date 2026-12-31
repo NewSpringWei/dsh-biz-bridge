@@ -20,8 +20,6 @@
 import { createHash } from 'node:crypto'
 import { isAbsolute, join, resolve } from 'node:path'
 import type { AuthScope } from '../shared/types.ts'
-import type { ContextConfig } from '../biz/context-contract.ts'
-import { CONTEXT_BYTES, CONTEXT_CONFIG_DEFAULTS, CONTEXT_TIMEOUT_MS, normalizeContextOrigin } from '../biz/context-contract.ts'
 import { isValidSkillRepositoryTimeoutMs, normalizeSkillRepositoryBaseUrl } from '../shared/skill-repository-config.ts'
 
 /** 技能仓库（SkillRepository 对外只读 API）接入配置。 */
@@ -178,8 +176,6 @@ export interface ResolvedConfig {
     adminPasswordHash: string
     /** 管理面 session 有效期（毫秒，默认 8h）。 */
     sessionTtlMs: number
-    /** 上下文拓展接口（MCP 上下文供给，v0.3）：超时/字节上限/受信源/快照保留策略。 */
-    context: ContextConfig
     /** 技能仓库（SkillRepository）远程只读接入；baseUrl 为空表示未启用。 */
     skillRepository: SkillRepositoryConfig
     /** 语音转写接入（DSH 语音输入插件，可选）。 */
@@ -230,7 +226,6 @@ export const DEFAULTS = {
     authorizeTimeoutMs: 5000,
     adminPasswordHash: '',
     sessionTtlMs: 8 * 60 * 60 * 1000,
-    context: CONTEXT_CONFIG_DEFAULTS,
     skillRepository: { baseUrl: '', timeoutMs: 5000 },
     speech: {
       enabled: true,
@@ -267,8 +262,7 @@ export type RawConfig = Partial<{
   attachments: Partial<Omit<ResolvedConfig['attachments'], 'outbound'> & {
     outbound: Partial<ResolvedConfig['attachments']['outbound']>
   } & { denyInternalHosts?: boolean; maxRedirects?: number }>
-  biz: Partial<Omit<ResolvedConfig['biz'], 'context' | 'skillRepository' | 'speech'> & {
-    context: Partial<ContextConfig>
+  biz: Partial<Omit<ResolvedConfig['biz'], 'skillRepository' | 'speech'> & {
     skillRepository: Partial<SkillRepositoryConfig>
     speech: Partial<SpeechConfig>
   }>
@@ -484,39 +478,6 @@ export function normalizeConfig(raw: RawConfig | undefined): ResolvedConfig {
   if (typeof capabilitiesDirRaw !== 'string') {
     throw new Error('dsh-biz-bridge: config biz.capabilitiesDir must be a string (empty = <runtime>/capabilities)')
   }
-  const contextRaw: Partial<ContextConfig> = bizRaw.context === undefined ? {} : bizRaw.context
-  if (typeof contextRaw !== 'object' || contextRaw === null || Array.isArray(contextRaw)) {
-    throw new Error('dsh-biz-bridge: config biz.context must be an object')
-  }
-  const ctxInt = (value: unknown, fallback: number, min: number, max: number, name: string): number => {
-    if (value === undefined) return fallback
-    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min || value > max) {
-      throw new Error(`dsh-biz-bridge: config biz.context.${name} must be an integer between ${min} and ${max}`)
-    }
-    return value
-  }
-  const contextTimeoutMs = ctxInt(contextRaw.timeoutMs, CONTEXT_CONFIG_DEFAULTS.timeoutMs, CONTEXT_TIMEOUT_MS.min, CONTEXT_TIMEOUT_MS.max, 'timeoutMs')
-  const contextMaxBytes = ctxInt(contextRaw.maxBytes, CONTEXT_CONFIG_DEFAULTS.maxBytes, 1, CONTEXT_BYTES.hardMax, 'maxBytes')
-  const contextTrustedRaw = contextRaw.trustedOrigins ?? []
-  if (!Array.isArray(contextTrustedRaw)) {
-    throw new Error('dsh-biz-bridge: config biz.context.trustedOrigins must be an array of origins')
-  }
-  const contextTrusted: string[] = []
-  for (const entry of contextTrustedRaw) {
-    const trimmed = typeof entry === 'string' ? entry.trim() : ''
-    const origin = trimmed === '' ? null : normalizeContextOrigin(trimmed)
-    if (origin === null || origin !== trimmed) {
-      throw new Error('dsh-biz-bridge: config biz.context.trustedOrigins entries must be http(s) origins without path/query/userinfo')
-    }
-    if (!contextTrusted.includes(origin)) contextTrusted.push(origin)
-  }
-  const contextAllowPrivate = contextRaw.allowPrivateAddresses ?? CONTEXT_CONFIG_DEFAULTS.allowPrivateAddresses
-  if (typeof contextAllowPrivate !== 'boolean') {
-    throw new Error('dsh-biz-bridge: config biz.context.allowPrivateAddresses must be a boolean')
-  }
-  const contextRetentionDays = ctxInt(contextRaw.snapshotRetentionDays, CONTEXT_CONFIG_DEFAULTS.snapshotRetentionDays, 1, 3650, 'snapshotRetentionDays')
-  const contextMaxRows = ctxInt(contextRaw.snapshotMaxRows, CONTEXT_CONFIG_DEFAULTS.snapshotMaxRows, 1, 1_000_000, 'snapshotMaxRows')
-  const contextMaxBytesCap = ctxInt(contextRaw.snapshotMaxBytes, CONTEXT_CONFIG_DEFAULTS.snapshotMaxBytes, 1024, 100 * 1024 * 1024 * 1024, 'snapshotMaxBytes')
   const skillRepositoryRaw = bizRaw.skillRepository ?? {}
   if (typeof skillRepositoryRaw !== 'object' || skillRepositoryRaw === null || Array.isArray(skillRepositoryRaw)) {
     throw new Error('dsh-biz-bridge: config biz.skillRepository must be an object')
@@ -581,15 +542,6 @@ export function normalizeConfig(raw: RawConfig | undefined): ResolvedConfig {
     authorizeTimeoutMs: bizRaw.authorizeTimeoutMs ?? DEFAULTS.biz.authorizeTimeoutMs,
     adminPasswordHash: (bizRaw.adminPasswordHash ?? DEFAULTS.biz.adminPasswordHash).trim(),
     sessionTtlMs: bizRaw.sessionTtlMs ?? DEFAULTS.biz.sessionTtlMs,
-    context: {
-      timeoutMs: contextTimeoutMs,
-      maxBytes: contextMaxBytes,
-      trustedOrigins: contextTrusted,
-      allowPrivateAddresses: contextAllowPrivate,
-      snapshotRetentionDays: contextRetentionDays,
-      snapshotMaxRows: contextMaxRows,
-      snapshotMaxBytes: contextMaxBytesCap,
-    } satisfies ContextConfig,
     skillRepository: {
       baseUrl: skillRepositoryBaseUrl,
       timeoutMs: skillRepositoryTimeoutRaw,

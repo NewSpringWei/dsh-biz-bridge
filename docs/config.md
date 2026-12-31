@@ -373,34 +373,6 @@ DSH 自带 `@deepseek-ai/dsh-skill-office`（提供 `office-docx` / `office-pptx
 - 管理台「从技能仓库导入」面板顶部可直接编辑并保存地址/超时：覆盖值落 SQLite 的 `biz_setting`（schema v11），**优先于本 profile 配置并即时生效**（重启后保留）；留空保存 = 显式停用远程导入；「恢复 profile 默认」清除覆盖，回到这里的配置。本 profile 配置始终是部署默认值（未做管理台覆盖时生效）。
 - 只读取远程当前对外可见（已启用且有当前发布）的 Skill；远程没有历史版本、搜索或分页接口。导入只生成**内部草稿**（不自动发布/生效，不覆盖已有草稿、已发布版本或 `user_template`），来源写入 `biz_prompt` 的 `source_*` 列（schema v10）；运行时不实时访问技能仓库。
 
-#### `biz.context`（上下文拓展接口，0.2.2 dev）
-
-一次能力对话在 `authorize` 放行且提示词模板准备完成后，桥接可按（能力 × client）开放关系上
-配置的 **MCP 上下文来源**调用业务系统后端提供的 MCP Server 工具（默认名 `get_context`），
-把返回的文本原文作为参考数据注入提示词。来源地址、工具名、启用开关与失败策略存 SQLite，
-通过管理台「能力详情 →「上下文来源」」或管理 API 维护（见 [`api.md`](api.md)），**不放在配置文件里**；
-新建/保存来源时 `enabled` 缺省为 `false`（需显式开启），`toolName` 缺省 `get_context`，
-`onFailure` 缺省 `skip`（可选来源：失败时降级继续并在上下文段落保留缺失标记）；显式 `block` 表示必需来源，失败拦截。未配置或未启用时零请求、零记录、提示词与旧行为逐字符一致。
-
-| 键 | 缺省 | 说明 |
-|----|------|------|
-| `timeoutMs` | `3000` | 单次上下文取数的总墙钟超时（毫秒，范围 `100`–`30000`），覆盖 initialize / tools/list / tools/call；超时即断开并取消，错误类型 `timeout`（拦截时对外 504） |
-| `maxBytes` | `32768`（32 KiB） | 取回文本的 UTF-8 字节上限（范围 `1`–`65536` 硬上限）；超过即 `too_large`，**不截断**；恰等于上限允许 |
-| `trustedOrigins` | `[]` | 受信异源 origins 列表（纯 `scheme://host[:port]`，无路径/查询/userinfo）；上下文 MCP `server_url` 的 origin 必须与 `client.authorize_url` 同源，或在此列表中 |
-| `allowPrivateAddresses` | `false` | 是否允许出站解析到私网/回环/链路本地/ULA 等地址；仅内网部署或本地联调时显式设为 `true`。即使开启，仍拒绝 `0.0.0.0/8`、组播/保留段、`::`、`ff00::/8` 等地址 |
-| `snapshotRetentionDays` | `30` | 上下文快照保留天数（范围 `1`–`3650`）；启动时与每日清理任务按此删除过期行 |
-| `snapshotMaxRows` | `50000` | 上下文快照行数上限（范围 `1`–`1000000`）；超出时删除最旧行 |
-| `snapshotMaxBytes` | `209715200`（200 MiB） | 快照原文容量上限（按 `context_text` 字节累计，范围 `1024`–`100 GiB`）；超出时删除最旧行 |
-
-行为要点（详见 [`api.md`](api.md)「上下文拓展接口」与 [`tools/context-test-server/README.md`](../tools/context-test-server/README.md)）：
-
-- **参数与凭证**：桥接以 MCP 工具 `get_context` 携带 `clientId`、`capability{slug,name}`、`sessionId`、`bizId`、`credentials` 五字段；
-  `sessionId`/`bizId` 是业务原始值（不是内部改写后的 `cap-…` 会话 id）；`credentials` 只含透传的 `authorization`、`cookie`（已剥离桥接管理台会话 Cookie `bizbridge_admin` 及内部头）与非内部 `x-*` 请求头。
-- **出站安全**：仅 `http(s)`；不跟随重定向（3xx 记 `redirect`）；不使用环境代理；每次请求重新解析并固定 DNS 结果，校对全部解析地址；`Accept-Encoding: identity`、不自动解压；不发送管理台 Cookie 或内部头。
-- **失败语义**：错误类型为 `timeout` / `network_error` / `redirect` / `protocol_error` / `invalid_response` / `tool_error` / `tool_not_found` / `discovery_failed` / `too_large` / `canceled` 之一（上游 HTTP 状态码、网络细节、工具错误原文均不对外暴露）。默认 `onFailure=skip`（可选来源）：降级为本次继续，并在上下文段落保留缺失标记 `{"sources":[{"status":"unavailable","error":"<errorKind>"}]}`，写 `context.degraded` 审计（`result=ok`）；显式 `onFailure=block`（必需来源）拦截整次调用并返回 `E_CONTEXT_UNAVAILABLE`（超时 504，其余 502），不进入模型。
-- **记录**：每次已启用来源的供给（`ok`/`empty`/`failed` 后的 `blocked`/`skipped`）写一条 `biz_context_snapshot`（`ok` 保存一份原文，其余 `context_text` 为 NULL）；运行日志只记元数据（requestId、client、能力 slug、bizId、sessionId、toolName、来源 origin、outcome、decision、errorKind、durationMs、contextBytes、httpStatus），不记原文、凭证或 URL 查询串。原文快照可按部署的数据保留策略管理。
-- **数据库升级**：业务 schema 从 v7 升到 v8（新增 `biz_capability_context_source` 与 `biz_context_snapshot` 表）。已有文件库首次升级前自动用 `VACUUM INTO` 在数据库同目录 `backups/pre-v8-from-v7-<时间戳>.db` 生成一致性备份，并校验 `PRAGMA integrity_check` 与 `user_version` 后写入 `.meta.json`（from/to/bytes/sha256）；备份或迁移失败则拒绝启动（`E_SCHEMA_MIGRATION`）。**回滚**：停服 → 装回旧版（如 0.2.1）→ 用备份文件恢复/替换数据库。升级前建议自行再拷贝一份数据目录。
-
 #### `biz.speech`（语音转文字，0.2.2 dev）
 
 对应 `POST /api/v1/speech/transcribe`（见 [`api.md`](api.md) §18）：先转文字，业务系统把文字放进输入框，用户确认后随文字、附件照常提交 `/stream` 或 `/callback`。识别由宿主 DSH 的官方可选插件「语音输入」（`@deepseek-ai/dsh-experimental-voice-input-bundle`）提供；**未启用语音输入插件时 bridge 照常启动，仅该端点返回 503 `E_SPEECH_UNAVAILABLE`**。识别 Provider（DeepSeek 云端 ASR 或本地 SenseVoice）的启用、模型下载/准备与当前选择，仍在 DSH 语音输入的设置/详情里管理。

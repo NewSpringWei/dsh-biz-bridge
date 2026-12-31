@@ -1,5 +1,5 @@
 /**
- * 出站凭证头提取（authorize、能力域 speech、MCP 上下文供给共用同一规则）。
+ * 出站凭证头提取（authorize、能力域 speech 共用同一规则）。
  *
  * 放在 biz 层以遵守模块边界（tests/biz-module-boundary.test.ts）：不依赖 HTTP/第三方模块。
  * 所有发给业务后端的凭证都只保留 cookie（剥离桥接管理台会话）、authorization 与自定义 x-*；
@@ -42,7 +42,7 @@ function baseCredentialHeaders(headers: CredentialSourceHeaders): Record<string,
 }
 
 /**
- * 出站凭证（authorize / speech / MCP 上下文统一使用）：
+ * 出站凭证（authorize / speech 共用）：
  * - 在白名单基础上剥离 cookie 中的管理台会话（bizbridge_admin），其余业务 cookie 保留；
  *   剥离后 cookie 为空则删除该键；
  * - 剥离客户端可能自带的 `x-bridge-request-id`（requestId 只由桥接生成）。
@@ -71,6 +71,3 @@ export function outboundCredentialHeaders(headers: CredentialSourceHeaders): Rec
   }
   return credentials
 }
-
-/** @deprecated 使用 `outboundCredentialHeaders`；保留别名兼容既有导入。 */
-export const contextCredentialHeaders = outboundCredentialHeaders

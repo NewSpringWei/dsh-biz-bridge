@@ -34,8 +34,6 @@ export type BizErrorCode =
   | 'E_AUTH_MODE_MISMATCH'
   | 'E_AUTHORIZE_DENIED'
   | 'E_BFF_BODY_INVALID'
-  // 上下文拓展接口（v0.3）：供给失败且 block 策略拦截 → 502 / 超时 504（见 ContextUnavailableError）。
-  | 'E_CONTEXT_UNAVAILABLE'
   // 技能仓库（SkillRepository）远程获取失败 → 502（未配置/入参问题仍用 INVALID_REQUEST）。
   | 'E_SKILL_REPOSITORY_UNAVAILABLE'
   // 语音转写（DSH 可选语音输入插件）：服务缺失/关闭/未登录 → 503；音频非法 → 400；
@@ -74,8 +72,6 @@ export const ERROR_HTTP_STATUS: Record<BizErrorCode, number> = {
   E_AUTH_MODE_MISMATCH: 403,
   E_AUTHORIZE_DENIED: 403,
   E_BFF_BODY_INVALID: 400,
-  // 默认 502；超时场景由 ContextUnavailableError.httpStatus 覆盖为 504。
-  E_CONTEXT_UNAVAILABLE: 502,
   E_SKILL_REPOSITORY_UNAVAILABLE: 502,
   E_SPEECH_UNAVAILABLE: 503,
   E_SPEECH_INVALID_AUDIO: 400,
@@ -88,7 +84,7 @@ export const ERROR_HTTP_STATUS: Record<BizErrorCode, number> = {
 export class BizError extends Error {
   readonly code: BizErrorCode
   readonly details: Record<string, unknown>
-  /** 可选：按原因覆盖 ERROR_HTTP_STATUS 的对外状态（如上下文超时 504）；不参与 toBody()。 */
+  /** 可选：按原因覆盖 ERROR_HTTP_STATUS 的对外状态（如语音超时 504）；不参与 toBody()。 */
   readonly httpStatus?: number
 
   constructor(code: BizErrorCode, message: string, details?: Record<string, unknown>) {
@@ -331,25 +327,6 @@ export class BffBodyInvalidError extends BizError {
   constructor(message: string, details?: Record<string, unknown>) {
     super('E_BFF_BODY_INVALID', message, details)
     this.name = 'BffBodyInvalidError'
-  }
-}
-
-// ── v0.3 上下文拓展接口（MCP 上下文供给）────────────────────────────────────
-
-/**
- * 上下文供给失败且来源声明 on_failure=block：不调模型、不建任务。
- * 对外只给固定错误码与固定文案（不含 errorKind、上游 URL、工具错误原文或凭证）；
- * 超时 → 504，其余 → 502。errorKind 仅供内部记录/测试，不序列化进 details。
- */
-export class ContextUnavailableError extends BizError {
-  readonly httpStatus: number
-  readonly errorKind: string
-
-  constructor(errorKind: string = 'network_error') {
-    super('E_CONTEXT_UNAVAILABLE', 'business context is unavailable')
-    this.name = 'ContextUnavailableError'
-    this.errorKind = errorKind
-    this.httpStatus = errorKind === 'timeout' ? 504 : 502
   }
 }
 

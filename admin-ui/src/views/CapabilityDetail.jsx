@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
-  Alert, Button, Descriptions, Empty, Form, Input, Modal, Popconfirm, Select, Space, Spin, Switch, Tabs, Tag, Typography, Upload, message,
+  Button, Descriptions, Empty, Form, Input, Popconfirm, Select, Space, Tabs, Tag, Typography, Upload, message,
 } from 'antd'
 import { CloudDownloadOutlined, InboxOutlined, PlusOutlined } from '@ant-design/icons'
 import { api, downloadArtifact, uploadArtifact } from '../api'
@@ -14,21 +14,6 @@ const { Text } = Typography
 
 const VERSION_RE = /^(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})$/
 const VERSION_RULE = { pattern: VERSION_RE, message: '版本号必须是三段式（0–999），如 1.0.0' }
-
-/** 上下文来源的默认表单值，与后端新建默认值保持一致。 */
-const CONTEXT_SOURCE_DEFAULTS = {
-  serverUrl: '',
-  toolName: 'get_context',
-  enabled: false,
-  onFailure: 'skip',
-}
-
-const CONTEXT_TOOL_NAME_RE = /^[A-Za-z0-9_.-]{1,64}$/
-
-const CONTEXT_FAILURE_OPTIONS = [
-  { value: 'skip', label: '可选（skip，默认）— 失败时降级继续，并标记上下文缺失' },
-  { value: 'block', label: '必需（block）— 失败时阻断本次请求' },
-]
 
 function formatBytes(bytes) {
   const value = Number(bytes)
@@ -52,18 +37,8 @@ export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
   const [promptOpen, setPromptOpen] = useState(false)
   const [promptTarget, setPromptTarget] = useState(null)
   const [remoteImportOpen, setRemoteImportOpen] = useState(false)
-  const [contextOpen, setContextOpen] = useState(false)
-  const [contextGrant, setContextGrant] = useState(null)
-  const [contextSource, setContextSource] = useState(null)
-  const [contextLoading, setContextLoading] = useState(false)
-  const [contextLoadError, setContextLoadError] = useState(null)
-  /** null | 'save' | 'clear'：上下文来源弹窗内正在进行的写操作。 */
-  const [contextAction, setContextAction] = useState(null)
-  const contextLoadSeq = useRef(0)
-
   const [artifactForm] = Form.useForm()
   const [grantForm] = Form.useForm()
-  const [contextForm] = Form.useForm()
 
   const row = detail?.capability ?? capability
   const artifacts = Array.isArray(detail?.artifacts) ? detail.artifacts : []
@@ -257,101 +232,6 @@ export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
     }
   }
 
-  const applyContextForm = (source) => {
-    contextForm.setFieldsValue(source === null
-      ? CONTEXT_SOURCE_DEFAULTS
-      : {
-          serverUrl: source.server_url ?? '',
-          toolName: source.tool_name ?? CONTEXT_SOURCE_DEFAULTS.toolName,
-          enabled: source.enabled === true,
-          onFailure: source.on_failure === 'block' ? 'block' : 'skip',
-        })
-  }
-
-  const openContextSource = async (record) => {
-    const seq = contextLoadSeq.current + 1
-    contextLoadSeq.current = seq
-    setContextGrant(record)
-    setContextSource(null)
-    setContextLoadError(null)
-    setContextAction(null)
-    applyContextForm(null)
-    setContextLoading(true)
-    setContextOpen(true)
-    try {
-      const payload = await api('/capabilities/context-source', {
-        action: 'get',
-        capabilityId: row.id,
-        clientId: record.client_id,
-      })
-      if (seq !== contextLoadSeq.current) return
-      const source = payload?.source ?? null
-      setContextSource(source)
-      applyContextForm(source)
-    } catch (cause) {
-      if (seq !== contextLoadSeq.current) return
-      setContextLoadError(cause instanceof Error ? cause.message : String(cause))
-    } finally {
-      if (seq === contextLoadSeq.current) setContextLoading(false)
-    }
-  }
-
-  const closeContextSource = () => {
-    if (contextAction !== null) return
-    contextLoadSeq.current += 1
-    setContextOpen(false)
-    setContextGrant(null)
-    setContextSource(null)
-    setContextLoading(false)
-    setContextLoadError(null)
-    setContextAction(null)
-  }
-
-  const saveContextSource = async () => {
-    if (contextGrant === null || contextGrant.status !== 'active') return
-    const values = await contextForm.validateFields().catch(() => null)
-    if (values === null) return
-    setContextAction('save')
-    try {
-      const payload = await api('/capabilities/context-source', {
-        action: 'set',
-        capabilityId: row.id,
-        clientId: contextGrant.client_id,
-        serverUrl: values.serverUrl,
-        toolName: values.toolName,
-        enabled: values.enabled === true,
-        onFailure: values.onFailure,
-      })
-      const source = payload?.source ?? null
-      setContextSource(source)
-      applyContextForm(source)
-      messageApi.success('上下文来源已保存')
-    } catch (cause) {
-      showError(cause)
-    } finally {
-      setContextAction(null)
-    }
-  }
-
-  const clearContextSource = async () => {
-    if (contextGrant === null) return
-    setContextAction('clear')
-    try {
-      const payload = await api('/capabilities/context-source', {
-        action: 'clear',
-        capabilityId: row.id,
-        clientId: contextGrant.client_id,
-      })
-      setContextSource(null)
-      applyContextForm(null)
-      messageApi.success(payload?.cleared === true ? '上下文来源已清除' : '该客户端尚未配置上下文来源')
-    } catch (cause) {
-      showError(cause)
-    } finally {
-      setContextAction(null)
-    }
-  }
-
   const removeCapability = async () => {
     setBusy(true)
     try {
@@ -507,7 +387,6 @@ export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
       width: 190,
       render: (_, record) => (
         <Space size={2}>
-          <Button type="link" size="small" onClick={() => void openContextSource(record)}>上下文来源</Button>
           {record.status === 'active' ? (
             <Popconfirm
               title={'撤销对 ' + record.client_id + ' 的分配？'}
@@ -627,43 +506,6 @@ export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
     </div>
   )
 
-  const contextGrantActive = contextGrant?.status === 'active'
-  const contextBusy = contextAction !== null
-  const contextFooter = (contextLoading || contextLoadError !== null)
-    ? [<Button key="close" onClick={closeContextSource}>关闭</Button>]
-    : [
-        contextSource !== null ? (
-          <Popconfirm
-            key="clear"
-            title={'清除 ' + contextGrant.client_id + ' 的上下文来源？'}
-            description="清除后调用该能力时不再向此客户端注入上下文，操作会记入审计。"
-            okText="清除"
-            okButtonProps={{ danger: true }}
-            cancelText="取消"
-            disabled={contextBusy}
-            onConfirm={() => void clearContextSource()}
-          >
-            <Button danger loading={contextAction === 'clear'} disabled={contextBusy}>
-              清除来源
-            </Button>
-          </Popconfirm>
-        ) : null,
-        <Button key="cancel" onClick={closeContextSource} disabled={contextBusy}>
-          {contextGrantActive ? '取消' : '关闭'}
-        </Button>,
-        contextGrantActive ? (
-          <Button
-            key="save"
-            type="primary"
-            loading={contextAction === 'save'}
-            disabled={contextBusy}
-            onClick={() => void saveContextSource()}
-          >
-            保存
-          </Button>
-        ) : null,
-      ]
-
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
       {holder}
@@ -755,142 +597,6 @@ export default function CapabilityDetail({ capability, onChanged, onDeleted }) {
         }}
       />
 
-      <Modal
-        title={contextGrant ? '上下文来源 · ' + contextGrant.client_id : '上下文来源'}
-        open={contextOpen}
-        onCancel={closeContextSource}
-        width={680}
-        forceRender
-        closable={!contextBusy}
-        maskClosable={!contextBusy}
-        keyboard={!contextBusy}
-        footer={contextFooter}
-        styles={{ body: { maxHeight: 'calc(100vh - 200px)', overflowY: 'auto' } }}
-      >
-        {contextLoading ? (
-          <div style={{ padding: '32px 0', textAlign: 'center' }}>
-            <Space size={8}>
-              <Spin size="small" />
-              <Text type="secondary">正在加载上下文来源…</Text>
-            </Space>
-          </div>
-        ) : contextLoadError !== null ? (
-          <Alert type="error" showIcon title="加载上下文来源失败" description={contextLoadError} />
-        ) : (
-          <>
-            {!contextGrantActive && (
-              <Alert
-                type="warning"
-                showIcon
-                style={{ marginBottom: 14 }}
-                title="该客户端分配已撤销，当前配置为只读"
-                description="仍可查看或清除已有来源；如需保存配置，请关闭弹窗后先在分配列表重新分配该客户端。"
-              />
-            )}
-            {contextGrantActive && contextSource === null && (
-              <Alert
-                type="info"
-                showIcon
-                style={{ marginBottom: 14 }}
-                title="尚未配置上下文来源"
-                description="填写并保存后生效；启用开关与失败策略会随配置一并保存，保存不会改变分配的生效状态。"
-              />
-            )}
-            {contextSource !== null && (
-              <Alert
-                type="info"
-                showIcon
-                style={{ marginBottom: 14 }}
-                title="当前已保存配置"
-                description={(
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
-                      <span>
-                        来源开关：
-                        {contextSource.enabled ? <Tag color="green">启用</Tag> : <Tag>停用</Tag>}
-                      </span>
-                      <span>工具名：<span className="biz-mono">{contextSource.tool_name}</span></span>
-                      <span>来源要求：{contextSource.on_failure === 'block' ? '必需（block）' : '可选降级（skip）'}</span>
-                    </div>
-                    <div>
-                      创建：{formatLocalTime(contextSource.created_at)}（{contextSource.created_by || '—'}）
-                      {'　'}最近更新：{formatLocalTime(contextSource.updated_at)}（{contextSource.updated_by || '—'}）
-                    </div>
-                  </div>
-                )}
-              />
-            )}
-            <Alert
-              type="info"
-              showIcon
-              style={{ marginBottom: 16 }}
-              title="地址与运行配置说明"
-              description={(
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  <div>
-                    MCP Server 地址须与该客户端的业务系统确认地址（authorize_url）同源，或在服务端配置的
-                    {' '}<span className="biz-mono">biz.context.trustedOrigins</span> 受信列表内；仅支持 http/https，
-                    请勿在 URL 中写入账号密码或 fragment。
-                  </div>
-                  <div>
-                    本机回环或内网测试地址还需在服务端配置
-                    {' '}<span className="biz-mono">biz.context.allowPrivateAddresses</span> 放行，实际请求时才会允许访问。
-                  </div>
-                </div>
-              )}
-            />
-            <Form
-              form={contextForm}
-              layout="vertical"
-              requiredMark={false}
-              disabled={!contextGrantActive}
-              initialValues={CONTEXT_SOURCE_DEFAULTS}
-            >
-              <Form.Item
-                name="serverUrl"
-                label="MCP Server 地址"
-                rules={[
-                  { required: true, whitespace: true, message: '请填写 MCP Server 地址' },
-                  { max: 2048, message: '地址不能超过 2048 个字符' },
-                ]}
-                extra="仅支持 http/https；地址中的 query 参数会用于运行时调用，但不会写入管理台审计摘要。"
-              >
-                <Input placeholder="https://mcp.example.com/mcp" autoComplete="off" />
-              </Form.Item>
-              <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 16 }}>
-                <Form.Item
-                  name="toolName"
-                  label="工具名"
-                  rules={[
-                    { required: true, message: '请填写工具名' },
-                    { pattern: CONTEXT_TOOL_NAME_RE, message: '工具名需为 1–64 位字母、数字、下划线、点或连字符' },
-                  ]}
-                  extra="MCP Server 上用于获取上下文的工具名，默认 get_context。"
-                >
-                  <Input placeholder="get_context" maxLength={64} autoComplete="off" />
-                </Form.Item>
-                <Form.Item
-                  name="enabled"
-                  label="启用上下文注入"
-                  valuePropName="checked"
-                  extra="停用时保留配置，但调用不会注入上下文。"
-                >
-                  <Switch checkedChildren="启用" unCheckedChildren="停用" />
-                </Form.Item>
-              </div>
-              <Form.Item
-                name="onFailure"
-                label="来源要求"
-                rules={[{ required: true, message: '请选择来源要求' }]}
-                extra="可选（默认）：获取失败时降级继续，并在上下文段落保留缺失标记；必需：获取失败时直接失败本次请求。"
-                style={{ marginBottom: 0 }}
-              >
-                <Select options={CONTEXT_FAILURE_OPTIONS} />
-              </Form.Item>
-            </Form>
-          </>
-        )}
-      </Modal>
     </div>
   )
 }

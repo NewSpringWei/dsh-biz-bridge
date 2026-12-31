@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.2-dev.20261231（未发布开发版本）
+
+**整块撤回 4.5「上下文供给」探索（2026-12-31，仅 dev）**
+
+- 删除 bridge 在 authorize 与组装提示词之间预取 MCP 上下文并注入的整套实现：`context-*` 模块、MCP 客户端、`biz.context` 配置、`biz_capability_context_source` / `biz_context_snapshot` 两张表（schema v12 迁移删除）、管理 API `/admin/capabilities/context-source`、管理台「上下文来源」弹窗、`E_CONTEXT_UNAVAILABLE` 错误码及相关测试。
+- 删除探索用测试项目：`tools/context-input-server/`、`tools/context-test-server/`、POC `start-context-input-server.cmd`、`enable-poc-context-test.mjs`、`verify-poc.mjs` 及对应端口/脚本说明；依赖 `@modelcontextprotocol/sdk` 移除。
+- 能力对话重新只由「能力提示词 + 模板渲染 + 用户输入」组装（附件照旧）；知识库类取数后续按「agent 会话级工具」方向重新设计，不在本次实现。
+- 架构升级文档及上下文注入设计/实现记录头部已标注撤回，仅作历史记录。
+
 ## 0.2.2-dev.20261230d（未发布开发版本）
 
 **系统提示词补强会话级读取软约束（2026-12-30，仅 dev）**

@@ -90,6 +90,30 @@ test('幂等：重复打开同一库不重复迁移、不报错', () => {
   })
 })
 
+test('v12：撤回 4.5 上下文供给后，新库不含其专用表且从 v11 升级时删除', () => {
+  withTempDir((path) => {
+    open(path).close()
+    const fresh = readNames(path, "SELECT name FROM sqlite_master WHERE type='table'")
+    for (const table of ['biz_capability_context_source', 'biz_context_snapshot']) {
+      assert.ok(!fresh.includes(table), `新库不应再包含 ${table}`)
+    }
+
+    // 模拟 v11 存量库：表存在且 user_version=11，再次打开只执行迁移 12。
+    const conn = new DatabaseSync(path)
+    conn.exec('CREATE TABLE biz_capability_context_source (id INTEGER PRIMARY KEY)')
+    conn.exec('CREATE TABLE biz_context_snapshot (id INTEGER PRIMARY KEY)')
+    conn.exec('PRAGMA user_version = 11')
+    conn.close()
+
+    open(path).close()
+    const upgraded = readNames(path, "SELECT name FROM sqlite_master WHERE type='table'")
+    for (const table of ['biz_capability_context_source', 'biz_context_snapshot']) {
+      assert.ok(!upgraded.includes(table), `v11 升级后应删除 ${table}`)
+    }
+    assert.equal(readUserVersion(path), BIZ_SCHEMA_VERSION)
+  })
+})
+
 test('老库兼容：缺 biz_* 表且 user_version=0 时补齐，且 tasks 表结构不变', () => {
   withTempDir((path) => {
     // 先造出真实的 tasks 表（当前版本建库），再退回"老库"：删 biz 表 + 版本归零。
